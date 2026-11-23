@@ -13,3 +13,6 @@ extends = "ts:test"
 auto = true
 dir = "../.."
 run = "pnpm install --frozen-lockfile --prefer-offline"
+# pnpm installs are not safe to run concurrently on one workspace, and every
+# TS project has this provider: chain them so they run one at a time.
+depends = ["//libs/ts-ui-kit:pnpm"]
