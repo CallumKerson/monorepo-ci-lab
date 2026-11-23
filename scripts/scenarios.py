@@ -227,7 +227,9 @@ SCENARIOS = (
         "docs only",
         frozenset({"custom:docs"}),  # a project with no tasks
         harmless=(append("docs/architecture.md", "\nMore detail to come.\n"),),
-        breaking=(append("docs/architecture.md", "\nThis is the plan.\n"),),
+        # Built at run time so no spell checker (or a pre-commit fix) can correct
+        # the fixture itself.
+        breaking=(append("docs/architecture.md", "\nThis is " + "te" + "h plan.\n"),),
     ),
     Scenario(
         "10",
@@ -270,8 +272,8 @@ SCENARIOS = (
         harmless=(
             replace(
                 "apps/rs-tool/Cargo.toml",
-                'name = "rs-tool"\n',
-                'name = "rs-tool"\ndescription = "Checksum tool"\n',
+                "edition.workspace = true\n",
+                'edition.workspace = true\ndescription = "Checksum tool"\n',
             ),
         ),
         breaking=(append("apps/rs-tool/Cargo.toml", "\n[broken\n"),),
@@ -461,6 +463,10 @@ def affected_selection(
         checkout,
         env,
     )
+    if result.returncode != 0:
+        # mise could not build the graph (an unparsable manifest, say). In CI
+        # the plan job fails, so the run fails closed.
+        return ["<graph error>"], []
     data = json.loads(result.stdout)
     projects = sorted(p["id"] for p in data["projects"])
     tasks = sorted(t["name"] for t in data["tasks"])
@@ -518,6 +524,7 @@ def run_pipeline(
     env = run_env(checkout, run_dir, caches)
 
     selected, tasks = affected_selection(checkout, env, base, head)
+    graph_ok = selected != ["<graph error>"]
     t1_ok, t1_s, t1_log = timed(
         ["mise", "x", "--", "hk", "check", "--from-ref", base, "--to-ref", head, "--no-fail-fast"],
         checkout,
@@ -532,7 +539,7 @@ def run_pipeline(
         variant,
         kind,
         cache,
-        t1_ok and t2_ok,
+        graph_ok and t1_ok and t2_ok,
         t1_ok,
         t2_ok,
         selected,
