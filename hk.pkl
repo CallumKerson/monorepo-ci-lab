@@ -1,49 +1,85 @@
 amends "package://github.com/jdx/hk/releases/download/v2.13.0/hk@2.13.0#/Config.pkl"
+
 import "package://github.com/jdx/hk/releases/download/v2.13.0/hk@2.13.0#/Builtins.pkl"
 
 min_hk_version = "2.13.0"
 
-exclude = List("**/node_modules/**", "**/.venv/**", "**/target/**", "**/dist/**", "pnpm-lock.yaml", "uv.lock", "Cargo.lock")
-
-local ts_globs = List("**/*.ts", "**/*.tsx", "**/*.js", "**/*.mjs", "**/*.json")
+exclude =
+  List(
+    "**/node_modules/**",
+    "**/.venv/**",
+    "**/target/**",
+    "**/dist/**",
+    "pnpm-lock.yaml",
+    "uv.lock",
+    "Cargo.lock",
+  )
 
 // Tier 1: file-local checks. Each runs only on the files it is given, so CI
 // passes just the files changed since the merge base (`hk check --from-ref`).
-// None of these needs a language's packages installed.
-local tier1 = new Mapping<String, Step> {
+// None of these needs a language's packages installed, and only gofmt and
+// rustfmt need a toolchain (CI runs those two in the Go and Rust jobs).
+local linters = new Mapping<String, Step> {
+  // Repository hygiene, as in every other repo
+  ["byte_order_marker"] = Builtins.byte_order_marker
+  ["check_added_large_files"] = Builtins.check_added_large_files
+  ["check_case_conflict"] = Builtins.check_case_conflict
+  ["check_executables_have_shebangs"] = Builtins.check_executables_have_shebangs
+  ["check_merge_conflict"] = Builtins.check_merge_conflict
+  ["check_symlinks"] = Builtins.check_symlinks
+  ["detect_private_key"] = Builtins.detect_private_key
+  ["fix_smart_quotes"] = Builtins.fix_smart_quotes
+  ["mixed_line_ending"] = Builtins.mixed_line_ending
+  ["newlines"] = Builtins.newlines
+  ["trailing_whitespace"] = Builtins.trailing_whitespace
   ["typos"] = Builtins.typos
+  // Config and docs
+  ["jactionlint"] = Builtins.jactionlint
+  ["pkl"] = Builtins.pkl
+  ["pkl_format"] = Builtins.pkl_format
   ["rumdl"] = Builtins.rumdl
-  ["tombi"] = Builtins.tombi
-  ["tombi_format"] = Builtins.tombi_format
-  ["actionlint"] = Builtins.actionlint
+  ["toml"] = Builtins.tombi
+  ["toml_format"] = Builtins.tombi_format
+  ["yaml"] = Builtins.ryl
+  // Python: syntax-level only; ty runs per project in tier 2
+  ["python_check_ast"] = Builtins.python_check_ast
+  ["python_debug_statements"] = Builtins.python_debug_statements
   ["ruff"] = Builtins.ruff
   ["ruff_format"] = Builtins.ruff_format
-  // Builtin oxfmt also formats Markdown, TOML and YAML; leave those to rumdl
-  // and tombi.
-  ["oxfmt"] = (Builtins.oxfmt) { glob = ts_globs }
-  // Syntax-level oxlint rules only; type-aware rules run per project in tier 2.
+  // TypeScript and JSON. oxfmt also formats Markdown, TOML and YAML; leave
+  // those to rumdl, tombi and ryl. Type-aware oxlint rules run in tier 2.
+  ["oxfmt"] = (Builtins.oxfmt) {
+    glob = List("**/*.ts", "**/*.tsx", "**/*.js", "**/*.mjs", "**/*.json", "**/*.jsonc")
+  }
   ["oxlint"] = Builtins.ox_lint
+  // Need their toolchains
   ["gofmt"] = Builtins.go_fmt
   ["rustfmt"] = Builtins.rustfmt
+}
+
+local commit_message_check = new Mapping<String, Step> {
+  ["check_conventional_commit"] = Builtins.check_conventional_commit
+  ["typos"] {
+    check = "typos {{commit_msg_file}}"
+  }
 }
 
 hooks {
   ["pre-commit"] {
     fix = true
     stash = "git"
-    steps = tier1
-  }
-  ["check"] {
-    steps = tier1
-  }
-  ["fix"] {
-    fix = true
-    steps = tier1
+    steps = linters
   }
   ["commit-msg"] {
-    steps {
-      ["check_conventional_commit"] = Builtins.check_conventional_commit
-    }
+    steps = commit_message_check
+  }
+  // "fix" and "check" are special hooks for the `hk fix` and `hk check` commands
+  ["fix"] {
+    fix = true
+    steps = linters
+  }
+  ["check"] {
+    steps = linters
   }
   // Variant B for the comparison in docs/REPORT.md: project-level checks
   // selected by hk's `workspace_indicator` (the project that owns a changed
@@ -68,7 +104,8 @@ hooks {
       ["rs"] {
         glob = "**/*.rs"
         workspace_indicator = "Cargo.toml"
-        check = "cd {{workspace}} && cargo clippy --all-targets --locked -- -D warnings && cargo nextest run --locked"
+        check =
+          "cd {{workspace}} && cargo clippy --all-targets --locked -- -D warnings && cargo nextest run --locked"
       }
     }
   }
