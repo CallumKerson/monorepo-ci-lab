@@ -202,7 +202,11 @@ SCENARIOS = (
                 "pub fn stats(values: &[f64]) -> Stats {",
                 "pub fn stats(values: &[f64], scale: f64) -> Stats {",
             ),
-            replace(RS_CORE, "Stats { count, mean }\n", "Stats { count, mean: mean * scale }\n"),
+            replace(
+                RS_CORE,
+                "Stats { count, mean }\n",
+                "Stats {\n        count,\n        mean: mean * scale,\n    }\n",
+            ),
             replace(RS_CORE, "stats(&[1.0, 2.0, 3.0])", "stats(&[1.0, 2.0, 3.0], 1.0)"),
             replace(RS_CORE, "stats(&[]).mean", "stats(&[], 1.0).mean"),
         ),
