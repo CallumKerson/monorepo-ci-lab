@@ -1,0 +1,751 @@
+# /// script
+# requires-python = ">=3.14"
+# ///
+"""Acceptance test for the PR pipeline: run each scenario as a mutation.
+
+For every scenario this script commits a change on top of a clean base, runs
+the same commands CI runs (tier 1 through hk, tier 2 through
+`mise run --affected`), and records the selected projects, the outcome and the
+wall-clock time. A harmless change must pass and select exactly the expected
+projects; a breaking change must fail.
+
+Each pipeline run happens in a fresh clone at a fixed path, like a CI runner.
+Caches emulate GitHub Actions:
+
+- cold: nothing cached (package stores aside, which are global on this machine);
+- warm: the state a run on main leaves behind (mise task cache, GOCACHE and
+  cargo's target directory), restored read-only, as PR runs restore but never
+  save.
+
+Usage: uv run scripts/scenarios.py [--runs N] [--only 1,2] [--variant affected]
+"""
+
+import argparse
+import csv
+import json
+import os
+import shutil
+import statistics
+import subprocess
+import sys
+import time
+from collections.abc import Iterable
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+ALL = "ALL"
+
+# --- Edits -------------------------------------------------------------------
+# An edit is data: ("replace", path, old, new), ("append", path, text),
+# ("restore", path, ref) or ("cmd", argv...). apply_edit interprets it.
+
+Edit = tuple
+
+
+def replace(path: str, old: str, new: str) -> Edit:
+    return ("replace", path, old, new)
+
+
+def append(path: str, text: str) -> Edit:
+    return ("append", path, text)
+
+
+def restore(path: str, ref: str = "main") -> Edit:
+    return ("restore", path, ref)
+
+
+def cmd(*argv: str) -> Edit:
+    return ("cmd", *argv)
+
+
+@dataclass(frozen=True)
+class Scenario:
+    id: str
+    title: str
+    expected: frozenset[str] | str  # project IDs, or ALL
+    harmless: tuple[Edit, ...]
+    breaking: tuple[Edit, ...] = ()
+    setup: tuple[Edit, ...] = ()  # committed as the base before the change
+    acceptable: frozenset[str] | str | None = None  # wider selection that is still OK
+
+
+PY_AGENT = "apps/py-agent/src/py_agent/__init__.py"
+PY_COMMON = "libs/py-common/src/py_common/__init__.py"
+TS_CORE = "libs/ts-core/src/index.ts"
+TS_UI = "libs/ts-ui-kit/src/index.ts"
+TS_LAMBDA = "apps/ts-lambda/src/index.ts"
+GO_COMMON = "libs/go-common/common.go"
+GO_SERVICE_TEST = "apps/go-service/main_test.go"
+RS_CORE = "libs/rs-core/src/lib.rs"
+RS_TOOL = "apps/rs-tool/src/main.rs"
+
+TS_ALL = frozenset(
+    f"node:@mono/{p}" for p in ("ts-core", "ts-ui-kit", "web-ui", "ts-lambda", "ts-cli")
+)
+
+SCENARIOS = (
+    Scenario(
+        "1",
+        "py-agent (independent) file",
+        frozenset({"uv:py-agent"}),
+        harmless=(append(PY_AGENT, "\n\ndef echo(text: str) -> str:\n    return text\n"),),
+        breaking=(append(PY_AGENT, "\n\ndef count(text: str) -> int:\n    return text\n"),),
+    ),
+    Scenario(
+        "2",
+        "py-common public function",
+        frozenset({"uv:py-common", "uv:py-cli", "uv:py-lambda", "uv:pulumi-py"}),
+        harmless=(
+            append(
+                PY_COMMON,
+                '\n\ndef initials(person: Person) -> str:\n    return f"{person.first[:1]}{person.last[:1]}"\n',
+            ),
+        ),
+        # Signature change; py-common's own tests are updated, so only its
+        # dependents can catch it.
+        breaking=(
+            replace(
+                PY_COMMON,
+                'def greeting(person: Person, punctuation: str = "!") -> str:\n    return f"Hello, ',
+                'def greeting(salutation: str, person: Person, punctuation: str = "!") -> str:\n    return f"{salutation}, ',
+            ),
+            replace(
+                "libs/py-common/tests/test_common.py",
+                'greeting(Person("Ada", "Lovelace"))',
+                'greeting("Hello", Person("Ada", "Lovelace"))',
+            ),
+        ),
+    ),
+    Scenario(
+        "3",
+        "ts-core export",
+        TS_ALL,
+        harmless=(
+            append(
+                TS_CORE,
+                "\nexport function clamp(n: number, lo: number, hi: number): number {\n"
+                "  return Math.min(hi, Math.max(lo, n));\n}\n",
+            ),
+        ),
+        # Renamed export used by web-ui and ts-cli; ts-core's tests follow it.
+        breaking=(
+            replace(TS_CORE, "export function slugify(", "export function toSlug("),
+            replace("libs/ts-core/src/index.test.ts", "slugify", "toSlug"),
+            replace("libs/ts-core/src/index.test.ts", "expect(slugify(", "expect(toSlug("),
+        ),
+    ),
+    Scenario(
+        "4",
+        "ts-ui-kit component",
+        frozenset({"node:@mono/ts-ui-kit", "node:@mono/web-ui"}),
+        harmless=(append(TS_UI, '\nexport const VERSION = "0.1.0";\n'),),
+        # Prop rename that web-ui still uses; the kit's own code and tests follow.
+        breaking=(
+            replace(TS_UI, "  pence: number;\n}", "  amount: number;\n}"),
+            replace(TS_UI, "{ label, pence }: PriceTagProps", "{ label, amount }: PriceTagProps"),
+            replace(TS_UI, "formatMoney(pence)", "formatMoney(amount)"),
+            replace(TS_UI, "pence: orderTotal(order)", "amount: orderTotal(order)"),
+            replace("libs/ts-ui-kit/src/index.test.ts", "pence: 1500", "amount: 1500"),
+        ),
+    ),
+    Scenario(
+        "5",
+        "ts-lambda handler (undeclared edge to pulumi-py)",
+        frozenset({"node:@mono/ts-lambda", "uv:pulumi-py"}),
+        harmless=(append(TS_LAMBDA, '\nexport const RUNTIME = "nodejs24.x";\n'),),
+        # Renamed handler: ts-lambda's own tests follow, pulumi-py's do not.
+        breaking=(
+            replace(TS_LAMBDA, "export async function handler(", "export async function handle("),
+            replace("apps/ts-lambda/src/index.test.ts", "{ handler }", "{ handle }"),
+            replace("apps/ts-lambda/src/index.test.ts", "await handler(", "await handle("),
+            replace("apps/ts-lambda/src/index.test.ts", "(await handler(", "(await handle("),
+        ),
+    ),
+    Scenario(
+        "6",
+        "go-common function",
+        frozenset({"go:example.com/mono/libs/go-common", "go:example.com/mono/apps/go-cli"}),
+        harmless=(
+            append(
+                GO_COMMON,
+                "\n// Max returns the larger of a and b.\nfunc Max(a, b int) int {\n"
+                "\tif a > b {\n\t\treturn a\n\t}\n\treturn b\n}\n",
+            ),
+        ),
+        breaking=(
+            replace(
+                GO_COMMON, "func Title(s string) string {", "func Title(s, sep string) string {"
+            ),
+            replace(GO_COMMON, 'strings.Join(words, " ")', "strings.Join(words, sep)"),
+            replace(
+                "libs/go-common/common_test.go",
+                'Title("hello  wORLD")',
+                'Title("hello  wORLD", " ")',
+            ),
+        ),
+    ),
+    Scenario(
+        "7",
+        "rs-core pub fn",
+        frozenset({"cargo:rs-core", "cargo:rs-cli"}),
+        harmless=(
+            append(
+                RS_CORE,
+                "\npub fn longest(words: &[&str]) -> usize {\n    words.iter().map(|w| w.len()).max().unwrap_or(0)\n}\n",
+            ),
+        ),
+        breaking=(
+            replace(
+                RS_CORE,
+                "pub fn stats(values: &[f64]) -> Stats {",
+                "pub fn stats(values: &[f64], scale: f64) -> Stats {",
+            ),
+            replace(RS_CORE, "Stats { count, mean }\n", "Stats { count, mean: mean * scale }\n"),
+            replace(RS_CORE, "stats(&[1.0, 2.0, 3.0])", "stats(&[1.0, 2.0, 3.0], 1.0)"),
+            replace(RS_CORE, "stats(&[]).mean", "stats(&[], 1.0).mean"),
+        ),
+    ),
+    Scenario(
+        "8",
+        "rs-tool only",
+        frozenset({"cargo:rs-tool"}),
+        harmless=(
+            replace(
+                RS_TOOL,
+                "    #[test]\n    fn empty_is_zero() {",
+                '    #[test]\n    fn is_deterministic() {\n        assert_eq!(checksum(b"x"), checksum(b"x"));\n    }\n\n'
+                "    #[test]\n    fn empty_is_zero() {",
+            ),
+        ),
+        breaking=(
+            replace(RS_TOOL, 'assert_eq!(checksum(b""), 0);', 'assert_eq!(checksum(b""), 1);'),
+        ),
+    ),
+    Scenario(
+        "9",
+        "docs only",
+        frozenset({"custom:docs"}),  # a project with no tasks
+        harmless=(append("docs/architecture.md", "\nMore detail to come.\n"),),
+        breaking=(append("docs/architecture.md", "\nThis is the plan.\n"),),
+    ),
+    Scenario(
+        "10",
+        "root mise.toml",
+        ALL,
+        harmless=(replace("mise.toml", "# Root of the monorepo:", "# Root of this monorepo:"),),
+    ),
+    Scenario(
+        "11",
+        "pnpm-lock.yaml change for ts-cli's dependency only",
+        frozenset({"node:@mono/ts-cli"}),
+        acceptable=TS_ALL | {"uv:pulumi-py"},
+        # Base resolves kleur 4.1.4 under ts-cli's ^4 range; the change moves
+        # the lockfile alone back to main's resolution.
+        setup=(
+            cmd("pnpm", "add", "kleur@4.1.4", "--filter", "@mono/ts-cli"),
+            replace("apps/ts-cli/package.json", '"kleur": "4.1.4"', '"kleur": "^4"'),
+            cmd("pnpm", "install", "--lockfile-only"),
+        ),
+        harmless=(restore("pnpm-lock.yaml"),),
+    ),
+    Scenario(
+        "12a",
+        "Cargo.lock change",
+        ALL,
+        setup=(cmd("cargo", "update", "-p", "itoa", "--precise", "1.0.14"),),
+        harmless=(restore("Cargo.lock"),),
+    ),
+    Scenario(
+        "12b",
+        "uv.lock change",
+        ALL,
+        setup=(cmd("uv", "lock", "--upgrade-package", "pygments==2.18.0"),),
+        harmless=(restore("uv.lock"),),
+    ),
+    Scenario(
+        "13",
+        "TOML config in one app",
+        frozenset({"cargo:rs-tool"}),
+        harmless=(
+            replace(
+                "apps/rs-tool/Cargo.toml",
+                'name = "rs-tool"\n',
+                'name = "rs-tool"\ndescription = "Checksum tool"\n',
+            ),
+        ),
+        breaking=(append("apps/rs-tool/Cargo.toml", "\n[broken\n"),),
+    ),
+    Scenario(
+        "14",
+        "two independent languages at once",
+        frozenset({"uv:py-agent", "go:example.com/mono/apps/go-service"}),
+        harmless=(
+            append(PY_AGENT, "\n\ndef echo(text: str) -> str:\n    return text\n"),
+            append(
+                "apps/go-service/main.go",
+                '\n// Version is the service version.\nconst Version = "0.1.0"\n',
+            ),
+        ),
+        breaking=(
+            append(PY_AGENT, "\n\ndef count(text: str) -> int:\n    return text\n"),
+            replace(GO_SERVICE_TEST, 'rec.Body.String() != "ok"', 'rec.Body.String() != "okay"'),
+        ),
+    ),
+    Scenario("15", "no-op re-push (same tree as base)", frozenset(), harmless=()),
+)
+
+# --- Git and process helpers --------------------------------------------------
+
+
+def run(
+    argv: list[str], cwd: Path, env: dict[str, str] | None = None
+) -> subprocess.CompletedProcess:
+    return subprocess.run(argv, cwd=cwd, env=env, capture_output=True, text=True)
+
+
+def git(cwd: Path, *args: str) -> str:
+    result = run(["git", *args], cwd)
+    if result.returncode != 0:
+        raise RuntimeError(f"git {' '.join(args)}: {result.stderr}")
+    return result.stdout.strip()
+
+
+def apply_edit(root: Path, edit: Edit) -> None:
+    kind, *rest = edit
+    match kind:
+        case "replace":
+            path, old, new = rest
+            text = (root / path).read_text()
+            if old not in text:
+                raise ValueError(f"{path}: text to replace not found: {old!r}")
+            (root / path).write_text(text.replace(old, new, 1))
+        case "append":
+            path, text = rest
+            with (root / path).open("a") as f:
+                f.write(text)
+        case "restore":
+            path, ref = rest
+            (root / path).write_text(git(root, "show", f"{ref}:{path}") + "\n")
+        case "cmd":
+            result = run(["mise", "x", "--", *rest], root, tool_env(root))
+            if result.returncode != 0:
+                raise RuntimeError(f"{' '.join(rest)}: {result.stderr[-2000:]}")
+
+
+def commit_edits(root: Path, edits: Iterable[Edit], message: str) -> str:
+    for edit in edits:
+        apply_edit(root, edit)
+    git(root, "add", "--update")
+    git(
+        root,
+        "-c",
+        "user.name=scenarios",
+        "-c",
+        "user.email=scenarios@invalid",
+        "commit",
+        "--quiet",
+        "--allow-empty",
+        "--no-verify",
+        "-m",
+        message,
+    )
+    return git(root, "rev-parse", "HEAD")
+
+
+def tool_env(checkout: Path, extra: dict[str, str] | None = None) -> dict[str, str]:
+    env = {
+        k: v for k, v in os.environ.items() if not k.startswith(("MISE_", "VIRTUAL_ENV", "GITHUB_"))
+    }
+    env |= {
+        "MISE_TRUSTED_CONFIG_PATHS": str(checkout),
+        "MISE_YES": "1",
+        "CI": "1",
+        "NO_COLOR": "1",
+        "CARGO_TERM_COLOR": "never",
+    }
+    return env | (extra or {})
+
+
+# --- Pipeline -------------------------------------------------------------------
+
+
+@dataclass
+class Caches:
+    """Directories that CI restores; copied per run so runs cannot write them."""
+
+    root: Path
+
+    @property
+    def task(self) -> Path:
+        return self.root / "mise-tasks"
+
+    @property
+    def go(self) -> Path:
+        return self.root / "go-build"
+
+    @property
+    def target(self) -> Path:
+        return self.root / "target"
+
+
+@dataclass
+class RunResult:
+    scenario: str
+    variant: str
+    kind: str  # harmless or breaking
+    cache: str  # cold or warm
+    passed: bool
+    tier1_passed: bool
+    tier2_passed: bool
+    selected: list[str]
+    tasks: list[str]
+    tier1_seconds: float
+    tier2_seconds: float
+    total_seconds: float
+    log: str = field(repr=False, default="")
+
+
+def clone_copy(src: Path, dst: Path) -> None:
+    """Copy-on-write copy (APFS clonefile), cheap even for target/."""
+    if dst.exists():
+        shutil.rmtree(dst)
+    if src.exists():
+        subprocess.run(["cp", "-c", "-R", str(src), str(dst)], check=True)
+    else:
+        dst.mkdir(parents=True)
+
+
+def fresh_checkout(origin: Path, checkout: Path, head: str) -> None:
+    if checkout.exists():
+        shutil.rmtree(checkout)
+    git(origin.parent, "clone", "--quiet", "--no-checkout", str(origin), str(checkout))
+    git(checkout, "checkout", "--quiet", head)
+
+
+def run_env(checkout: Path, run_dir: Path, caches: Caches) -> dict[str, str]:
+    clone_copy(caches.go, run_dir / "go-build")
+    if caches.target.exists():
+        clone_copy(caches.target, checkout / "target")
+    return tool_env(
+        checkout,
+        {
+            "MISE_TASK_CACHE_DIR": str(caches.task),
+            "MISE_STATE_DIR": str(run_dir / "state"),
+            "GOCACHE": str(run_dir / "go-build"),
+        },
+    )
+
+
+def timed(argv: list[str], cwd: Path, env: dict[str, str]) -> tuple[bool, float, str]:
+    start = time.monotonic()
+    result = run(argv, cwd, env)
+    return result.returncode == 0, time.monotonic() - start, result.stdout + result.stderr
+
+
+def affected_selection(
+    checkout: Path, env: dict[str, str], base: str, head: str
+) -> tuple[list[str], list[str]]:
+    result = run(
+        [
+            "mise",
+            "run",
+            "--affected",
+            "--affected-base",
+            base,
+            "--affected-head",
+            head,
+            "--affected-json",
+            "test",
+        ],
+        checkout,
+        env,
+    )
+    data = json.loads(result.stdout)
+    projects = sorted(p["id"] for p in data["projects"])
+    tasks = sorted(t["name"] for t in data["tasks"])
+    return projects, tasks
+
+
+def tier2_command(variant: str, base: str, head: str, cache_mode: str) -> list[str]:
+    match variant:
+        case "affected":
+            return [
+                "mise",
+                "run",
+                "--affected",
+                "--affected-base",
+                base,
+                "--affected-head",
+                head,
+                "--affected-explain",
+                "--task-cache",
+                cache_mode,
+                "--continue-on-error",
+                "test",
+            ]
+        case "wsi":
+            return [
+                "hk",
+                "run",
+                "tier2-wsi",
+                "--from-ref",
+                base,
+                "--to-ref",
+                head,
+                "--no-fail-fast",
+            ]
+    raise ValueError(variant)
+
+
+def run_pipeline(
+    scenario: Scenario,
+    variant: str,
+    kind: str,
+    cache: str,
+    origin: Path,
+    base: str,
+    head: str,
+    work: Path,
+    caches: Caches,
+) -> RunResult:
+    checkout = work / "checkout"
+    run_dir = work / "run"
+    if run_dir.exists():
+        shutil.rmtree(run_dir)
+    run_dir.mkdir(parents=True)
+    fresh_checkout(origin, checkout, head)
+    env = run_env(checkout, run_dir, caches)
+
+    selected, tasks = affected_selection(checkout, env, base, head)
+    t1_ok, t1_s, t1_log = timed(
+        ["mise", "x", "--", "hk", "check", "--from-ref", base, "--to-ref", head, "--no-fail-fast"],
+        checkout,
+        env,
+    )
+    # PR runs read the task cache but never write it.
+    t2_ok, t2_s, t2_log = timed(
+        ["mise", "x", "--", *tier2_command(variant, base, head, "read-only")], checkout, env
+    )
+    return RunResult(
+        scenario.id,
+        variant,
+        kind,
+        cache,
+        t1_ok and t2_ok,
+        t1_ok,
+        t2_ok,
+        selected,
+        tasks,
+        round(t1_s, 2),
+        round(t2_s, 2),
+        round(t1_s + t2_s, 2),
+        t1_log + "\n" + t2_log,
+    )
+
+
+def warm_caches(origin: Path, base: str, work: Path) -> Caches:
+    """Run the full suite on the base, as a push to main does, and keep its caches."""
+    caches = Caches(work / "caches-warm")
+    if caches.root.exists():
+        shutil.rmtree(caches.root)
+    caches.root.mkdir(parents=True)
+    checkout = work / "checkout"
+    fresh_checkout(origin, checkout, base)
+    env = tool_env(
+        checkout,
+        {
+            "MISE_TASK_CACHE_DIR": str(caches.task),
+            "MISE_STATE_DIR": str(work / "warm-state"),
+            "GOCACHE": str(caches.go),
+        },
+    )
+    ok, seconds, log = timed(
+        ["mise", "run", "--task-cache", "read-write", "//...:test"], checkout, env
+    )
+    if not ok:
+        raise RuntimeError(f"warm-up run on base failed:\n{log[-4000:]}")
+    shutil.move(checkout / "target", caches.target)
+    print(f"warmed caches in {seconds:.1f}s", file=sys.stderr)
+    return caches
+
+
+def cold_caches(work: Path) -> Caches:
+    caches = Caches(work / "caches-cold")
+    if caches.root.exists():
+        shutil.rmtree(caches.root)
+    caches.root.mkdir(parents=True)
+    return caches
+
+
+# --- Evaluation -----------------------------------------------------------------
+
+
+def all_projects(origin: Path) -> frozenset[str]:
+    result = run(["mise", "tasks", "graph", "--json"], origin, tool_env(origin))
+    data = json.loads(result.stdout)
+    projects = data["projects"] if isinstance(data, dict) else data
+    return frozenset(p["id"] for p in projects)
+
+
+def selection_ok(
+    selected: Iterable[str], expected: frozenset[str] | str, everything: frozenset[str]
+) -> bool:
+    chosen = frozenset(selected)
+    return chosen >= everything if expected == ALL else chosen == expected
+
+
+def verdict(scenario: Scenario, results: list[RunResult], everything: frozenset[str]) -> dict:
+    harmless = [r for r in results if r.kind == "harmless"]
+    breaking = [r for r in results if r.kind == "breaking"]
+    exact = all(selection_ok(r.selected, scenario.expected, everything) for r in harmless)
+    acceptable = exact or (
+        scenario.acceptable is not None
+        and all(selection_ok(r.selected, scenario.acceptable, everything) for r in harmless)
+    )
+    return {
+        "scenario": scenario.id,
+        "title": scenario.title,
+        "variant": results[0].variant,
+        "selected": harmless[0].selected if harmless else [],
+        "selection": "exact" if exact else ("acceptable" if acceptable else "WRONG"),
+        "harmless_passed": all(r.passed for r in harmless),
+        "mutation": "n/a"
+        if not scenario.breaking
+        else ("caught" if all(not r.passed for r in breaking) else "NOT CAUGHT"),
+    }
+
+
+def median_seconds(results: list[RunResult], kind: str, cache: str) -> float | None:
+    times = [r.total_seconds for r in results if r.kind == kind and r.cache == cache]
+    return round(statistics.median(times), 2) if times else None
+
+
+# --- Main -------------------------------------------------------------------------
+
+
+def prepare_origin(work: Path) -> Path:
+    origin = work / "origin"
+    if origin.exists():
+        shutil.rmtree(origin)
+    git(work, "clone", "--quiet", "--no-local", str(REPO), str(origin))
+    git(
+        origin,
+        "checkout",
+        "--quiet",
+        "-B",
+        "main",
+        "origin/main" if "origin/main" in git(origin, "branch", "-r") else "HEAD",
+    )
+    run(["mise", "trust", "--quiet", str(origin)], origin)
+    return origin
+
+
+def scenario_commits(origin: Path, scenario: Scenario, kind: str) -> tuple[str, str]:
+    git(origin, "checkout", "--quiet", "--force", "main")
+    git(origin, "checkout", "--quiet", "-B", f"scenario-{scenario.id}-{kind}")
+    base = (
+        commit_edits(origin, scenario.setup, f"base for scenario {scenario.id}")
+        if scenario.setup
+        else git(origin, "rev-parse", "HEAD")
+    )
+    edits = scenario.harmless if kind == "harmless" else scenario.breaking
+    head = commit_edits(origin, edits, f"scenario {scenario.id} {kind}")
+    return base, head
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument(
+        "--work",
+        type=Path,
+        default=Path(os.environ.get("TMPDIR", "/tmp")) / "monorepo-ci-scenarios",
+    )
+    parser.add_argument(
+        "--runs", type=int, default=3, help="timed runs per harmless change and cache state"
+    )
+    parser.add_argument("--only", default="", help="comma-separated scenario IDs")
+    parser.add_argument("--variant", default="affected", choices=["affected", "wsi"])
+    parser.add_argument(
+        "--caches", default="warm,cold", help="cache states to time: warm, cold or both"
+    )
+    parser.add_argument("--out", type=Path, default=REPO / "results")
+    args = parser.parse_args(argv)
+
+    args.work.mkdir(parents=True, exist_ok=True)
+    args.out.mkdir(parents=True, exist_ok=True)
+    wanted = set(filter(None, args.only.split(",")))
+    scenarios = [s for s in SCENARIOS if not wanted or s.id in wanted]
+    cache_states = [c for c in args.caches.split(",") if c]
+
+    origin = prepare_origin(args.work)
+    everything = all_projects(origin)
+    main_head = git(origin, "rev-parse", "main")
+    caches = {"warm": warm_caches(origin, main_head, args.work)} if "warm" in cache_states else {}
+
+    all_results: list[RunResult] = []
+    verdicts: list[dict] = []
+    for scenario in scenarios:
+        results: list[RunResult] = []
+        kinds = ["harmless"] + (["breaking"] if scenario.breaking else [])
+        for kind in kinds:
+            base, head = scenario_commits(origin, scenario, kind)
+            states = (
+                cache_states
+                if kind == "harmless"
+                else ["warm" if "warm" in cache_states else "cold"]
+            )
+            for state in states:
+                runs = args.runs if kind == "harmless" else 1
+                for _ in range(runs):
+                    store = caches.get(state) or cold_caches(args.work)
+                    result = run_pipeline(
+                        scenario, args.variant, kind, state, origin, base, head, args.work, store
+                    )
+                    results.append(result)
+                    log = args.work / "logs" / f"{args.variant}-{scenario.id}-{kind}-{state}.log"
+                    log.parent.mkdir(exist_ok=True)
+                    log.write_text(result.log)
+                    print(
+                        f"[{scenario.id}] {kind:8} {state}: {'pass' if result.passed else 'FAIL'} "
+                        f"{result.total_seconds:6.2f}s selected={','.join(result.selected) or '-'}",
+                        file=sys.stderr,
+                    )
+        v = verdict(scenario, results, everything)
+        for state in cache_states:
+            v[f"{state}_median_s"] = median_seconds(results, "harmless", state)
+        verdicts.append(v)
+        all_results.extend(results)
+
+    stem = f"scenarios-{args.variant}"
+    (args.out / f"{stem}.json").write_text(
+        json.dumps(
+            {"verdicts": verdicts, "runs": [asdict(r) | {"log": None} for r in all_results]},
+            indent=2,
+        )
+        + "\n"
+    )
+    with (args.out / f"{stem}.csv").open("w", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=list(verdicts[0]))
+        writer.writeheader()
+        writer.writerows(
+            {k: (";".join(v) if isinstance(v, list) else v) for k, v in row.items()}
+            for row in verdicts
+        )
+
+    print_table(verdicts)
+    failures = [v for v in verdicts if v["mutation"] == "NOT CAUGHT" or not v["harmless_passed"]]
+    return 1 if failures else 0
+
+
+def print_table(verdicts: list[dict]) -> None:
+    keys = [k for k in verdicts[0] if k != "selected"]
+    print("\t".join(keys))
+    for v in verdicts:
+        print("\t".join(str(v[k]) for k in keys))
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
