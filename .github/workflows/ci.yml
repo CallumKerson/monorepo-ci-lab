@@ -134,7 +134,9 @@ jobs:
         with:
           version: ${{ env.MISE_VERSION }}
           # Standalone binaries only: no language toolchain for tier 1.
-          install_args: hk pkl typos rumdl tombi jactionlint shellcheck aqua:owenlamont/ryl ruff aqua:oxc-project/oxc/oxfmt oxlint
+          install_args: >-
+            hk pkl typos rumdl tombi jactionlint shellcheck ruff oxlint
+            aqua:owenlamont/ryl aqua:oxc-project/oxc/oxfmt
           cache_save: ${{ env.SAVE_CACHE }}
       - name: File-local checks
         env:
