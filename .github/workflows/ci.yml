@@ -1,0 +1,310 @@
+# Recommended PR pipeline. See docs/REPORT.md for the measurements behind it.
+#
+# - plan: finds the merge base and asks mise which tasks a change affects.
+# - tier1: file-local checks (hk) on the changed files only; no toolchains.
+# - tier2: type checks, type-aware lint and tests for the affected projects
+#   and their dependents (`mise run --affected`), one job per ecosystem group.
+# - ci-ok: the single required check; it passes only if every needed job did.
+#
+# Pushes to main (and merge queue runs) check everything and are the only runs
+# that save caches. Pull requests restore caches but never write them.
+#
+# workflow_dispatch inputs switch the variants compared in the report; pull
+# requests always use the defaults.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  merge_group:
+  workflow_dispatch:
+    inputs:
+      topology:
+        description: Tier-2 job shape
+        type: choice
+        options: [auto, matrix, single]
+        default: auto
+      selection:
+        description: Tier-2 project selection
+        type: choice
+        options: [affected, wsi]
+        default: affected
+      rust_cache:
+        description: Rust build cache
+        type: choice
+        options: [rust-cache, mbx]
+        default: rust-cache
+      ts_checker:
+        description: TypeScript type checker
+        type: choice
+        options: [tsrs, tsc]
+        default: tsrs
+      full:
+        description: Check everything, as on main
+        type: boolean
+        default: false
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  # Only pushes to main write caches; everything else restores.
+  SAVE_CACHE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+  TS_CHECKER: ${{ inputs.ts_checker || 'tsrs' }}
+  MISE_VERSION: "2026.11.13"
+  # Install only the tools a job asks for. Without these, `mise run` would
+  # install every tool in mise.toml (Rust included) in a Python-only job; a
+  # missing tool now fails the task instead of slowing every job down.
+  MISE_AUTO_INSTALL: "false"
+  MISE_TASK_RUN_AUTO_INSTALL: "false"
+  CLICOLOR_FORCE: "1"
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      base: ${{ steps.base.outputs.base }}
+      full: ${{ steps.base.outputs.full }}
+      tier2: ${{ steps.plan.outputs.tier2 }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the merge base must be in the clone
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        with:
+          version: ${{ env.MISE_VERSION }}
+          install_args: uv python # only the planner's own runtime
+      - name: Find the base revision
+        id: base
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
+          FORCE_FULL: ${{ inputs.full || false }}
+        run: |
+          base=""
+          case "$EVENT" in
+            pull_request) base=$(git merge-base "origin/$BASE_REF" HEAD || true) ;;
+            merge_group) base="$MERGE_GROUP_BASE" ;;
+          esac
+          if [ -n "$base" ] && [ "$FORCE_FULL" != "true" ] && git cat-file -e "$base^{commit}"; then
+            echo "base=$base" >> "$GITHUB_OUTPUT"
+            echo "full=false" >> "$GITHUB_OUTPUT"
+            echo "Comparing $base...HEAD"
+          else
+            # No base (push to main, merge queue without one, manual full run):
+            # check everything.
+            echo "full=true" >> "$GITHUB_OUTPUT"
+            echo "Full run"
+          fi
+      - name: Explain the selection
+        if: steps.base.outputs.full == 'false'
+        env:
+          BASE: ${{ steps.base.outputs.base }}
+        run: >-
+          mise run --affected --affected-base "$BASE" --affected-head HEAD
+          --affected-explain --dry-run --no-deps test
+      - name: Plan tier-2 jobs
+        id: plan
+        env:
+          TOPOLOGY: ${{ inputs.topology || 'auto' }}
+        run: |
+          if [ "${{ steps.base.outputs.full }}" = "true" ]; then
+            uv run scripts/ci_plan.py --full --topology "$TOPOLOGY"
+          else
+            uv run scripts/ci_plan.py --base "${{ steps.base.outputs.base }}" --topology "$TOPOLOGY"
+          fi
+
+  tier1:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        with:
+          version: ${{ env.MISE_VERSION }}
+          # Standalone binaries only: no language toolchain for tier 1.
+          install_args: hk pkl typos rumdl tombi jactionlint shellcheck aqua:owenlamont/ryl ruff oxfmt oxlint
+          cache_save: ${{ env.SAVE_CACHE }}
+      - name: File-local checks
+        env:
+          BASE: ${{ needs.plan.outputs.base }}
+        # gofmt and rustfmt need their toolchains, so they run in the Go and
+        # Rust tier-2 jobs instead.
+        run: |
+          if [ "${{ needs.plan.outputs.full }}" = "true" ]; then
+            hk check --all --skip-step gofmt --skip-step rustfmt
+          else
+            hk check --from-ref "$BASE" --to-ref HEAD --skip-step gofmt --skip-step rustfmt
+          fi
+
+  tier2:
+    needs: plan
+    if: needs.plan.outputs.tier2 == 'true' && (inputs.selection || 'affected') == 'affected'
+    name: tier2 (${{ matrix.group }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      MISE_TASK_CACHE_DIR: ${{ github.workspace }}/../mise-task-cache
+      USES_PY: ${{ contains(matrix.tools, 'uv') }}
+      USES_TS: ${{ contains(matrix.tools, 'pnpm') }}
+      USES_GO: ${{ contains(matrix.tools, 'golangci-lint') }}
+      USES_RS: ${{ contains(matrix.tools, 'rust') }}
+      RUST_CACHE: ${{ inputs.rust_cache || 'rust-cache' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        with:
+          version: ${{ env.MISE_VERSION }}
+          install_args: >-
+            hk pkl ${{ matrix.tools }}
+            ${{ env.RUST_CACHE == 'mbx' && env.USES_RS == 'true' && 'mr-boxington' || '' }}
+          mise_env: ${{ env.RUST_CACHE == 'mbx' && env.USES_RS == 'true' && 'mbx' || '' }}
+          cache_key_prefix: mise-v1-${{ matrix.group }}
+          cache_save: ${{ env.SAVE_CACHE }}
+
+      # --- Restore caches (each saved only from main, at the end) -----------
+      - name: Restore the mise task cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.MISE_TASK_CACHE_DIR }}
+          key: mise-tasks-${{ matrix.group }}-${{ github.sha }}
+          restore-keys: mise-tasks-${{ matrix.group }}-
+      - name: Restore the uv cache
+        if: env.USES_PY == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/uv
+          key: uv-${{ hashFiles('uv.lock') }}
+          restore-keys: uv-
+      - name: Restore the pnpm store
+        if: env.USES_TS == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/share/pnpm/store
+          key: pnpm-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: pnpm-
+      - name: Restore Go caches
+        if: env.USES_GO == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          # GOCACHE holds Go's test cache: unchanged packages are test hits.
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+            ~/.cache/golangci-lint
+          key: go-${{ hashFiles('**/go.sum', 'go.work.sum') }}-${{ github.sha }}
+          restore-keys: go-${{ hashFiles('**/go.sum', 'go.work.sum') }}-
+      - name: Rust cache (rust-cache)
+        if: env.USES_RS == 'true' && env.RUST_CACHE == 'rust-cache'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ env.SAVE_CACHE }}
+          shared-key: tier2
+      - name: Rust cache (mbx)
+        if: env.USES_RS == 'true' && env.RUST_CACHE == 'mbx'
+        # Saves only for pushes to the default branch unless told otherwise.
+        uses: jdx/mr-boxington-action@b3ef673bd77c5426927fe8836c6185cdae04c2dd # v1.7.4
+        with:
+          backend: github
+
+      # --- Checks -----------------------------------------------------------
+      - name: Toolchain formatters on changed files
+        if: (env.USES_GO == 'true' || env.USES_RS == 'true') && needs.plan.outputs.full == 'false'
+        env:
+          BASE: ${{ needs.plan.outputs.base }}
+        run: |
+          steps=()
+          [ "$USES_GO" = "true" ] && steps+=(--step gofmt)
+          [ "$USES_RS" = "true" ] && steps+=(--step rustfmt)
+          hk check --from-ref "$BASE" --to-ref HEAD "${steps[@]}"
+      - name: Type checks, lint and tests
+        env:
+          TASKS: ${{ matrix.tasks }}
+        run: |
+          mode=read-only
+          [ "$SAVE_CACHE" = "true" ] && mode=read-write
+          # shellcheck disable=SC2086 # TASKS holds names separated by :::
+          mise run --task-cache "$mode" --task-cache-stats --continue-on-error $TASKS
+
+      # --- Save caches (main only) ------------------------------------------
+      - name: Save the mise task cache
+        if: env.SAVE_CACHE == 'true' && success()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.MISE_TASK_CACHE_DIR }}
+          key: mise-tasks-${{ matrix.group }}-${{ github.sha }}
+      - name: Save the uv cache
+        if: env.SAVE_CACHE == 'true' && success() && env.USES_PY == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/uv
+          key: uv-${{ hashFiles('uv.lock') }}
+      - name: Save the pnpm store
+        if: env.SAVE_CACHE == 'true' && success() && env.USES_TS == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/share/pnpm/store
+          key: pnpm-${{ hashFiles('pnpm-lock.yaml') }}
+      - name: Save Go caches
+        if: env.SAVE_CACHE == 'true' && success() && env.USES_GO == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+            ~/.cache/golangci-lint
+          key: go-${{ hashFiles('**/go.sum', 'go.work.sum') }}-${{ github.sha }}
+
+  # Variant B for the report: hk's workspace_indicator picks the projects that
+  # own changed files. It misses dependents, so it never gates merges.
+  tier2-wsi:
+    needs: plan
+    if: inputs.selection == 'wsi' && needs.plan.outputs.full == 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        with:
+          version: ${{ env.MISE_VERSION }}
+      - run: mise deps --monorepo
+      - run: hk run tier2-wsi --from-ref "${{ needs.plan.outputs.base }}" --to-ref HEAD
+
+  ci-ok:
+    # The one required status check. It always runs, so skipped jobs (a
+    # docs-only change skips tier 2) still produce a result for branch
+    # protection.
+    if: always()
+    needs: [plan, tier1, tier2, tier2-wsi]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Check that every needed job passed or was skipped
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Job results: $RESULTS"
+          for result in $RESULTS; do
+            case "$result" in
+              success|skipped) ;;
+              *) echo "A needed job ended with: $result"; exit 1 ;;
+            esac
+          done
