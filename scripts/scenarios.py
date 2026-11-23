@@ -120,7 +120,7 @@ SCENARIOS = (
     Scenario(
         "3",
         "ts-core export",
-        TS_ALL,
+        TS_ALL | {"uv:pulumi-py"},  # through ts-lambda
         harmless=(
             append(
                 TS_CORE,
@@ -190,9 +190,10 @@ SCENARIOS = (
         "rs-core pub fn",
         frozenset({"cargo:rs-core", "cargo:rs-cli"}),
         harmless=(
-            append(
+            replace(
                 RS_CORE,
-                "\npub fn longest(words: &[&str]) -> usize {\n    words.iter().map(|w| w.len()).max().unwrap_or(0)\n}\n",
+                "#[cfg(test)]",
+                "pub fn longest(words: &[&str]) -> usize {\n    words.iter().map(|w| w.len()).max().unwrap_or(0)\n}\n\n#[cfg(test)]",
             ),
         ),
         breaking=(
@@ -491,7 +492,12 @@ def tier2_command(variant: str, base: str, head: str, cache_mode: str) -> list[s
                 "test",
             ]
         case "wsi":
+            # hk does not run mise's [deps] installs; ci.yml runs them first too.
             return [
+                "sh",
+                "-c",
+                'mise deps --monorepo && exec "$@"',
+                "sh",
                 "hk",
                 "run",
                 "tier2-wsi",
@@ -706,13 +712,17 @@ def main(argv: list[str]) -> int:
             )
             for state in states:
                 runs = args.runs if kind == "harmless" else 1
-                for _ in range(runs):
+                for attempt in range(runs):
                     store = caches.get(state) or cold_caches(args.work)
                     result = run_pipeline(
                         scenario, args.variant, kind, state, origin, base, head, args.work, store
                     )
                     results.append(result)
-                    log = args.work / "logs" / f"{args.variant}-{scenario.id}-{kind}-{state}.log"
+                    log = (
+                        args.work
+                        / "logs"
+                        / f"{args.variant}-{scenario.id}-{kind}-{state}-{attempt}.log"
+                    )
                     log.parent.mkdir(exist_ok=True)
                     log.write_text(result.log)
                     print(
