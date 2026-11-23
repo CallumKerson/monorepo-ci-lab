@@ -146,10 +146,11 @@ RUNTIME_BREAK = {
         '.replace(/^-|-$/g, "");',
         '.replace(/^-|-$/g, "").toUpperCase();',
     ),
+    # web-ui's test counts <section> elements; the kit's own tests read text only.
     "4": (
         "libs/ts-ui-kit/src/index.ts",
-        'el.className = "price-tag";',
-        'el.className = "price-tag";\n  el.hidden = true;',
+        'const el = document.createElement("section");',
+        'const el = document.createElement("div");',
     ),
 }
 
@@ -210,14 +211,22 @@ def bench_nextest(work: Path, runs: int) -> dict:
         ["cargo", "nextest", "list", "--workspace", "-E", "rdeps(=rs-core)"], checkout, env
     ).stdout
     return {
-        "rdeps_binaries": sorted(set(re.findall(r"^(rs-[a-z-]+)", listed, re.MULTILINE))),
+        "rdeps_binaries": sorted(set(re.findall(r"^(rs-[a-z-]+)", plain(listed), re.MULTILINE))),
         "per_crate_tasks": median_of(runs, per_crate),
         "rdeps_filterset": median_of(runs, filterset),
     }
 
 
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def plain(output: str) -> str:
+    """Drop colour codes: the root mise.toml sets CARGO_TERM_COLOR=always."""
+    return ANSI.sub("", output)
+
+
 def serde_builds(output: str) -> int:
-    return len(re.findall(r"Compiling serde v", output))
+    return len(re.findall(r"(?:Compiling|Checking)\s+serde v", plain(output)))
 
 
 def bench_hakari(work: Path, runs: int) -> dict:
