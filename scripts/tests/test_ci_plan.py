@@ -67,3 +67,8 @@ def test_nothing_selected_means_no_tier2() -> None:
 
 def test_run_args_separate_tasks() -> None:
     assert ci_plan.run_args(["//a:test", "//b:test"]) == ["//a:test", ":::", "//b:test"]
+
+
+def test_closure_ignores_colour_codes() -> None:
+    coloured = "\x1b[36m[//apps/ts-lambda:typecheck]\x1b[0m $ tsrs -p tsconfig.json\n"
+    assert ci_plan.closure_from_dry_run(coloured) == ["//apps/ts-lambda:typecheck"]

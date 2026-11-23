@@ -44,6 +44,7 @@ ECOSYSTEM_TOOLS: Mapping[str, tuple[str, ...]] = {
 # job is cheaper than the extra runner start-ups (see docs/REPORT.md).
 AUTO_FANOUT_MIN_TASKS = 8
 
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
 DRY_RUN_TASK = re.compile(r"^\[(//[^\]]*)\] \$ ", re.MULTILINE)
 
 
@@ -74,7 +75,8 @@ def run_args(tasks: Iterable[str]) -> list[str]:
 
 
 def closure_from_dry_run(output: str) -> list[str]:
-    return sorted(set(DRY_RUN_TASK.findall(output)))
+    # CI forces colour (CLICOLOR_FORCE), which wraps the task prefix in codes.
+    return sorted(set(DRY_RUN_TASK.findall(ANSI.sub("", output))))
 
 
 def tools_for(tasks: Iterable[str], roots: Mapping[str, str]) -> list[str]:
