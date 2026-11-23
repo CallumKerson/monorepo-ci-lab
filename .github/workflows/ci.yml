@@ -160,7 +160,9 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     env:
-      MISE_TASK_CACHE_DIR: ${{ github.workspace }}/../mise-task-cache
+      # Inside the workspace: actions/cache rejects paths containing `..`, and
+      # only warns, so a cache outside it is silently never saved.
+      MISE_TASK_CACHE_DIR: ${{ github.workspace }}/.cache/mise-tasks
       USES_PY: ${{ contains(matrix.tools, 'uv') }}
       USES_TS: ${{ contains(matrix.tools, 'pnpm') }}
       USES_GO: ${{ contains(matrix.tools, 'golangci-lint') }}
