@@ -117,7 +117,9 @@ outputs = []
 cache = { enabled = true }
 
 [task_templates."go:lint"]
-run = "golangci-lint run ./..."
+# mise runs the Go projects' lint tasks in parallel; without this flag
+# golangci-lint exits with "parallel golangci-lint is running".
+run = "golangci-lint run --allow-parallel-runners ./..."
 depends = ["^lint"]
 sources = ["**/*.go", "go.mod", "go.sum", "@group:go"]
 outputs = []
