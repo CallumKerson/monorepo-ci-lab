@@ -4,7 +4,7 @@ monorepo_root = true
 
 [monorepo]
 # Every directory that has its own mise.toml. Globs are one level deep.
-config_roots = ["libs/*", "apps/*", "infra/*"]
+config_roots = ["libs/*", "apps/*", "infra/*", "scripts"]
 
 # --- Edges the workspace manifests cannot see -------------------------------
 # Go: mise does not read go.mod `require`, so declare Go edges here.
@@ -20,6 +20,10 @@ depends_add = ["node:@mono/ts-lambda", "uv:py-lambda"]
 # in tier 2. Without this, files outside any project select every project.
 [monorepo.projects."custom:docs"]
 root = "docs"
+
+# CI glue (scenario harness, CI planner) with its own unit tests.
+[monorepo.projects."custom:scripts"]
+root = "scripts"
 
 [tools]
 python = "3.14"

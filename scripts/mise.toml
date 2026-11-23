@@ -1,0 +1,7 @@
+# CI glue scripts: a project of their own so their tests run under --affected.
+[tasks.test]
+run = "uv run --no-project --with pytest==9.* pytest -q tests"
+env = { PYTHONPATH = "." }
+sources = ["*.py", "tests/**/*.py"]
+outputs = []
+cache = { enabled = true }
