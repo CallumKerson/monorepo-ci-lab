@@ -226,7 +226,8 @@ def plain(output: str) -> str:
 
 
 def serde_builds(output: str) -> int:
-    return len(re.findall(r"(?:Compiling|Checking)\s+serde v", plain(output)))
+    """serde and serde_core builds; serde_json depends on serde_core alone."""
+    return len(re.findall(r"(?:Compiling|Checking)\s+serde(?:_core)? v", plain(output)))
 
 
 def bench_hakari(work: Path, runs: int) -> dict:
