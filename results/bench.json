@@ -1,0 +1,111 @@
+{
+  "ts-checker": {
+    "versions": {
+      "tsrs": "Version 7.1.0-beta (tsrs 7.1.0-beta.tsrs5, microsoft/TypeScript@3e9236361fa9)",
+      "tsc": "Version 7.0.2"
+    },
+    "tsrs": {
+      "median_s": 1.008,
+      "runs_s": [1.257, 1.008, 1.008]
+    },
+    "tsc": {
+      "median_s": 1.085,
+      "runs_s": [1.085, 1.081, 1.089]
+    }
+  },
+  "vitest": {
+    "3": {
+      "projects": [
+        "libs/ts-core",
+        "libs/ts-ui-kit",
+        "apps/ts-lambda",
+        "apps/ts-cli",
+        "apps/web-ui"
+      ],
+      "whole": {
+        "median_s": 2.449,
+        "runs_s": [2.472, 2.446, 2.449],
+        "exit_codes": {
+          "libs/ts-core": 1,
+          "libs/ts-ui-kit": 0,
+          "apps/ts-lambda": 0,
+          "apps/ts-cli": 1,
+          "apps/web-ui": 1
+        }
+      },
+      "changed": {
+        "median_s": 2.519,
+        "runs_s": [2.517, 2.528, 2.519],
+        "exit_codes": {
+          "libs/ts-core": 1,
+          "libs/ts-ui-kit": 0,
+          "apps/ts-lambda": 0,
+          "apps/ts-cli": 1,
+          "apps/web-ui": 1
+        }
+      },
+      "break_caught_whole": true,
+      "break_caught_changed": true
+    },
+    "4": {
+      "projects": ["libs/ts-ui-kit", "apps/web-ui"],
+      "whole": {
+        "median_s": 1.392,
+        "runs_s": [1.131, 1.784, 1.392],
+        "exit_codes": {
+          "libs/ts-ui-kit": 0,
+          "apps/web-ui": 1
+        }
+      },
+      "changed": {
+        "median_s": 1.276,
+        "runs_s": [1.478, 1.276, 1.225],
+        "exit_codes": {
+          "libs/ts-ui-kit": 0,
+          "apps/web-ui": 1
+        }
+      },
+      "break_caught_whole": true,
+      "break_caught_changed": true
+    }
+  },
+  "nextest": {
+    "rdeps_binaries": ["rs-cli", "rs-core"],
+    "per_crate_tasks": {
+      "median_s": 0.545,
+      "runs_s": [0.547, 0.545, 0.539]
+    },
+    "rdeps_filterset": {
+      "median_s": 0.267,
+      "runs_s": [0.265, 0.267, 0.267]
+    }
+  },
+  "hakari": {
+    "without": {
+      "serde_builds": {
+        "apps/rs-tool": 1,
+        "apps/rs-cli": 2,
+        "libs/rs-core": 0
+      },
+      "seconds": 4.36
+    },
+    "with": {
+      "serde_builds": {
+        "apps/rs-tool": 1,
+        "apps/rs-cli": 1,
+        "libs/rs-core": 0
+      },
+      "seconds": 4.36
+    }
+  },
+  "mbx": {
+    "plain_cold_target": {
+      "median_s": 2.747,
+      "runs_s": [2.729, 2.747, 2.772]
+    },
+    "mbx_warm_store_cold_target": {
+      "median_s": 0.225,
+      "runs_s": [0.225, 0.237, 0.224]
+    }
+  }
+}

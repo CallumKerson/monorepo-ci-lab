@@ -1,0 +1,17 @@
+scenario,title,variant,selected,selection,harmless_passed,mutation,warm_median_s,cold_median_s
+1,py-agent (independent) file,affected,uv:py-agent,exact,True,caught,1.25,1.26
+2,py-common public function,affected,uv:pulumi-py;uv:py-cli;uv:py-common;uv:py-lambda,exact,True,caught,2.61,2.96
+3,ts-core export,affected,node:@mono/ts-cli;node:@mono/ts-core;node:@mono/ts-lambda;node:@mono/ts-ui-kit;node:@mono/web-ui;uv:pulumi-py,exact,True,caught,3.72,3.74
+4,ts-ui-kit component,affected,node:@mono/ts-ui-kit;node:@mono/web-ui,exact,True,caught,2.36,2.51
+5,ts-lambda handler (undeclared edge to pulumi-py),affected,node:@mono/ts-lambda;uv:pulumi-py,exact,True,caught,3.1,3.16
+6,go-common function,affected,go:example.com/mono/apps/go-cli;go:example.com/mono/libs/go-common,exact,True,caught,1.99,4.54
+7,rs-core pub fn,affected,cargo:rs-cli;cargo:rs-core,exact,True,caught,1.67,6.01
+8,rs-tool only,affected,cargo:rs-tool,exact,True,caught,1.38,3.79
+9,docs only,affected,custom:docs,exact,True,caught,0.57,0.57
+10,root mise.toml,affected,cargo:rs-cli;cargo:rs-core;cargo:rs-tool;custom:docs;custom:scripts;go:example.com/mono/apps/go-cli;go:example.com/mono/apps/go-service;go:example.com/mono/libs/go-common;node:@mono/ts-cli;node:@mono/ts-core;node:@mono/ts-lambda;node:@mono/ts-ui-kit;node:@mono/web-ui;uv:pulumi-py;uv:py-agent;uv:py-cli;uv:py-common;uv:py-lambda,exact,True,n/a,4.76,13.15
+11,pnpm-lock.yaml change for ts-cli's dependency only,affected,node:@mono/ts-cli;node:@mono/ts-core;node:@mono/ts-lambda;node:@mono/ts-ui-kit;node:@mono/web-ui;uv:pulumi-py,acceptable,True,n/a,1.76,3.72
+12a,Cargo.lock change,affected,cargo:rs-cli;cargo:rs-core;cargo:rs-tool;custom:docs;custom:scripts;go:example.com/mono/apps/go-cli;go:example.com/mono/apps/go-service;go:example.com/mono/libs/go-common;node:@mono/ts-cli;node:@mono/ts-core;node:@mono/ts-lambda;node:@mono/ts-ui-kit;node:@mono/web-ui;uv:pulumi-py;uv:py-agent;uv:py-cli;uv:py-common;uv:py-lambda,exact,True,n/a,2.45,13.27
+12b,uv.lock change,affected,cargo:rs-cli;cargo:rs-core;cargo:rs-tool;custom:docs;custom:scripts;go:example.com/mono/apps/go-cli;go:example.com/mono/apps/go-service;go:example.com/mono/libs/go-common;node:@mono/ts-cli;node:@mono/ts-core;node:@mono/ts-lambda;node:@mono/ts-ui-kit;node:@mono/web-ui;uv:pulumi-py;uv:py-agent;uv:py-cli;uv:py-common;uv:py-lambda,exact,True,n/a,2.49,13.1
+13,TOML config in one app,affected,cargo:rs-tool,exact,True,caught,1.4,3.78
+14,two independent languages at once,affected,go:example.com/mono/apps/go-service;uv:py-agent,exact,True,caught,2.04,6.63
+15,no-op re-push (same tree as base),affected,,exact,True,n/a,0.53,0.53
