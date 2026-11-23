@@ -181,12 +181,44 @@ jobs:
           cache_save: ${{ env.SAVE_CACHE }}
 
       # --- Restore caches (each saved only from main, at the end) -----------
-      - name: Restore the mise task cache
+      # Main saves one task cache per ecosystem group. Entries are content
+      # addressed, so restoring several into one directory merges them: a job
+      # restores every ecosystem its closure touches, whatever its own group.
+      - name: Restore the mise task cache (uv)
+        if: contains(format(' {0} ', matrix.ecosystems), ' uv ')
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.MISE_TASK_CACHE_DIR }}
-          key: mise-tasks-${{ matrix.group }}-${{ github.sha }}
-          restore-keys: mise-tasks-${{ matrix.group }}-
+          key: mise-tasks-uv-${{ github.sha }}
+          restore-keys: mise-tasks-uv-
+      - name: Restore the mise task cache (node)
+        if: contains(format(' {0} ', matrix.ecosystems), ' node ')
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.MISE_TASK_CACHE_DIR }}
+          key: mise-tasks-node-${{ github.sha }}
+          restore-keys: mise-tasks-node-
+      - name: Restore the mise task cache (go)
+        if: contains(format(' {0} ', matrix.ecosystems), ' go ')
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.MISE_TASK_CACHE_DIR }}
+          key: mise-tasks-go-${{ github.sha }}
+          restore-keys: mise-tasks-go-
+      - name: Restore the mise task cache (cargo)
+        if: contains(format(' {0} ', matrix.ecosystems), ' cargo ')
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.MISE_TASK_CACHE_DIR }}
+          key: mise-tasks-cargo-${{ github.sha }}
+          restore-keys: mise-tasks-cargo-
+      - name: Restore the mise task cache (custom)
+        if: contains(format(' {0} ', matrix.ecosystems), ' custom ')
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.MISE_TASK_CACHE_DIR }}
+          key: mise-tasks-custom-${{ github.sha }}
+          restore-keys: mise-tasks-custom-
       - name: Restore the uv cache
         if: env.USES_PY == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
