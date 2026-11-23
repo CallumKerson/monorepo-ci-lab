@@ -1,0 +1,147 @@
+# Root of the monorepo: pins every tool and defines the shared task templates.
+min_version = "2026.11.10"
+monorepo_root = true
+
+[monorepo]
+# Every directory that has its own mise.toml. Globs are one level deep.
+config_roots = ["libs/*", "apps/*", "infra/*"]
+
+# --- Edges the workspace manifests cannot see -------------------------------
+# Go: mise does not read go.mod `require`, so declare Go edges here.
+[monorepo.projects."go:example.com/mono/apps/go-cli"]
+depends_add = ["go:example.com/mono/libs/go-common"]
+
+# Cross-language: pulumi-py packages both Lambda apps and its tests read
+# their handler sources, so a change in either app must select pulumi-py.
+[monorepo.projects."uv:pulumi-py"]
+depends_add = ["node:@mono/ts-lambda", "uv:py-lambda"]
+
+# docs/ is its own (task-less) project so a docs-only change selects nothing
+# in tier 2. Without this, files outside any project select every project.
+[monorepo.projects."custom:docs"]
+root = "docs"
+
+[tools]
+python = "3.14"
+uv = "0.13.9"
+node = "26.13.1"
+pnpm = "12.22.0"
+go = "1.27.4"
+rust = { version = "1.100.0", components = "clippy,rustfmt" }
+cargo-nextest = "0.9.152"
+golangci-lint = "2.15.0"
+ruff = "0.17.6"
+ty = "0.0.107"
+oxlint = "1.94.0"
+oxfmt = "0.79.0"
+typos = "1.52.1"
+rumdl = "0.3.2"
+tombi = "1.11.1"
+actionlint = "1.7.12"
+hk = "2.13.0"
+pkl = "0.33.1"
+
+[settings]
+experimental = true  # task artifact cache and global_inputs
+
+[env]
+# ty and uv use the single workspace venv at the root.
+# Make uv use the mise-pinned Python, not one it downloads itself.
+UV_PYTHON_PREFERENCE = "only-system"
+VIRTUAL_ENV = "{{ config_root }}/.venv"
+# pnpm installs the TS tools (tsrs, tsgo, vitest) at the root.
+_.path = ["{{ config_root }}/node_modules/.bin"]
+GOWORK = "{{ config_root }}/go.work"
+CARGO_TERM_COLOR = "always"
+
+# --- Task inputs --------------------------------------------------------------
+[task_config]
+# Cascade to every project's config root, so templates can use the groups.
+cascade = true
+# Every task is invalidated by these. For `--affected`, any root-level file
+# (one that belongs to no project) already selects every project.
+global_inputs = ["mise.toml"]
+
+[task_config.input_groups]
+py = ["pyproject.toml", "uv.lock"]
+ts = [
+  "package.json",
+  "pnpm-lock.yaml",
+  "tsconfig.base.json",
+  ".oxlintrc.json",
+]
+go = ["go.work", "go.work.sum", ".golangci.yml"]
+rs = ["Cargo.toml", "Cargo.lock", "clippy.toml"]
+
+# --- Templates: each project extends these ----------------------------------
+# Package installs are [deps] providers in each project, not task
+# dependencies: a dependency without a cache key makes every dependent task
+# miss the artifact cache ("dependency completed without a cache key").
+#
+# Upstream projects' sources reach the cache key through `^typecheck` /
+# `^build`, whose cache keys propagate to dependents.
+[task_templates."py:typecheck"]
+run = "ty check src tests"
+depends = ["^typecheck"]
+sources = ["src/**/*.py", "tests/**/*.py", "pyproject.toml", "@group:py"]
+outputs = []
+cache = { enabled = true }
+
+[task_templates."py:test"]
+run = "uv run --frozen --no-sync pytest"
+depends = [":typecheck"]
+sources = ["src/**/*.py", "tests/**/*.py", "pyproject.toml", "@group:py"]
+outputs = []
+cache = { enabled = true }
+
+[task_templates."ts:typecheck"]
+run = "tsrs -p tsconfig.json"
+depends = ["^typecheck"]
+sources = ["src/**", "*.ts", "package.json", "tsconfig.json", "@group:ts"]
+outputs = []
+cache = { enabled = true }
+
+[task_templates."ts:lint"]
+# Type-aware rules need the type checker's view of the whole program.
+run = "oxlint --type-aware --deny-warnings src"
+depends = ["^typecheck"]
+sources = ["src/**", "package.json", "tsconfig.json", "@group:ts"]
+outputs = []
+cache = { enabled = true }
+
+[task_templates."ts:test"]
+run = "vitest run"
+depends = [":typecheck"]
+sources = ["src/**", "*.ts", "package.json", "tsconfig.json", "@group:ts"]
+outputs = []
+cache = { enabled = true }
+
+[task_templates."go:lint"]
+run = "golangci-lint run ./..."
+depends = ["^lint"]
+sources = ["**/*.go", "go.mod", "go.sum", "@group:go"]
+outputs = []
+cache = { enabled = true }
+
+[task_templates."go:test"]
+# Go's own test cache narrows within the module (tier 3); persist GOCACHE.
+run = "go test ./..."
+depends = [":lint"]
+sources = ["**/*.go", "go.mod", "go.sum", "@group:go"]
+outputs = []
+cache = { enabled = true }
+
+[task_templates."rs:lint"]
+# Run from the crate directory, so cargo checks only this package.
+run = "cargo clippy --all-targets --locked -- -D warnings"
+depends = ["^lint"]
+sources = ["src/**", "Cargo.toml", "@group:rs"]
+outputs = []
+cache = { enabled = true }
+
+[task_templates."rs:test"]
+run = "cargo nextest run --locked --no-tests=fail"
+depends = [":lint"]
+sources = ["src/**", "Cargo.toml", "@group:rs"]
+outputs = []
+cache = { enabled = true }

@@ -1,0 +1,15 @@
+[tasks.typecheck]
+extends = "ts:typecheck"
+
+[tasks.lint]
+extends = "ts:lint"
+
+[tasks.test]
+extends = "ts:test"
+
+# Installs the whole pnpm workspace before this project's tasks run. Defined
+# per project (not at the root) so only runs that touch TypeScript install it.
+[deps.pnpm]
+auto = true
+dir = "../.."
+run = "pnpm install --frozen-lockfile --prefer-offline"

@@ -1,0 +1,12 @@
+{
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "@typescript/native-preview": "7.0.0-dev.20260707.2",
+    "oxlint-tsgolint": "^7.0.2008",
+    "tsrs": "7.1.0-beta.tsrs5",
+    "typescript": "7.0.2",
+    "vitest": "^4"
+  },
+  "packageManager": "pnpm@12.22.0"
+}

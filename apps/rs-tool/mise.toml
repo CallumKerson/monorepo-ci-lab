@@ -1,0 +1,5 @@
+[tasks.lint]
+extends = "rs:lint"
+
+[tasks.test]
+extends = "rs:test"

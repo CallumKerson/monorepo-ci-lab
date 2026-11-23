@@ -1,0 +1,12 @@
+[project]
+name = "py-cli"
+version = "0.1.0"
+requires-python = ">=3.14"
+dependencies = ["py-common"]
+
+[build-system]
+requires = ["uv_build>=0.9,<1"]
+build-backend = "uv_build"
+
+[tool.uv.sources]
+py-common = { workspace = true }

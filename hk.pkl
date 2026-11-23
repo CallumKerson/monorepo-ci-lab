@@ -1,0 +1,75 @@
+amends "package://github.com/jdx/hk/releases/download/v2.13.0/hk@2.13.0#/Config.pkl"
+import "package://github.com/jdx/hk/releases/download/v2.13.0/hk@2.13.0#/Builtins.pkl"
+
+min_hk_version = "2.13.0"
+
+exclude = List("**/node_modules/**", "**/.venv/**", "**/target/**", "**/dist/**", "pnpm-lock.yaml", "uv.lock", "Cargo.lock")
+
+local ts_globs = List("**/*.ts", "**/*.tsx", "**/*.js", "**/*.mjs", "**/*.json")
+
+// Tier 1: file-local checks. Each runs only on the files it is given, so CI
+// passes just the files changed since the merge base (`hk check --from-ref`).
+// None of these needs a language's packages installed.
+local tier1 = new Mapping<String, Step> {
+  ["typos"] = Builtins.typos
+  ["rumdl"] = Builtins.rumdl
+  ["tombi"] = Builtins.tombi
+  ["tombi_format"] = Builtins.tombi_format
+  ["actionlint"] = Builtins.actionlint
+  ["ruff"] = Builtins.ruff
+  ["ruff_format"] = Builtins.ruff_format
+  // Builtin oxfmt also formats Markdown, TOML and YAML; leave those to rumdl
+  // and tombi.
+  ["oxfmt"] = (Builtins.oxfmt) { glob = ts_globs }
+  // Syntax-level oxlint rules only; type-aware rules run per project in tier 2.
+  ["oxlint"] = Builtins.ox_lint
+  ["gofmt"] = Builtins.go_fmt
+  ["rustfmt"] = Builtins.rustfmt
+}
+
+hooks {
+  ["pre-commit"] {
+    fix = true
+    stash = "git"
+    steps = tier1
+  }
+  ["check"] {
+    steps = tier1
+  }
+  ["fix"] {
+    fix = true
+    steps = tier1
+  }
+  ["commit-msg"] {
+    steps {
+      ["check_conventional_commit"] = Builtins.check_conventional_commit
+    }
+  }
+  // Variant B for the comparison in docs/REPORT.md: project-level checks
+  // selected by hk's `workspace_indicator` (the project that owns a changed
+  // file). It cannot see dependents, so it is not used for gating.
+  ["tier2-wsi"] {
+    steps {
+      ["py"] {
+        glob = "**/*.py"
+        workspace_indicator = "pyproject.toml"
+        check = "cd {{workspace}} && ty check src tests && uv run --frozen pytest"
+      }
+      ["ts"] {
+        glob = List("**/*.ts", "**/*.tsx")
+        workspace_indicator = "package.json"
+        check = "cd {{workspace}} && tsrs -p tsconfig.json && oxlint --type-aware src && vitest run"
+      }
+      ["go"] {
+        glob = "**/*.go"
+        workspace_indicator = "go.mod"
+        check = "cd {{workspace}} && golangci-lint run ./... && go test ./..."
+      }
+      ["rs"] {
+        glob = "**/*.rs"
+        workspace_indicator = "Cargo.toml"
+        check = "cd {{workspace}} && cargo clippy --all-targets --locked -- -D warnings && cargo nextest run --locked"
+      }
+    }
+  }
+}
