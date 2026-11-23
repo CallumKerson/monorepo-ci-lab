@@ -5,7 +5,8 @@ fn checksum(data: &[u8]) -> u32 {
 
 fn main() {
     let input = std::env::args().nth(1).unwrap_or_default();
-    println!("{:08x}", checksum(input.as_bytes()));
+    let out = serde_json::json!({ "checksum": format!("{:08x}", checksum(input.as_bytes())) });
+    println!("{out}");
 }
 
 #[cfg(test)]

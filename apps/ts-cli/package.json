@@ -9,6 +9,6 @@
   },
   "dependencies": {
     "@mono/ts-core": "workspace:*",
-    "picocolors": "^1"
+    "kleur": "^4"
   }
 }

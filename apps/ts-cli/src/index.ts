@@ -1,4 +1,4 @@
-import pc from "picocolors";
+import kleur from "kleur";
 import { slugify } from "@mono/ts-core";
 
 export function run(args: readonly string[]): string {
@@ -6,5 +6,5 @@ export function run(args: readonly string[]): string {
 }
 
 export function render(args: readonly string[]): string {
-  return pc.green(run(args));
+  return kleur.green(run(args));
 }

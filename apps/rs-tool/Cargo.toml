@@ -5,3 +5,6 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+# serde without `derive`: built alone, this crate compiles serde with a
+# different feature set from rs-cli (see the cargo-hakari comparison).
+serde_json = { workspace = true }

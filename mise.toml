@@ -111,7 +111,7 @@ cache = { enabled = true }
 
 [task_templates."ts:test"]
 run = "vitest run"
-depends = [":typecheck"]
+depends = [":typecheck", ":lint"]
 sources = ["src/**", "*.ts", "package.json", "tsconfig.json", "@group:ts"]
 outputs = []
 cache = { enabled = true }
