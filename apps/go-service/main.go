@@ -1,4 +1,4 @@
-// Command go-service serves a health endpoint.
+// Command go-service serves a health endpoint and a stock API.
 package main
 
 import (
@@ -12,6 +12,5 @@ func health(w http.ResponseWriter, _ *http.Request) {
 }
 
 func main() {
-	http.HandleFunc("/health", health)
-	log.Fatal(http.ListenAndServe(":8080", nil))
+	log.Fatal(http.ListenAndServe(":8080", newStore().routes()))
 }
