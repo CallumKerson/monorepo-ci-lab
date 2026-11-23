@@ -33,7 +33,12 @@ def test_cross_language_closure_adds_tools() -> None:
     groups = ci_plan.group_tasks(["//infra/pulumi-py:test"], ROOTS, "matrix")
     closures = {"uv": ci_plan.closure_from_dry_run(DRY_RUN)}
     assert ci_plan.plan(groups, closures, ROOTS)["matrix"]["include"] == [
-        {"group": "uv", "tasks": "//infra/pulumi-py:test", "tools": "node pnpm oxlint python uv ty"}
+        {
+            "group": "uv",
+            "tasks": "//infra/pulumi-py:test",
+            "tools": "node pnpm oxlint python uv ty",
+            "ecosystems": "node uv",
+        }
     ]
 
 
@@ -72,3 +77,10 @@ def test_run_args_separate_tasks() -> None:
 def test_closure_ignores_colour_codes() -> None:
     coloured = "\x1b[36m[//apps/ts-lambda:typecheck]\x1b[0m $ tsrs -p tsconfig.json\n"
     assert ci_plan.closure_from_dry_run(coloured) == ["//apps/ts-lambda:typecheck"]
+
+
+def test_plan_lists_closure_ecosystems_for_cache_restore() -> None:
+    groups = {"uv": ["//infra/pulumi-py:test"]}
+    closures = {"uv": ["//infra/pulumi-py:test", "//apps/ts-lambda:typecheck"]}
+    plan = ci_plan.plan(groups, closures, ROOTS)
+    assert plan["matrix"]["include"][0]["ecosystems"] == "node uv"
