@@ -1,5 +1,8 @@
 //! Shared logic for the Rust apps.
 
+pub mod summary;
+pub mod table;
+
 use serde::Serialize;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
