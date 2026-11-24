@@ -16,19 +16,28 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Name this project's task cache artifact
+    - name: Collect the task cache entries this job wrote
       if: inputs.save == 'true'
-      id: name
+      id: new
       shell: bash
       env:
         PROJECT: ${{ inputs.project }}
-      run: echo "artifact=mise-tasks-${PROJECT//\//-}" >> "$GITHUB_OUTPUT"
-    - name: Upload the task cache
+      # Entries are flat files (v2/<hash>.json); the restored ones are older
+      # than the marker restore-caches left.
+      run: |
+        out="$RUNNER_TEMP/mise-tasks-new"
+        mkdir -p "$out"
+        cd "$MISE_TASK_CACHE_DIR"
+        find . -type f -newer "$RUNNER_TEMP/mise-tasks-restored" -exec cp --parents {} "$out" \;
+        echo "Task cache entries written: $(find "$out" -type f | wc -l)"
+        echo "dir=$out" >> "$GITHUB_OUTPUT"
+        echo "artifact=mise-tasks-${PROJECT//\//-}" >> "$GITHUB_OUTPUT"
+    - name: Upload the new task cache entries
       if: inputs.save == 'true'
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
-        name: ${{ steps.name.outputs.artifact }}
-        path: ${{ env.MISE_TASK_CACHE_DIR }}
+        name: ${{ steps.new.outputs.artifact }}
+        path: ${{ steps.new.outputs.dir }}
         include-hidden-files: true
         retention-days: 1
         if-no-files-found: ignore
