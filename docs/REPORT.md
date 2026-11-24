@@ -25,7 +25,10 @@
   failed silently. See [What had to change](#what-had-to-change).
 - **mbx loses to rust-cache on hosted runners** (35 s against 27 s for a warm
   Rust job); it is for self-hosted runners with a persistent store.
-- **Next:** measure the remote task cache, and prune the merged task cache.
+- **A remote task cache works, but writes only from protected branches.**
+  Locally it matched the local task cache to within 0.3 s on every scenario.
+  See [Remote task cache](#remote-task-cache).
+- **Next:** prune the merged task cache.
 
 The scenario and benchmark timings are local, on an Apple silicon Mac, with
 each pipeline run in a fresh clone at a fixed path, like a CI runner. They
@@ -441,6 +444,36 @@ on. Upstream sources reach a dependent's key through `^typecheck` (Python, TS)
 and `^lint` (Go, Rust), so a cached pass cannot survive a change in a
 dependency.
 
+## Remote task cache
+
+Tried locally only, on 2026-11-24, against `mbx-cache` (built from
+`jdx/mr-boxington-cache` at `b59afa4`; the crates.io entry is an empty 0.0.0
+placeholder) on loopback, with filesystem storage and a token grant.
+
+`scripts/scenarios.py --caches warm --remote-cache URL` warms the server from
+main, then starts every PR run with an empty local task cache, so each hit has
+to come from the server. Results are in `docs/results/scenarios-remote.*`.
+
+- **Same correctness and speed as the local task cache.** Selection, harmless
+  passes and caught mutations matched, and every warm median was within 0.3 s
+  of the local one (scenario 10: 6.19 s against 6.21 s). In 12a, 38 of 39
+  tasks were restored from the server. Loopback adds no network latency, so
+  this shows the cache behaves the same, not what a hosted server costs.
+- **mise writes only from a push to a protected branch.** On GitHub Actions
+  it needs `GITHUB_EVENT_NAME=push`, a branch ref and
+  `GITHUB_REF_PROTECTED=true` (GitLab has the equivalent). Anywhere else,
+  `read-write` becomes `read-only` and `write-only` turns the remote off, with
+  no warning. A developer machine can never write. This lab's `main` is not
+  protected, so on GitHub the server would never fill until it is.
+- **The stats don't say where a hit came from.** `--task-cache-stats` counts
+  local and remote hits together; only an empty local cache proves the remote
+  works.
+- **On GitHub it would replace the artifact merge.** Jobs would read and write
+  the server directly, so the per-job `mise-tasks-*` artifacts, the `ci-ok`
+  merge and the `mise-tasks-<sha>` cache go away, as does the unbounded
+  growth of that cache. The cost is running the server (`mbx-cache` on S3,
+  with OIDC so CI holds no token).
+
 ## Known gaps and risks
 
 - **Experimental mise features.** `--affected`, the artifact cache, input
@@ -499,6 +532,7 @@ mise run '//...:test'                                       # everything
 mise run lint --base main                                   # tier 1, as CI runs it
 mise run //scripts:plan -- --base main                      # CI's matrix
 uv run scripts/scenarios.py                                 # correctness and timings
+uv run scripts/scenarios.py --caches warm --remote-cache URL  # against a remote task cache
 uv run scripts/bench.py                                     # tool comparisons
 mise run //scripts:test                                     # planner unit tests
 ```
