@@ -389,7 +389,6 @@ dependency.
 ```sh
 mise run '//...:test'                                       # everything
 uv run scripts/scenarios.py                                 # correctness and timings
-uv run scripts/scenarios.py --variant wsi --caches warm --runs 1
 uv run scripts/bench.py                                     # tool comparisons
 mise run //scripts:test                                     # planner unit tests
 ```

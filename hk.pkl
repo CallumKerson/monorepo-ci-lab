@@ -103,32 +103,4 @@ hooks {
   ["ci"] {
     steps = file_local
   }
-  // Variant B for the comparison in docs/REPORT.md: project-level checks
-  // selected by hk's `workspace_indicator` (the project that owns a changed
-  // file). It cannot see dependents, so it is not used for gating.
-  ["tier2-wsi"] {
-    steps {
-      ["py"] {
-        glob = "**/*.py"
-        workspace_indicator = "pyproject.toml"
-        check = "cd {{workspace}} && ty check src tests && uv run --frozen pytest"
-      }
-      ["ts"] {
-        glob = List("**/*.ts", "**/*.tsx")
-        workspace_indicator = "package.json"
-        check = "cd {{workspace}} && tsrs -p tsconfig.json && oxlint --type-aware src && vitest run"
-      }
-      ["go"] {
-        glob = "**/*.go"
-        workspace_indicator = "go.mod"
-        check = "cd {{workspace}} && golangci-lint run ./... && go test ./..."
-      }
-      ["rs"] {
-        glob = "**/*.rs"
-        workspace_indicator = "Cargo.toml"
-        check =
-          "cd {{workspace}} && cargo clippy --all-targets --locked -- -D warnings && cargo nextest run --locked"
-      }
-    }
-  }
 }

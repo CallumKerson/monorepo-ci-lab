@@ -17,7 +17,7 @@ Caches emulate GitHub Actions:
   cargo's target directory), restored read-only, as PR runs restore but never
   save.
 
-Usage: uv run scripts/scenarios.py [--runs N] [--only 1,2] [--variant affected]
+Usage: uv run scripts/scenarios.py [--runs N] [--only 1,2]
 """
 
 import argparse
@@ -399,7 +399,6 @@ class Caches:
 @dataclass
 class RunResult:
     scenario: str
-    variant: str
     kind: str  # harmless or breaking
     cache: str  # cold or warm
     passed: bool
@@ -478,45 +477,25 @@ def affected_selection(
     return projects, tasks
 
 
-def tier2_command(variant: str, base: str, head: str, cache_mode: str) -> list[str]:
-    match variant:
-        case "affected":
-            return [
-                "mise",
-                "run",
-                "--affected",
-                "--affected-base",
-                base,
-                "--affected-head",
-                head,
-                "--affected-explain",
-                "--task-cache",
-                cache_mode,
-                "--continue-on-error",
-                "test",
-            ]
-        case "wsi":
-            # hk does not run mise's [deps] installs; ci.yml runs them first too.
-            return [
-                "sh",
-                "-c",
-                'mise deps --monorepo && exec "$@"',
-                "sh",
-                "hk",
-                "run",
-                "tier2-wsi",
-                "--from-ref",
-                base,
-                "--to-ref",
-                head,
-                "--no-fail-fast",
-            ]
-    raise ValueError(variant)
+def tier2_command(base: str, head: str, cache_mode: str) -> list[str]:
+    return [
+        "mise",
+        "run",
+        "--affected",
+        "--affected-base",
+        base,
+        "--affected-head",
+        head,
+        "--affected-explain",
+        "--task-cache",
+        cache_mode,
+        "--continue-on-error",
+        "test",
+    ]
 
 
 def run_pipeline(
     scenario: Scenario,
-    variant: str,
     kind: str,
     cache: str,
     origin: Path,
@@ -543,11 +522,10 @@ def run_pipeline(
     )
     # PR runs read the task cache but never write it.
     t2_ok, t2_s, t2_log = timed(
-        ["mise", "x", "--", *tier2_command(variant, base, head, "read-only")], checkout, env
+        ["mise", "x", "--", *tier2_command(base, head, "read-only")], checkout, env
     )
     return RunResult(
         scenario.id,
-        variant,
         kind,
         cache,
         graph_ok and t1_ok and t2_ok,
@@ -624,7 +602,6 @@ def verdict(scenario: Scenario, results: list[RunResult], everything: frozenset[
     return {
         "scenario": scenario.id,
         "title": scenario.title,
-        "variant": results[0].variant,
         "selected": harmless[0].selected if harmless else [],
         "selection": "exact" if exact else ("acceptable" if acceptable else "WRONG"),
         "harmless_passed": all(r.passed for r in harmless),
@@ -680,7 +657,6 @@ def main(argv: list[str]) -> int:
         "--runs", type=int, default=3, help="timed runs per harmless change and cache state"
     )
     parser.add_argument("--only", default="", help="comma-separated scenario IDs")
-    parser.add_argument("--variant", default="affected", choices=["affected", "wsi"])
     parser.add_argument(
         "--caches", default="warm,cold", help="cache states to time: warm, cold or both"
     )
@@ -715,14 +691,10 @@ def main(argv: list[str]) -> int:
                 for attempt in range(runs):
                     store = caches.get(state) or cold_caches(args.work)
                     result = run_pipeline(
-                        scenario, args.variant, kind, state, origin, base, head, args.work, store
+                        scenario, kind, state, origin, base, head, args.work, store
                     )
                     results.append(result)
-                    log = (
-                        args.work
-                        / "logs"
-                        / f"{args.variant}-{scenario.id}-{kind}-{state}-{attempt}.log"
-                    )
+                    log = args.work / "logs" / f"{scenario.id}-{kind}-{state}-{attempt}.log"
                     log.parent.mkdir(exist_ok=True)
                     log.write_text(result.log)
                     print(
@@ -736,7 +708,7 @@ def main(argv: list[str]) -> int:
         verdicts.append(v)
         all_results.extend(results)
 
-    stem = f"scenarios-{args.variant}"
+    stem = "scenarios"
     (args.out / f"{stem}.json").write_text(
         json.dumps(
             {"verdicts": verdicts, "runs": [asdict(r) | {"log": None} for r in all_results]},
