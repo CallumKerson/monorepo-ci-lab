@@ -29,6 +29,7 @@ import statistics
 import subprocess
 import sys
 import time
+import uuid
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -383,9 +384,14 @@ def tool_env(checkout: Path, extra: dict[str, str] | None = None) -> dict[str, s
 
 @dataclass
 class Caches:
-    """Directories that CI restores; copied per run so runs cannot write them."""
+    """Directories that CI restores; copied per run so runs cannot write them.
+
+    With `remote` set (mise's remote task cache settings), runs start with an
+    empty local task cache, so every task cache hit comes from the server.
+    """
 
     root: Path
+    remote: dict[str, str] = field(default_factory=dict)
 
     @property
     def task(self) -> Path:
@@ -437,13 +443,15 @@ def run_env(checkout: Path, run_dir: Path, caches: Caches) -> dict[str, str]:
     clone_copy(caches.go, run_dir / "go-build")
     if caches.target.exists():
         clone_copy(caches.target, checkout / "target")
+    task_cache = run_dir / "mise-tasks" if caches.remote else caches.task
     return tool_env(
         checkout,
         {
-            "MISE_TASK_CACHE_DIR": str(caches.task),
+            "MISE_TASK_CACHE_DIR": str(task_cache),
             "MISE_STATE_DIR": str(run_dir / "state"),
             "GOCACHE": str(run_dir / "go-build"),
-        },
+        }
+        | caches.remote,
     )
 
 
@@ -544,9 +552,9 @@ def run_pipeline(
     )
 
 
-def warm_caches(origin: Path, base: str, work: Path) -> Caches:
+def warm_caches(origin: Path, base: str, work: Path, remote: dict[str, str]) -> Caches:
     """Run the full suite on the base, as a push to main does, and keep its caches."""
-    caches = Caches(work / "caches-warm")
+    caches = Caches(work / "caches-warm", remote)
     if caches.root.exists():
         shutil.rmtree(caches.root)
     caches.root.mkdir(parents=True)
@@ -558,7 +566,10 @@ def warm_caches(origin: Path, base: str, work: Path) -> Caches:
             "MISE_TASK_CACHE_DIR": str(caches.task),
             "MISE_STATE_DIR": str(work / "warm-state"),
             "GOCACHE": str(caches.go),
-        },
+        }
+        | remote
+        # mise writes to a remote cache only from a push to a protected branch.
+        | (TRUSTED_PUSH if remote else {}),
     )
     ok, seconds, log = timed(
         ["mise", "run", "--task-cache", "read-write", "//...:test"], checkout, env
@@ -568,6 +579,26 @@ def warm_caches(origin: Path, base: str, work: Path) -> Caches:
     shutil.move(checkout / "target", caches.target)
     print(f"warmed caches in {seconds:.1f}s", file=sys.stderr)
     return caches
+
+
+TRUSTED_PUSH = {
+    "GITHUB_ACTIONS": "true",
+    "GITHUB_EVENT_NAME": "push",
+    "GITHUB_REF_TYPE": "branch",
+    "GITHUB_REF_PROTECTED": "true",
+}
+
+
+def remote_cache(url: str) -> dict[str, str]:
+    """mise's remote task cache settings, in a namespace new to this run."""
+    if not url:
+        return {}
+    return {
+        "MISE_TASK_CACHE_REMOTE_URL": url,
+        "MISE_TASK_CACHE_REMOTE_NAMESPACE": f"scenarios/{uuid.uuid4()}",
+        # tool_env drops the caller's MISE_ variables, so pass the token on.
+        "MISE_TASK_CACHE_REMOTE_TOKEN": os.environ.get("MISE_TASK_CACHE_REMOTE_TOKEN", ""),
+    }
 
 
 def cold_caches(work: Path) -> Caches:
@@ -665,6 +696,13 @@ def main(argv: list[str]) -> int:
         "--caches", default="warm,cold", help="cache states to time: warm, cold or both"
     )
     parser.add_argument("--out", type=Path, default=REPO / "docs" / "results")
+    parser.add_argument(
+        "--remote-cache",
+        default="",
+        metavar="URL",
+        help="warm runs read the task cache from this mise remote cache server only "
+        "(token in MISE_TASK_CACHE_REMOTE_TOKEN); results go to scenarios-remote.*",
+    )
     args = parser.parse_args(argv)
 
     args.work.mkdir(parents=True, exist_ok=True)
@@ -676,7 +714,12 @@ def main(argv: list[str]) -> int:
     origin = prepare_origin(args.work)
     everything = all_projects(origin)
     main_head = git(origin, "rev-parse", "main")
-    caches = {"warm": warm_caches(origin, main_head, args.work)} if "warm" in cache_states else {}
+    remote = remote_cache(args.remote_cache)
+    caches = (
+        {"warm": warm_caches(origin, main_head, args.work, remote)}
+        if "warm" in cache_states
+        else {}
+    )
 
     all_results: list[RunResult] = []
     verdicts: list[dict] = []
@@ -712,7 +755,7 @@ def main(argv: list[str]) -> int:
         verdicts.append(v)
         all_results.extend(results)
 
-    stem = "scenarios"
+    stem = "scenarios-remote" if args.remote_cache else "scenarios"
     (args.out / f"{stem}.json").write_text(
         json.dumps(
             {"verdicts": verdicts, "runs": [asdict(r) | {"log": None} for r in all_results]},
