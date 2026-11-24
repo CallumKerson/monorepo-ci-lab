@@ -142,7 +142,7 @@ jobs:
       # hk's step results (reports/hk.junit.xml) as a summary and a status.
       - name: Report results
         if: ${{ !cancelled() }}
-        uses: CallumKerson/test-reports-action@a4d5c4b4345ee9ddb62623a091af0bd90e322094 # v0.2.1
+        uses: CallumKerson/test-reports-action@11c69336085ab1b2ac21420a62098f96e268960f # v0.3.0
         with:
           name: lint
 
@@ -194,7 +194,7 @@ jobs:
       # and a `Tests (<project>) / <tool>` commit status.
       - name: Report test results
         if: ${{ !cancelled() }}
-        uses: CallumKerson/test-reports-action@a4d5c4b4345ee9ddb62623a091af0bd90e322094 # v0.2.1
+        uses: CallumKerson/test-reports-action@11c69336085ab1b2ac21420a62098f96e268960f # v0.3.0
         with:
           name: ${{ matrix.project }}
       - name: Save caches

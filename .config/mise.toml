@@ -66,8 +66,8 @@ CARGO_TERM_COLOR = "always"
 GOLANGCI_CONFIG = "{{ config_root }}/.config/golangci.yaml"
 OXLINT_CONFIG = "{{ config_root }}/.config/oxlintrc.json"
 RUSTFMT_CONFIG = "{{ config_root }}/.config/rustfmt.toml"
-# cargo's default for this workspace, set so rs:test can find nextest's
-# JUnit report.
+# cargo's default for this workspace, set so nextest.toml's report paths, which
+# climb out of target/nextest/<profile>, always reach the workspace root.
 CARGO_TARGET_DIR = "{{ config_root }}/target"
 
 # --- Repository-wide tasks -----------------------------------------------------
@@ -201,17 +201,12 @@ outputs = []
 cache = { enabled = true }
 
 [task_templates."rs:test"]
-# nextest writes JUnit only to target/nextest/<profile>/junit.xml, so each
-# crate has a profile named after its directory (.config/nextest.toml), and
-# crates tested at once don't overwrite each other's report.
-run = """
-profile=$(basename "$PWD")
-status=0
-cargo nextest run --locked --no-tests=fail --profile "$profile" || status=$?
-mkdir -p reports
-cp "$CARGO_TARGET_DIR/nextest/$profile/junit.xml" reports/nextest.junit.xml || true
-exit "$status"
-"""
+# Each crate has a nextest profile named after its directory
+# (.config/nextest.toml), which writes the JUnit report to the crate's
+# reports/. It can't stay in target/nextest/<profile>/junit.xml, which
+# test-reports-action also finds: mise caches only outputs inside the task's
+# directory, and a cache hit has to restore the report.
+run = 'cargo nextest run --locked --no-tests=fail --profile "$(basename "$PWD")"'
 depends = [":lint"]
 sources = ["src/**", "Cargo.toml", "@group:rs"]
 outputs = ["reports/nextest.junit.xml"]
