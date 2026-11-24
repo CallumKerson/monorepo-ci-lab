@@ -44,6 +44,15 @@ on:
         description: Check everything, as on main
         type: boolean
         default: false
+      task_cache:
+        description: mise task cache (off forces every check to run, for build benchmarks)
+        type: choice
+        options: [on, off]
+        default: "on"
+      rust_cold:
+        description: Ignore existing Rust build caches (a fresh key per run)
+        type: boolean
+        default: false
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -168,6 +177,8 @@ jobs:
       USES_GO: ${{ contains(matrix.tools, 'golangci-lint') }}
       USES_RS: ${{ contains(matrix.tools, 'rust') }}
       RUST_CACHE: ${{ inputs.rust_cache || 'rust-cache' }}
+      # A per-run key restores nothing, for cold-cache benchmarks.
+      RUST_CACHE_GENERATION: ${{ inputs.rust_cold && format('cold-{0}', github.run_id) || 'v1' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -252,12 +263,16 @@ jobs:
         with:
           save-if: ${{ env.SAVE_CACHE }}
           shared-key: tier2
+          prefix-key: ${{ env.RUST_CACHE_GENERATION }}-rust
       - name: Rust cache (mbx)
         if: env.USES_RS == 'true' && env.RUST_CACHE == 'mbx'
         # Saves only for pushes to the default branch unless told otherwise.
         uses: jdx/mr-boxington-action@b3ef673bd77c5426927fe8836c6185cdae04c2dd # v1.7.4
         with:
           backend: github
+          cache-generation: ${{ env.RUST_CACHE_GENERATION }}
+          # Manual runs are trusted, and the mbx benchmark needs a warm store.
+          save-on-workflow-dispatch: true
 
       # --- Checks -----------------------------------------------------------
       - name: Toolchain formatters on changed files
@@ -272,9 +287,11 @@ jobs:
       - name: Type checks, lint and tests
         env:
           TASKS: ${{ matrix.tasks }}
+          TASK_CACHE: ${{ inputs.task_cache || 'on' }}
         run: |
           mode=read-only
           [ "$SAVE_CACHE" = "true" ] && mode=read-write
+          [ "$TASK_CACHE" = "off" ] && mode=off
           # shellcheck disable=SC2086 # TASKS holds names separated by :::
           mise run --task-cache "$mode" --task-cache-stats --continue-on-error $TASKS
 
