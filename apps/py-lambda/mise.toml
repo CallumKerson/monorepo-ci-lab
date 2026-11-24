@@ -11,4 +11,7 @@ extends = "py:test"
 [deps.uv]
 auto = true
 dir = "../.."
-run = "uv sync --all-packages --frozen"
+# The provider takes its tools from the root config (its dir), which has no
+# Python, so on a machine with a global one uv would build the venv with it.
+# Pass this project's pinned Python explicitly.
+run = "uv sync --all-packages --frozen --python \"$(mise -C '{{ config_root }}' which python)\""
