@@ -1,12 +1,19 @@
 name: Save the task cache
 description: >-
   On main, add every project job's new task cache entries to the previous
-  cache and save the result as the repository's single entry. Entries are
-  content addressed, so merging the directories merges the caches.
+  cache, drop the entries no job has used recently, and save the result as
+  the repository's single entry. Entries are content addressed, so merging
+  the directories merges the caches.
 inputs:
   save:
     description: Whether to save ("true" on main)
     default: "false"
+  max-age-days:
+    description: >-
+      Remove entries unused for longer than this. Jobs on main upload the
+      entries they hit as well as the ones they wrote, so an entry stays while
+      main keeps using it; the weekly full run uses every current one.
+    default: "14"
 runs:
   using: composite
   steps:
@@ -25,6 +32,12 @@ runs:
         pattern: mise-tasks-*
         path: ${{ env.MISE_TASK_CACHE_DIR }}
         merge-multiple: true
+    - name: Remove unused entries
+      if: inputs.save == 'true'
+      shell: sh
+      env:
+        MAX_AGE_DAYS: ${{ inputs.max-age-days }}
+      run: sh "$GITHUB_ACTION_PATH/prune.sh" "$MISE_TASK_CACHE_DIR" "$MAX_AGE_DAYS"
     - name: Save the merged task cache
       if: inputs.save == 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

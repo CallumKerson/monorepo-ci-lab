@@ -28,7 +28,9 @@
 - **A remote task cache works, but writes only from protected branches.**
   Locally it matched the local task cache to within 0.3 s on every scenario.
   See [Remote task cache](#remote-task-cache).
-- **Next:** prune the merged task cache.
+- **The merged task cache is pruned by last use.** `ci-ok` drops entries no
+  job on main has used in 14 days, and a weekly full run on main uses every
+  current one. See [Pruning](#pruning).
 
 The scenario and benchmark timings are local, on an Apple silicon Mac, with
 each pipeline run in a fresh clone at a fixed path, like a CI runner. They
@@ -433,7 +435,7 @@ scenario.
 | Cache                                     | Key                                         | Saved by       |
 | ----------------------------------------- | ------------------------------------------- | -------------- |
 | mise tools                                | mise-action, per closure ecosystems (`cargo`, `node-uv`) | main |
-| mise task cache                           | `mise-tasks-<sha>`, prefix restore; merged from every job by `ci-ok` | main |
+| mise task cache                           | `mise-tasks-<sha>`, prefix restore; merged from every job and pruned by `ci-ok` | main, weekly refresh |
 | uv cache                                  | `uv.lock` hash; the first job to save wins  | main           |
 | pnpm store                                | `pnpm-lock.yaml` hash; the first job to save wins | main     |
 | Go build and test cache, modules, golangci-lint | project + `go.sum` hashes + SHA, prefix restore | main |
@@ -447,6 +449,21 @@ it, tool versions, the operating system, and the keys of the tasks it depends
 on. Upstream sources reach a dependent's key through `^typecheck` (Python, TS)
 and `^lint` (Go, Rust), so a cached pass cannot survive a change in a
 dependency.
+
+### Pruning
+
+mise sets an entry's modification time when it stores the entry and again on
+every hit, read-only included, and treats it as the entry's last use. Jobs on
+main upload every entry newer than the restore, so hits travel to `ci-ok`
+along with new entries, and `actions/cache` keeps modification times through
+the round trip. `ci-ok` then deletes entries whose files are all older than 14
+days (`.github/actions/save-task-cache/prune.sh`) before saving.
+
+Main runs only affected projects, so an unchanged project's entries would
+age out even though its dependents' PRs still use them. The weekly refresh (a
+scheduled full run on main, or `workflow_dispatch` with `refresh`) uses every
+current entry. What survives is what the current tree needs, plus anything
+used in the last 14 days.
 
 ## Remote task cache
 
@@ -502,10 +519,11 @@ to come from the server. Results are in `docs/results/scenarios-remote.*`.
   (`dependency completed without a cache key`). This costs nothing when the
   upstream task changed, since the dependents' keys change with it, but it
   means a lost cache entry reruns everything downstream.
-- **The merged task cache only grows.** `ci-ok` carries every earlier entry
-  forward and nothing prunes them. It is 18 KB here; a large repository
-  would want a periodic fresh start, such as a key generation bumped
-  monthly.
+- **An entry only PRs use can still age out.** PRs use entries but never
+  save, so an entry stays only while jobs on main hit it. The weekly refresh
+  covers every current entry; if it stops running, entries for projects main
+  has not touched in 14 days go, and the next PR that needs them rebuilds
+  them.
 - **Providers do not see their project's tools or environment.** They run
   with the root's (fix 15), so anything else a provider needs from its
   project must be passed explicitly.
