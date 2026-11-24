@@ -14,4 +14,5 @@ extends = "ts:test"
 [deps.pnpm]
 auto = true
 dir = "../.."
-run = "pnpm install --frozen-lockfile --prefer-offline"
+run = "sh scripts/pnpm-install.sh"  # one install at a time; see the script
+timeout = "5m"
