@@ -47,7 +47,7 @@ on:
       task_cache:
         description: mise task cache (off forces every check to run, for build benchmarks)
         type: choice
-        options: [on, off]
+        options: ["on", "off"]
         default: "on"
       rust_cold:
         description: Ignore existing Rust build caches (a fresh key per run)
