@@ -107,3 +107,17 @@ def test_a_project_that_cannot_reach_its_toolset_is_reported() -> None:
 
 def test_includes_that_are_not_toolset_projects_are_ignored() -> None:
     assert ci_plan.toolset_gaps(GRAPH, {"apps/py-agent": ["../shared.toml"]}) == []
+
+
+def test_a_workspace_project_without_a_test_task_is_reported() -> None:
+    # services/py-billing is in the uv workspace, but no config root glob
+    # matches it, so mise loads none of its tasks and CI would never test it.
+    graph = {
+        "projects": [
+            {"id": "uv:py-common", "root": "libs/py-common"},
+            {"id": "uv:py-billing", "root": "services/py-billing"},
+            {"id": "custom:docs", "root": "docs"},
+        ]
+    }
+    tasks = ["//libs/py-common:test", "//libs/py-common:typecheck"]
+    assert ci_plan.untested_projects(graph, tasks) == ["uv:py-billing"]
