@@ -647,14 +647,9 @@ def prepare_origin(work: Path) -> Path:
     if origin.exists():
         shutil.rmtree(origin)
     git(work, "clone", "--quiet", "--no-local", str(REPO), str(origin))
-    git(
-        origin,
-        "checkout",
-        "--quiet",
-        "-B",
-        "main",
-        "origin/main" if "origin/main" in git(origin, "branch", "-r") else "HEAD",
-    )
+    # Test the commit this script runs from, whatever branch it is on: the
+    # scenarios' "main" is that commit.
+    git(origin, "checkout", "--quiet", "-B", "main", git(REPO, "rev-parse", "HEAD"))
     run(["mise", "trust", "--quiet", str(origin)], origin)
     return origin
 
