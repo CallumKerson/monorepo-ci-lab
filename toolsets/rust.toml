@@ -1,4 +1,7 @@
 # Tools for Rust projects (included by each one's mise.toml).
 [tools]
-rust = { version = "1.100.0", components = "clippy,rustfmt" }
+# The minimal profile leaves out rust-docs (about 900 MB of offline HTML,
+# `rustup doc`), which nothing here uses and CI would otherwise restore from
+# its tool cache in every Rust job. clippy and rustfmt are listed instead.
+rust = { version = "1.100.0", profile = "minimal", components = "clippy,rustfmt" }
 cargo-nextest = "0.9.152"
