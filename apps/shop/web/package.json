@@ -1,0 +1,11 @@
+{
+  "name": "@mono/shop-web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "dependencies": {
+    "@mono/shop-client": "workspace:*",
+    "@mono/ts-ui-kit": "workspace:*"
+  }
+}

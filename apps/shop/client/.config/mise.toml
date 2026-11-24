@@ -1,0 +1,19 @@
+include = ["../../../../toolsets/node.toml"]
+
+[tasks.typecheck]
+extends = "ts:typecheck"
+
+[tasks.lint]
+extends = "ts:lint"
+
+[tasks.test]
+extends = "ts:test"
+
+[tasks.env]
+run = "echo port=$SHOP_API_PORT; which node"
+
+[deps.pnpm]
+auto = true
+dir = "../../.."
+run = "sh scripts/pnpm-install.sh"
+timeout = "5m"

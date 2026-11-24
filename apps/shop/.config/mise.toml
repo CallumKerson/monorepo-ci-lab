@@ -1,0 +1,8 @@
+# The shop app: one app made of three components, each its own project.
+[env]
+SHOP_API_PORT = "8080"
+
+[tasks.test]
+description = "Test every component of the shop app"
+depends = ["//apps/shop/api:test", "//apps/shop/client:test", "//apps/shop/web:test"]
+run = "echo shop ok"
