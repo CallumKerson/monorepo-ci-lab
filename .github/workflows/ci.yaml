@@ -111,6 +111,10 @@ jobs:
           else
             echo "Full run"
           fi
+      # The planner's own tests, here rather than in a project's test task:
+      # it lives in .github/scripts, which belongs to no project.
+      - name: Test the planner
+        run: mise run //scripts:test-planner
       - name: Plan one job per affected project
         id: plan
         env:

@@ -1,14 +1,18 @@
 include = ["../../toolsets/python.toml"]
 
-# CI glue scripts: a project of their own so their tests run under --affected.
-[tasks.test]
-run = "uv run --no-project --with pytest==9.* pytest -q tests --junit-xml=reports/pytest.junit.xml"
-env = { PYTHONPATH = "." }
-sources = ["*.py", "tests/**/*.py"]
-outputs = ["reports/pytest.junit.xml"]
-cache = { enabled = true }
+# The lab's measurement harness (scenarios.py, bench.py) and pnpm-install.sh.
 
+# CI's planner lives in .github/scripts, with the workflows: a change to it
+# selects every project, as a workflow change does, so the pull request's plan
+# job runs the new planner over all of them. These tasks live here only for
+# this project's Python toolset.
 [tasks.plan]
-description = "Plan CI's tier-2 jobs (see ci_plan.py)"
+description = "Plan CI's tier-2 jobs (see .github/scripts/ci_plan.py)"
 # Arguments after `--` pass through to the script.
-run = "uv run --no-project ci_plan.py"
+run = "uv run --no-project ../.github/scripts/ci_plan.py"
+
+[tasks.test-planner]
+description = "Unit tests for CI's planner"
+dir = "{{ config_root }}/../.github/scripts"
+run = "uv run --no-project --with pytest==9.* pytest -q tests"
+env = { PYTHONPATH = "." }
