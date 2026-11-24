@@ -14,7 +14,8 @@ Inputs come from mise, so no project list is maintained here:
 - each project's root and ecosystem, from `mise tasks graph --json`.
 
 A task in another selected task's closure gets no job of its own (an app
-group's components, see plan()).
+group's components, see plan()). The plan fails if a project includes a
+toolset it cannot reach in the project graph (see toolset_gaps()).
 
 Outputs (written to $GITHUB_OUTPUT when set; the matrix is also printed as
 JSON): `any`, "true" when a project is selected, and `matrix`,
@@ -30,11 +31,15 @@ Usage: mise run //scripts:plan -- [--base REV [--head REV]]
 import argparse
 import json
 import os
+import posixpath
 import re
 import subprocess
 import sys
+import tomllib
 from collections.abc import Iterable, Mapping
+from pathlib import Path
 
+REPO = Path(__file__).resolve().parent.parent
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 DRY_RUN_TASK = re.compile(r"^\[(//[^\]]*)\] \$ ", re.MULTILINE)
 
@@ -81,6 +86,47 @@ def plan(closures: Mapping[str, list[str]], roots: Mapping[str, str]) -> dict:
     return {"include": include}
 
 
+def toolset_gaps(graph: Mapping, includes: Mapping[str, list[str]]) -> list[tuple[str, str]]:
+    """Projects that include a toolset file but cannot reach its project.
+
+    A toolset (toolsets/python.toml) is a task-less project, so bumping a tool
+    selects the projects that depend on it. mise does not see `include`, so
+    each project needs a declared edge to it, directly or through a library.
+    `includes` maps a project root to its config's `include` paths, which are
+    relative to its .config/ directory.
+    """
+    by_root = {p["root"]: p["id"] for p in graph["projects"]}
+    deps = {p["id"]: p["dependencies"] for p in graph["projects"]}
+
+    def reaches(start: str, goal: str) -> bool:
+        seen, todo = set(), [start]
+        while todo:
+            node = todo.pop()
+            if node == goal:
+                return True
+            if node not in seen:
+                seen.add(node)
+                todo.extend(deps.get(node, []))
+        return False
+
+    gaps = []
+    for root, paths in sorted(includes.items()):
+        for path in paths:
+            toolset = by_root.get(posixpath.normpath(posixpath.join(root, ".config", path)))
+            if toolset and not reaches(by_root[root], toolset):
+                gaps.append((by_root[root], toolset))
+    return gaps
+
+
+def read_includes(graph: Mapping) -> dict[str, list[str]]:
+    includes = {}
+    for project in graph["projects"]:
+        config = REPO / project["root"] / ".config" / "mise.toml"
+        if config.is_file():
+            includes[project["root"]] = tomllib.loads(config.read_text()).get("include", [])
+    return includes
+
+
 # --- I/O ----------------------------------------------------------------------
 
 
@@ -122,7 +168,16 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--head", default="HEAD")
     args = parser.parse_args(argv)
 
-    roots = project_roots(json.loads(mise("tasks", "graph", "--json")))
+    graph = json.loads(mise("tasks", "graph", "--json"))
+    if gaps := toolset_gaps(graph, read_includes(graph)):
+        for project, toolset in gaps:
+            sys.stderr.write(
+                f"{project} includes {toolset}'s file but does not depend on it, so bumping a"
+                f" tool there would not select it. Add an edge in .config/mise.toml:\n"
+                f'  [monorepo.projects."{project}"]\n  depends_add = ["{toolset}"]\n'
+            )
+        return 1
+    roots = project_roots(graph)
     closures = {
         # --no-deps skips [deps] installs, not task dependencies.
         task: closure_from_dry_run(mise("run", "--dry-run", "--no-deps", task)) or [task]

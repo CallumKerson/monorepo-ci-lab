@@ -174,6 +174,7 @@ jobs:
           ecosystems: ${{ matrix.ecosystems }}
           save: ${{ env.SAVE_CACHE }}
       - name: ${{ matrix.task }}
+        shell: bash # with pipefail
         env:
           TASK: ${{ matrix.task }}
           ECOSYSTEMS: ${{ matrix.ecosystems }}
@@ -188,6 +189,12 @@ jobs:
             case "-$ECOSYSTEMS-" in *-cargo-*) mode=write-only ;; esac
           fi
           [ "$TASK_CACHE" = "off" ] && mode=off
+          # The lint-only tools reach every task through the root config, and
+          # every resolved tool is in a task's cache key. No task here runs
+          # them, so disable them: bumping one keeps these results cached.
+          MISE_DISABLE_TOOLS=$(mise config get -f .config/mise/conf.d/lint.toml tools \
+            | sed -n 's/^\[\(.*\)\]$/\1/p' | tr -d '"' | paste -sd, -)
+          export MISE_DISABLE_TOOLS
           mise run --task-cache "$mode" --task-cache-stats "$TASK"
       # The project's test report (reports/ in its directory, written by its
       # test task or restored with it from the task cache) as a job summary

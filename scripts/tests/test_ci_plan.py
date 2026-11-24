@@ -80,3 +80,30 @@ def test_a_task_another_job_runs_gets_no_job_of_its_own() -> None:
             {"project": "apps/shop", "task": "//apps/shop:test", "ecosystems": "cargo-custom-node"},
         ]
     }
+
+
+GRAPH = {
+    "projects": [
+        {"id": "custom:toolset-python", "root": "toolsets/python.toml", "dependencies": []},
+        {"id": "uv:py-common", "root": "libs/py-common", "dependencies": ["custom:toolset-python"]},
+        {"id": "uv:py-cli", "root": "apps/py-cli", "dependencies": ["uv:py-common"]},
+        {"id": "uv:py-agent", "root": "apps/py-agent", "dependencies": []},
+    ]
+}
+
+
+def test_a_project_reaches_its_toolset_directly_or_through_a_library() -> None:
+    includes = {
+        "libs/py-common": ["../../../toolsets/python.toml"],
+        "apps/py-cli": ["../../../toolsets/python.toml"],
+    }
+    assert ci_plan.toolset_gaps(GRAPH, includes) == []
+
+
+def test_a_project_that_cannot_reach_its_toolset_is_reported() -> None:
+    includes = {"apps/py-agent": ["../../../toolsets/python.toml"]}
+    assert ci_plan.toolset_gaps(GRAPH, includes) == [("uv:py-agent", "custom:toolset-python")]
+
+
+def test_includes_that_are_not_toolset_projects_are_ignored() -> None:
+    assert ci_plan.toolset_gaps(GRAPH, {"apps/py-agent": ["../shared.toml"]}) == []
