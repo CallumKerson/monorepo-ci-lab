@@ -229,9 +229,8 @@ cache = { enabled = true }
 # test-reports-action also finds: mise caches only outputs inside the task's
 # directory, and a cache hit has to restore the report.
 run = """
-pkgid=$(cargo pkgid)  # path+file:///…/apps/rs-cli#rs-cli@0.1.0
-crate=${pkgid##*#}
-cargo nextest run --locked --no-tests=fail --profile "${crate%@*}"
+crate=$(sed -n 's/^name = "\\(.*\\)"$/\\1/p' Cargo.toml | head -n 1)
+cargo nextest run --locked --no-tests=fail --profile "$crate"
 """
 depends = [":lint"]
 sources = ["src/**", "Cargo.toml", "@group:rs", "../.config/mise.toml"]
