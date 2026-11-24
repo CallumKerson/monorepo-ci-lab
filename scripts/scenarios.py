@@ -536,7 +536,8 @@ def run_pipeline(
     selected, tasks = affected_selection(checkout, env, base, head)
     graph_ok = selected != ["<graph error>"]
     t1_ok, t1_s, t1_log = timed(
-        ["mise", "x", "--", "hk", "check", "--from-ref", base, "--to-ref", head, "--no-fail-fast"],
+        # As ci.yml: hk.pkl's "ci" hook on the files changed since base.
+        ["mise", "run", "lint", "--base", base],
         checkout,
         env,
     )
