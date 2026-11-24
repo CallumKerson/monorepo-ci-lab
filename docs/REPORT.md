@@ -3,7 +3,8 @@
 ## Summary
 
 - **Use `mise run --affected` for tier 2.** It selected exactly the expected
-  projects in all 15 scenarios and caught every breaking mutation. hk's
+  projects in all 17 scenarios (or, for one lockfile change, a wider set
+  that is still safe) and caught every breaking mutation. hk's
   `workspace_indicator` missed 6 of 11 mutations: every break that only a
   dependent project can see.
 - **One CI job per affected project**, named after its directory
@@ -556,7 +557,8 @@ handling, none of them visible until tried:
    through `^typecheck`, and a Rust project has no such task, so the client
    would restore a pass for a contract it no longer matches. The client's
    test lists `../api/routes.json` in its sources; scenario 16 shows the
-   break caught.
+   break caught. The edge is to the whole API project, not the file, so a
+   change to `rs-core` now selects the client and UI too (scenario 7).
 5. **A component change selected two jobs.** `--affected` selects both the
    component's `test` and the group's, which runs it again. The planner now
    drops any selected task that another selected task's closure contains, so
