@@ -331,6 +331,12 @@ SCENARIOS = (
         frozenset({"custom:shop"}),
         harmless=(replace("apps/shop/.config/mise.toml", "localhost:8080", "localhost:8081"),),
     ),
+    Scenario(
+        "21",
+        "root README only",
+        frozenset({"custom:readme"}),  # a project of one file, with no tasks
+        harmless=(append("README.md", "\nRun `mise run lint` before pushing.\n"),),
+    ),
     # Tool bumps, as Renovate makes them: only the projects that use the tool.
     Scenario(
         "18",
