@@ -431,6 +431,14 @@ And one locally, from the rerun of the scenarios:
 
 Three more details of mise worth knowing:
 
+- `task_config.global_inputs` makes tasks with no `sources` skip locally.
+  mise gives such a task the global inputs as its sources, with automatic
+  outputs, so `mise run lint` ran once and then printed "sources up-to-date,
+  skipping" until the root config changed, passing files it never checked.
+  CI never saw it: each runner starts with fresh mise state. `sources = []`
+  does not help; `outputs = []` does, task by task. The root config is now
+  in each language's input group instead, which the cached templates already
+  list, so new tasks without sources are safe by default.
 - `mise run a b` passes `b` to `a` as an argument. Separate tasks with `:::`.
   A task without a `usage` spec appends it to its command, and nothing warns:
   `mise run //apps/rs-cli:test //libs/rs-core:test` gave nextest a test
@@ -548,7 +556,7 @@ handling, none of them visible until tried:
    with the old value's result (`port=8080` restored after the value became
    9090). The same holds for `[env]` in an `include`d file. Tool versions are
    in the key, so `[tools]` changes are safe; the root's `[env]` is safe only
-   because the root config is in `global_inputs`. Every task template now
+   because the root config is in every language's input group. Every task template now
    lists `../.config/mise.toml` as a source, which is the group's config for
    a component and matches nothing elsewhere.
 4. **`^typecheck` carries nothing from a project without `typecheck`.** The
