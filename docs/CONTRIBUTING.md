@@ -80,10 +80,31 @@ Nothing else is needed for these.
   (`../../../toolsets/python.toml`), but every other relative path, such as a
   `[deps]` provider's `dir` or a task's `sources`, resolves from the project
   directory.
+- If the project depends on no library in its language, give it an edge to
+  its toolset, so a tool bump selects it (`ci_plan.py` fails the plan and
+  prints the edge to add if you forget):
+
+  ```toml
+  [monorepo.projects."uv:my-app"]
+  depends_add = ["custom:toolset-python"]
+  ```
+
 - A file that belongs to no project, at the repository root or in a new
   top-level directory, selects every project. That is deliberate for shared
   configuration. For a directory of files that no task reads, add a task-less
   project as `docs/` does (`[monorepo.projects."custom:docs"]`).
+
+## Tools
+
+- A language's tools go in its file in `toolsets/`, which the language's
+  projects include. Each file is a task-less project (`custom:toolset-<name>`)
+  that those projects depend on, so bumping a tool there selects only them.
+- Tools that only hk runs (file-local linters, and hk itself) go in
+  `.config/mise/conf.d/lint.toml`. Bumping one selects no projects, and
+  `mise run lint --base` then checks every file, not just the changed ones.
+  CI's test jobs disable these tools, so they stay out of task cache keys.
+- Only tools that both hk and project tasks run go in the root
+  `.config/mise.toml` (just oxlint). Bumping one reruns everything.
 
 ## App groups
 

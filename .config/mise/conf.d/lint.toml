@@ -1,0 +1,30 @@
+# The file-local linters hk runs (tier 1), and hk itself. Nothing in a
+# project's tasks uses them, so they live apart from the root .config/mise.toml:
+#
+# - Selection: this directory is the task-less `custom:lint-tools` project, so
+#   bumping one selects no tier-2 jobs. `mise run lint --base` checks every
+#   file instead of only the changed ones when this file changes.
+# - Cache keys: root tools reach every task, and mise puts every resolved tool
+#   in a task's cache key. CI's test jobs disable these
+#   (`MISE_DISABLE_TOOLS`, built from this file), so a bump keeps their
+#   results cached.
+#
+# oxlint is not here: the TypeScript projects' lint tasks run it, so it stays
+# in the root config.
+#
+# These are lazy, so `mise run` does not install them ahead of time either: a
+# task installs one the first time it runs one of its commands.
+# `mise install --include-lazy` installs them all.
+[tools]
+ruff = { version = "0.17.6", lazy = true }
+# The aqua binary, not the default npm package: tier 1 runs without Node.
+"aqua:oxc-project/oxc/oxfmt" = { version = "0.79.0", lazy = true, lazy_bins = ["oxfmt"] }
+typos = { version = "1.52.1", lazy = true }
+rumdl = { version = "0.3.2", lazy = true }
+tombi = { version = "1.11.1", lazy = true }
+jactionlint = { version = "2.6.0", lazy = true }
+# jactionlint checks run: scripts with it
+shellcheck = { version = "0.11.0", lazy = true }
+"aqua:owenlamont/ryl" = { version = "0.30.0", lazy = true, lazy_bins = ["ryl"] }
+hk = { version = "2.13.0", lazy = true }
+pkl = { version = "0.33.1", lazy = true }

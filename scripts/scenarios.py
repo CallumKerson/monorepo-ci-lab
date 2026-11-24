@@ -331,6 +331,50 @@ SCENARIOS = (
         frozenset({"custom:shop"}),
         harmless=(replace("apps/shop/.config/mise.toml", "localhost:8080", "localhost:8081"),),
     ),
+    # Tool bumps, as Renovate makes them: only the projects that use the tool.
+    Scenario(
+        "18",
+        "lint tool bump (tombi)",
+        frozenset({"custom:lint-tools"}),
+        harmless=(
+            replace(
+                ".config/mise/conf.d/lint.toml",
+                'tombi = { version = "1.11.1"',
+                'tombi = { version = "1.11.3"',
+            ),
+        ),
+    ),
+    Scenario(
+        "19",
+        "Python toolset bump (uv)",
+        frozenset(
+            {
+                "custom:toolset-python",
+                "custom:scripts",
+                "uv:py-common",
+                "uv:py-cli",
+                "uv:py-lambda",
+                "uv:py-agent",
+                "uv:pulumi-py",
+            }
+        ),
+        harmless=(replace("toolsets/python.toml", 'uv = "0.13.9"', 'uv = "0.13.8"'),),
+    ),
+    Scenario(
+        "20",
+        "Go toolset bump (golangci-lint)",
+        frozenset(
+            {
+                "custom:toolset-go",
+                "go:example.com/mono/libs/go-common",
+                "go:example.com/mono/apps/go-cli",
+                "go:example.com/mono/apps/go-service",
+            }
+        ),
+        harmless=(
+            replace("toolsets/go.toml", 'golangci-lint = "2.15.0"', 'golangci-lint = "2.14.0"'),
+        ),
+    ),
 )
 
 # --- Git and process helpers --------------------------------------------------

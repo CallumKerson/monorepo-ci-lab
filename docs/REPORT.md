@@ -573,6 +573,69 @@ handling, none of them visible until tried:
    key, so a Node bump would rerun the Rust API's tests. Toolchains stay in
    the components.
 
+## Tool bumps
+
+Renovate bumps one tool at a time, and each bump used to select all 22
+projects: every tool lived either in the root config or in `toolsets/`, and
+both are outside every project, so `--affected` treated them as
+repository-wide. A bump should cost only the projects that use the tool.
+
+| Bump (scenario)            | Projects selected, before | After                         |
+| -------------------------- | ------------------------- | ----------------------------- |
+| tombi or hk (18)           | 22                        | 0; tier 1 checks every file   |
+| uv (19)                    | 22                        | 7: Python, and `scripts`      |
+| golangci-lint (20)         | 22                        | 4: Go                         |
+| cargo-nextest              | 22                        | 8: Rust, and the shop app     |
+| pnpm                       | 22                        | 10: TypeScript, and pulumi-py |
+| oxlint, root config (10)   | 22                        | 22                            |
+
+What mise does, measured with the task cache:
+
+- **Every resolved tool version is in every task's cache key**, not only the
+  tools a task runs: a uv bump missed `py:typecheck`, which runs only ty. A
+  tool not yet installed is installed before the key is computed, so a bump
+  cannot restore a stale result. Locally, the key also holds the tools in
+  your global mise config (56 tools here, 46 in CI), so a laptop never
+  shares cache entries with CI.
+- **So `toolsets/` did not need to be in `global_inputs`.** Each project's
+  toolset is in its tasks' keys already; listing the files there made a uv
+  bump miss every Rust, Go and TypeScript task too.
+- **Root `[tools]` reach every project's tasks and keys.** A hk or tombi bump
+  missed every task, even with `global_inputs` empty. mise has no setting to
+  leave a tool out of the key.
+
+The changes, about 110 lines of config (half of it comments, a fifth the
+eight edges) and 55 of Python, plus tests:
+
+1. **Lint tools moved to `.config/mise/conf.d/lint.toml`.** mise reads it as
+   part of the root config, so hk and its linters work everywhere as before,
+   including git hooks. Its directory is a task-less project
+   (`custom:lint-tools`) with no dependents, so a bump selects no tier-2
+   jobs.
+2. **CI's test jobs disable those tools** (`MISE_DISABLE_TOOLS`, built from
+   that file with `mise config get`). No task there runs them, and with them
+   out of the key a bump leaves every result cached.
+3. **`mise run lint --base` checks every file when lint tooling changes**:
+   the root config, `hk.pkl`, the lint tools or a linter's config. Before, a
+   linter bump or a new hk rule was checked only against the files the
+   change touched, so a new finding in an untouched file reached main.
+4. **Each toolset file is a task-less project** (`custom:toolset-python`,
+   whose `root` is the file itself), and the projects at the bottom of each
+   language's graph depend on it, eight edges in all. The rest reach it
+   through their libraries.
+5. **`ci_plan.py` checks the edges.** mise does not see `include`, so a new
+   project with no library would silently miss tool bumps. The plan now fails
+   for any project that includes a toolset it cannot reach, and prints the
+   edge to add.
+6. **oxlint stays in the root config.** hk's tier-1 step and the TypeScript
+   lint tasks both run it, so it cannot be disabled in test jobs, and it must
+   select the TypeScript projects. Its bumps still run everything.
+
+Not covered: the linters' own config files in `.config/` (`typos.toml`,
+`rumdl.toml` and so on) still belong to no project, so editing one selects
+every project, though tier 2 never reads them. The same task-less project
+would need them in one directory.
+
 ## Known gaps and risks
 
 - **Experimental mise features.** `--affected`, the artifact cache, input
