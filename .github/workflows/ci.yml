@@ -8,7 +8,9 @@
 #   checks and lint, and `mise run` installs only that project's tools.
 # - ci-ok: the single required check; on main it also saves the task cache.
 #
-# Pushes to main check everything and are the only runs that save caches.
+# Pushes to main check everything and are the only runs that save caches,
+# with the weekly refresh: a full run on main that uses every current task
+# cache entry, so the ones nothing uses any more age out (save-task-cache).
 # Pull requests restore caches but never write them.
 name: CI
 
@@ -17,8 +19,14 @@ on:
   push:
     branches: [main]
   merge_group:
+  schedule:
+    - cron: "17 4 * * 1" # Mondays, the weekly refresh
   workflow_dispatch:
     inputs:
+      refresh:
+        description: Run the weekly refresh now (on main; checks everything and saves caches)
+        type: boolean
+        default: false
       full:
         description: Check everything, as on main
         type: boolean
@@ -38,8 +46,11 @@ permissions:
   contents: read
 
 env:
-  # Only pushes to main write caches; everything else restores.
-  SAVE_CACHE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+  # Only pushes to main and the weekly refresh write caches; everything else
+  # restores.
+  SAVE_CACHE: >-
+    ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push'
+    || github.event_name == 'schedule' || inputs.refresh == true) }}
   MISE_VERSION: "2026.11.13"
   # Inside the workspace: actions/cache rejects paths containing `..`, and
   # only warns, so a cache outside it is silently never saved.
