@@ -1,3 +1,8 @@
+include = ["../../toolsets/go.toml"]
+
+[tasks.fmt]
+extends = "go:fmt"
+
 [tasks.lint]
 extends = "go:lint"
 

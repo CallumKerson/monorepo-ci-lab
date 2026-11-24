@@ -1,3 +1,5 @@
+include = ["../../toolsets/python.toml"]
+
 [tasks.typecheck]
 extends = "py:typecheck"
 

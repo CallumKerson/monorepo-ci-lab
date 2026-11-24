@@ -1,3 +1,5 @@
+include = ["../toolsets/python.toml"]
+
 # CI glue scripts: a project of their own so their tests run under --affected.
 [tasks.test]
 run = "uv run --no-project --with pytest==9.* pytest -q tests"
@@ -5,3 +7,8 @@ env = { PYTHONPATH = "." }
 sources = ["*.py", "tests/**/*.py"]
 outputs = []
 cache = { enabled = true }
+
+[tasks.plan]
+description = "Plan CI's tier-2 jobs (see ci_plan.py)"
+# Arguments after `--` pass through to the script.
+run = "uv run --no-project ci_plan.py"

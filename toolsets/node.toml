@@ -1,0 +1,5 @@
+# Tools for TypeScript projects (included by each one's mise.toml). tsrs,
+# vitest and the type-aware oxlint backend come from the pnpm workspace.
+[tools]
+node = "26.13.1"
+pnpm = "12.22.0"

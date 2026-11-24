@@ -1,3 +1,5 @@
+include = ["../../toolsets/node.toml"]
+
 [tasks.typecheck]
 extends = "ts:typecheck"
 

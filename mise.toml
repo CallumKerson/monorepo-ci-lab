@@ -1,4 +1,4 @@
-# Root of the monorepo: pins every tool and defines the shared task templates.
+# Root of the monorepo: shared tools, project graph and task templates.
 min_version = "2026.11.10"
 monorepo_root = true
 
@@ -25,28 +25,28 @@ root = "docs"
 [monorepo.projects."custom:scripts"]
 root = "scripts"
 
+# Only the repository-wide tools: hk and the file-local linters it runs.
+# Language toolchains live in toolsets/, included by each project, so
+# `mise run` installs a language only for runs that touch it: a task's tools
+# come from the config files of the project that owns it, plus these.
+#
+# These are lazy, so `mise run` does not install them ahead of time either: a
+# task installs one the first time it runs one of its commands (oxlint in the
+# TS lint tasks, hk in `lint`). `mise install --include-lazy` installs them all.
 [tools]
-python = "3.14"
-uv = "0.13.9"
-node = "26.13.1"
-pnpm = "12.22.0"
-go = "1.27.4"
-rust = { version = "1.100.0", components = "clippy,rustfmt" }
-cargo-nextest = "0.9.152"
-golangci-lint = "2.15.0"
-ruff = "0.17.6"
-ty = "0.0.107"
-oxlint = "1.94.0"
+ruff = { version = "0.17.6", lazy = true }
+oxlint = { version = "1.94.0", lazy = true }
 # The aqua binary, not the default npm package: tier 1 runs without Node.
-"aqua:oxc-project/oxc/oxfmt" = "0.79.0"
-typos = "1.52.1"
-rumdl = "0.3.2"
-tombi = "1.11.1"
-jactionlint = "2.6.0"
-shellcheck = "0.11.0"  # jactionlint checks run: scripts with it
-"aqua:owenlamont/ryl" = "0.30.0"
-hk = "2.13.0"
-pkl = "0.33.1"
+"aqua:oxc-project/oxc/oxfmt" = { version = "0.79.0", lazy = true, lazy_bins = ["oxfmt"] }
+typos = { version = "1.52.1", lazy = true }
+rumdl = { version = "0.3.2", lazy = true }
+tombi = { version = "1.11.1", lazy = true }
+jactionlint = { version = "2.6.0", lazy = true }
+# jactionlint checks run: scripts with it
+shellcheck = { version = "0.11.0", lazy = true }
+"aqua:owenlamont/ryl" = { version = "0.30.0", lazy = true, lazy_bins = ["ryl"] }
+hk = { version = "2.13.0", lazy = true }
+pkl = { version = "0.33.1", lazy = true }
 
 [settings]
 experimental = true  # task artifact cache and global_inputs
@@ -67,7 +67,7 @@ CARGO_TERM_COLOR = "always"
 cascade = true
 # Every task is invalidated by these. For `--affected`, any root-level file
 # (one that belongs to no project) already selects every project.
-global_inputs = ["mise.toml"]
+global_inputs = ["mise.toml", "toolsets/*.toml"]
 
 [task_config.input_groups]
 py = ["pyproject.toml", "uv.lock"]
@@ -125,7 +125,13 @@ sources = ["src/**", "*.ts", "package.json", "tsconfig.json", "@group:ts"]
 outputs = []
 cache = { enabled = true }
 
+[task_templates."go:fmt"]
+# hk's gofmt step runs this, so formatting uses the project's own Go.
+usage = 'flag "--check" help="Print the diff and fail instead of rewriting"'
+run = "golangci-lint fmt ${usage_check:+--diff} ./..."
+
 [task_templates."go:lint"]
+# Also reports gofmt issues: .golangci.yml enables the gofmt formatter.
 # mise runs the Go projects' lint tasks in parallel; without this flag
 # golangci-lint exits with "parallel golangci-lint is running".
 run = "golangci-lint run --allow-parallel-runners ./..."
@@ -142,9 +148,17 @@ sources = ["**/*.go", "go.mod", "go.sum", "@group:go"]
 outputs = []
 cache = { enabled = true }
 
+[task_templates."rs:fmt"]
+# hk's rustfmt step runs this, so formatting uses the project's own Rust.
+usage = 'flag "--check" help="Print the diff and fail instead of rewriting"'
+run = "cargo fmt ${usage_check:+--check}"
+
 [task_templates."rs:lint"]
 # Run from the crate directory, so cargo checks only this package.
-run = "cargo clippy --all-targets --locked -- -D warnings"
+run = [
+  "cargo fmt --check",
+  "cargo clippy --all-targets --locked -- -D warnings",
+]
 depends = ["^lint"]
 sources = ["src/**", "Cargo.toml", "@group:rs"]
 outputs = []

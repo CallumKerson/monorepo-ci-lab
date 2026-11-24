@@ -66,11 +66,9 @@ env:
   SAVE_CACHE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
   TS_CHECKER: ${{ inputs.ts_checker || 'tsrs' }}
   MISE_VERSION: "2026.11.13"
-  # Install only the tools a job asks for. Without these, `mise run` would
-  # install every tool in mise.toml (Rust included) in a Python-only job; a
-  # missing tool now fails the task instead of slowing every job down.
-  MISE_AUTO_INSTALL: "false"
-  MISE_TASK_RUN_AUTO_INSTALL: "false"
+  # No tool lists here: `mise run` installs the tools of the projects whose
+  # tasks it runs (toolsets/, included per project), and the root's linters
+  # are lazy, installed the first time a task calls one.
   CLICOLOR_FORCE: "1"
 
 jobs:
@@ -89,7 +87,7 @@ jobs:
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
           version: ${{ env.MISE_VERSION }}
-          install_args: uv python # only the planner's own runtime
+          install: false # the plan task installs Python and uv itself
       - name: Find the base revision
         id: base
         env:
@@ -126,9 +124,9 @@ jobs:
           TOPOLOGY: ${{ inputs.topology || 'auto' }}
         run: |
           if [ "${{ steps.base.outputs.full }}" = "true" ]; then
-            uv run scripts/ci_plan.py --full --topology "$TOPOLOGY"
+            mise run //scripts:plan -- --full --topology "$TOPOLOGY"
           else
-            uv run scripts/ci_plan.py --base "${{ steps.base.outputs.base }}" --topology "$TOPOLOGY"
+            mise run //scripts:plan -- --base "${{ steps.base.outputs.base }}" --topology "$TOPOLOGY"
           fi
 
   tier1:
@@ -142,10 +140,9 @@ jobs:
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
           version: ${{ env.MISE_VERSION }}
-          # Standalone binaries only: no language toolchain for tier 1.
-          install_args: >-
-            hk pkl typos rumdl tombi jactionlint shellcheck ruff oxlint
-            aqua:owenlamont/ryl aqua:oxc-project/oxc/oxfmt
+          # The root's tools only (hk and the linters, which are lazy): no
+          # language toolchain for tier 1.
+          install_args: --include-lazy
           cache_save: ${{ env.SAVE_CACHE }}
       - name: File-local checks
         env:
@@ -172,10 +169,10 @@ jobs:
       # Inside the workspace: actions/cache rejects paths containing `..`, and
       # only warns, so a cache outside it is silently never saved.
       MISE_TASK_CACHE_DIR: ${{ github.workspace }}/.cache/mise-tasks
-      USES_PY: ${{ contains(matrix.tools, 'uv') }}
-      USES_TS: ${{ contains(matrix.tools, 'pnpm') }}
-      USES_GO: ${{ contains(matrix.tools, 'golangci-lint') }}
-      USES_RS: ${{ contains(matrix.tools, 'rust') }}
+      USES_PY: ${{ contains(matrix.ecosystems, 'uv') }}
+      USES_TS: ${{ contains(matrix.ecosystems, 'node') }}
+      USES_GO: ${{ contains(matrix.ecosystems, 'go') }}
+      USES_RS: ${{ contains(matrix.ecosystems, 'cargo') }}
       RUST_CACHE: ${{ inputs.rust_cache || 'rust-cache' }}
       # A per-run key restores nothing, for cold-cache benchmarks.
       # v2: v1 entries were saved from main runs that compiled nothing.
@@ -187,12 +184,12 @@ jobs:
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
           version: ${{ env.MISE_VERSION }}
-          install_args: >-
-            hk pkl ${{ matrix.tools }}
-            ${{ env.RUST_CACHE == 'mbx' && env.USES_RS == 'true' && 'mr-boxington' || '' }}
-          mise_env: ${{ env.RUST_CACHE == 'mbx' && env.USES_RS == 'true' && 'mbx' || '' }}
-          cache_key_prefix: mise-v1-${{ matrix.group }}
+          # `mise run` installs what the group's tasks need; save the tool
+          # cache after the job so those installs are in it.
+          install: false
+          cache_key_prefix: mise-v2-${{ matrix.group }}
           cache_save: ${{ env.SAVE_CACHE }}
+          cache_save_post: true
 
       # --- Restore caches (each saved only from main, at the end) -----------
       # Main saves one task cache per ecosystem group. Entries are content
@@ -284,7 +281,8 @@ jobs:
           steps=()
           [ "$USES_GO" = "true" ] && steps+=(--step gofmt)
           [ "$USES_RS" = "true" ] && steps+=(--step rustfmt)
-          hk check --from-ref "$BASE" --to-ref HEAD "${steps[@]}"
+          # hk is lazy: this installs it on first use.
+          mise x -- hk check --from-ref "$BASE" --to-ref HEAD "${steps[@]}"
       - name: Type checks, lint and tests
         env:
           TASKS: ${{ matrix.tasks }}
@@ -346,7 +344,7 @@ jobs:
         with:
           version: ${{ env.MISE_VERSION }}
       - run: mise deps --monorepo
-      - run: hk run tier2-wsi --from-ref "${{ needs.plan.outputs.base }}" --to-ref HEAD
+      - run: mise x -- hk run tier2-wsi --from-ref "${{ needs.plan.outputs.base }}" --to-ref HEAD
 
   ci-ok:
     # The one required status check. It always runs, so skipped jobs (a

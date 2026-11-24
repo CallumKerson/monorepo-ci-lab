@@ -16,9 +16,9 @@ exclude =
   )
 
 // Tier 1: file-local checks. Each runs only on the files it is given, so CI
-// passes just the files changed since the merge base (`hk check --from-ref`).
-// None of these needs a language's packages installed, and only gofmt and
-// rustfmt need a toolchain (CI runs those two in the Go and Rust jobs).
+// passes just the files changed since the merge base. None of these needs a
+// language toolchain except gofmt and rustfmt, which run each project's own
+// `fmt` task so they get that project's Go or Rust.
 local linters = new Mapping<String, Step> {
   // Repository hygiene, as in every other repo
   ["byte_order_marker"] = Builtins.byte_order_marker
@@ -52,9 +52,19 @@ local linters = new Mapping<String, Step> {
     glob = List("**/*.ts", "**/*.tsx", "**/*.js", "**/*.mjs", "**/*.json", "**/*.jsonc")
   }
   ["oxlint"] = Builtins.ox_lint
-  // Need their toolchains
-  ["gofmt"] = Builtins.go_fmt
-  ["rustfmt"] = Builtins.rustfmt
+  // Need their toolchains: run the owning project's mise task
+  ["gofmt"] {
+    glob = "**/*.go"
+    workspace_indicator = "go.mod"
+    check = "mise run //{{workspace}}:fmt --check"
+    fix = "mise run //{{workspace}}:fmt"
+  }
+  ["rustfmt"] {
+    glob = "**/*.rs"
+    workspace_indicator = "Cargo.toml"
+    check = "mise run //{{workspace}}:fmt --check"
+    fix = "mise run //{{workspace}}:fmt"
+  }
 }
 
 local commit_message_check = new Mapping<String, Step> {

@@ -1,0 +1,4 @@
+# Tools for Rust projects (included by each one's mise.toml).
+[tools]
+rust = { version = "1.100.0", components = "clippy,rustfmt" }
+cargo-nextest = "0.9.152"
