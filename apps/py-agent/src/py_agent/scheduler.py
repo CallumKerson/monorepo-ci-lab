@@ -119,6 +119,3 @@ def summary(report: Report) -> str:
     ]
     lines.append("all steps succeeded" if report.ok else f"failed: {', '.join(report.failed())}")
     return "\n".join(lines)
-
-
-# Retarget test: bottom layer.
