@@ -45,6 +45,10 @@ env:
   # only warns, so a cache outside it is silently never saved.
   MISE_TASK_CACHE_DIR: ${{ github.workspace }}/.cache/mise-tasks
   CLICOLOR_FORCE: "1"
+  # rustup keeps toolchains in ~/.rustup, outside mise's data directory, so
+  # mise-action's tool cache missed them and each Rust job spent about 9 s
+  # installing one. Inside it, they are cached with the other tools.
+  MISE_RUSTUP_HOME: ~/.local/share/mise/rustup
 
 # Tools: `mise run` installs those of the projects whose tasks it runs
 # (toolsets/, included per project), and the root's linters are lazy. So
@@ -70,7 +74,7 @@ jobs:
         with:
           version: ${{ env.MISE_VERSION }}
           monorepo: false # the plan task installs Python and uv
-          cache_key_prefix: mise-v4-plan
+          cache_key_prefix: mise-v5-plan
           cache_save: ${{ env.SAVE_CACHE }}
           cache_save_post: true
       - name: Find the base revision
@@ -114,7 +118,7 @@ jobs:
         with:
           version: ${{ env.MISE_VERSION }}
           monorepo: false # hk and the linters install on first use
-          cache_key_prefix: mise-v4-lint
+          cache_key_prefix: mise-v5-lint
           cache_save: ${{ env.SAVE_CACHE }}
           cache_save_post: true
       - name: File-local checks
@@ -137,7 +141,7 @@ jobs:
         with:
           version: ${{ env.MISE_VERSION }}
           monorepo: false # `mise run` installs the project's tools
-          cache_key_prefix: mise-v4-${{ matrix.ecosystems }}
+          cache_key_prefix: mise-v5-${{ matrix.ecosystems }}
           cache_save: ${{ env.SAVE_CACHE }}
           cache_save_post: true
       - name: Restore caches
