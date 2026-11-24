@@ -12,17 +12,21 @@
 - **mise's artifact cache does the rest.** With the caches a main run leaves
   behind, a full run (any root config change) drops from about 13 s to 4.8 s
   here, and an empty re-push costs 0.5 s.
-- **Four fixes were needed to make it correct.** Each is in the config with a
-  comment; see [What had to change](#what-had-to-change).
-- **Not yet measured:** anything that needs GitHub's runners (job topology,
-  mbx vs rust-cache over the Actions cache, the remote task cache). The
-  workflow has a `workflow_dispatch` input for each; push the repository and
-  run them.
+- **On GitHub, a PR takes 34–59 s end to end** across eight feature PRs in
+  all four languages, and a full run on main about a minute. Selection was
+  right every time, and unchanged checks came from the task cache. See
+  [On GitHub](#on-github).
+- **Eight fixes were needed to make it correct**: four found by the local
+  scenarios and four only on GitHub, two of them cache bugs that failed
+  silently. See [What had to change](#what-had-to-change).
+- **Not yet measured:** mbx vs rust-cache over the Actions cache, the remote
+  task cache, and job topology at a size where the checks outweigh runner
+  start-up. The workflow has a `workflow_dispatch` input for each.
 
-All timings are local, on an Apple silicon Mac, with each pipeline run in a
-fresh clone at a fixed path, like a CI runner. They show relative cost, not
-GitHub wall-clock time, which adds runner start-up, checkout and tool
-installation.
+The scenario and benchmark timings are local, on an Apple silicon Mac, with
+each pipeline run in a fresh clone at a fixed path, like a CI runner. They
+show relative cost; [On GitHub](#on-github) has the hosted-runner wall-clock
+times.
 
 ## Tool versions
 
@@ -154,6 +158,46 @@ What the numbers say:
 - The mise task cache turns unchanged dependents into hits: in scenario 12a,
   every Python, TS and Go task restored its result and only Rust ran.
 
+## On GitHub
+
+The repository was pushed to a private GitHub repository on 2026-11-23 and
+grown through eight feature PRs, two per language, each merged after CI passed.
+Times are from the PR's check runs, on `ubuntu-latest`, after the cache fixes
+below.
+
+| PR  | Change                                            | Selected                                  | Task cache                                | Tier-2 jobs | Tier 2 | PR total |
+| --- | ------------------------------------------------- | ----------------------------------------- | ----------------------------------------- | ----------- | ------ | -------- |
+| #1  | py-common money and ledger, py-cli report         | py-common, py-cli, py-lambda, pulumi-py   | ts-core, ts-lambda type checks hit        | 1           | 30 s   | 53 s     |
+| #2  | ts-core cart pricing, ts-ui-kit CartTable         | all TS, pulumi-py                         | py-common, py-lambda type checks hit      | 1           | 32 s   | 51 s     |
+| #4  | go-common inventory, go-cli report, go-service API | all three Go projects                    | all changed, all ran                      | 1           | 18 s   | 34 s     |
+| #6  | rs-core statistics and CSV reader, rs-cli `--csv` | rs-core, rs-cli                           | all changed, all ran                      | 1           | 22 s   | 45 s     |
+| #7  | rs-tool log analyser with `regex` (`Cargo.lock`)  | everything                                | all 33 non-Rust tasks hit                 | 5           | 37 s   | 59 s     |
+| #8  | ts-lambda zod API, web-ui cart page (`pnpm-lock.yaml`) | all TS, pulumi-py                    | TS tasks missed: the lockfile is an input | 1           | 37 s   | 54 s     |
+| #9  | py-agent scheduler, py-lambda ledger import       | py-agent, py-lambda, pulumi-py            | py-common, ts-core, ts-lambda hit         | 1           | 29 s   | 52 s     |
+| #10 | go-service order pipeline                         | go-service                                | changed, ran                              | 1           | 15 s   | 36 s     |
+
+"Tier 2" is the slowest tier-2 job; "PR total" runs from the plan job's start
+to `ci-ok`'s end. A full run on main took about 60 s with five parallel jobs.
+
+Where the time goes in a typical PR:
+
+- **plan** takes 10–17 s: checkout with full history, mise-action, then mise
+  building the project graph and the dry runs.
+- **tier1** takes about 10 s, and runs alongside tier 2.
+- **tier 2** spends most of its 15–37 s on start-up, checkout, installing the
+  group's tools and restoring caches. The checks themselves take a few
+  seconds at this size: about 1 s of Go tests, 0.5 s of Rust compiles on a
+  warm `target/`.
+
+So at this size, runner start-up and setup are the cost, and a single job for
+small PRs is right. The projects would need to grow by one or two orders of
+magnitude before splitting work across jobs pays.
+
+Lockfile PRs are the expensive ones. `Cargo.lock` selects every project, but
+the per-ecosystem task cache turned that into a Rust-only run plus cache
+hits. `pnpm-lock.yaml` is in every TS task's inputs, so a lockfile change
+reruns every TS task even when, as in #8, it adds a package to one project.
+
 ## Comparisons
 
 Raw numbers: `results/bench.json`, from `scripts/bench.py`.
@@ -171,10 +215,14 @@ Raw numbers: `results/bench.json`, from `scripts/bench.py`.
   twice with different features; with hakari, once. At this size the wall time
   is the same (4.4 s). Adopting it means a `workspace-hack` crate and
   `cargo hakari generate --diff` in CI to keep it current.
-- **Job topology: not measurable locally.** `ci_plan.py --topology auto`, the
-  default, fans out only at 8 or more tasks. Below that, one extra runner
-  start-up with checkout and mise-action likely costs more than the work.
-  Measure with the `topology` input.
+- **Job topology: one job for PRs, fan out for full runs.**
+  `ci_plan.py --topology auto`, the default, fans out only at 8 or more
+  tasks, and full runs always fan out so the task cache is saved per
+  ecosystem. Seven of the eight feature PRs ran one tier-2 job in 15–37 s,
+  most of it setup (see [On GitHub](#on-github)); the one that fanned out
+  (#7, five jobs) took 37 s for its slowest. At this size the checks are too
+  small for a matrix to win; rerun the comparison with the `topology` input
+  once they take minutes.
 - **TS type checker: keep tsrs.** It took 1.01 s against 1.09 s for
   TypeScript 7's `tsc` across the five projects, and both checked every
   project correctly. tsrs installed from npm without trouble. `TS_CHECKER=tsc`
@@ -210,6 +258,26 @@ These came out of the scenarios, not the docs:
    repository root a Node project, which then owns every root file, so root
    config changes no longer select everything.
 
+Four more came out of running on GitHub:
+
+5. **oxfmt from aqua, not npm.** The default `oxfmt` backend is the npm
+   package, which needs Node, so tier 1 failed to install it on a runner with
+   no Node. The aqua binary needs nothing.
+6. **Strip colour codes before parsing mise's dry run.** CI forces colour
+   (`CLICOLOR_FORCE`), which wraps each `[task]` prefix in escape codes, so
+   the planner saw no cross-language dependencies and the Python job lacked
+   Node for ts-lambda's type check.
+7. **Restore the task cache of every ecosystem a job touches.** Main saves one
+   task cache per ecosystem job, but a small PR runs a single job named
+   `all`, which looked for an `all` cache that never existed. The planner now
+   lists each job's ecosystems, the job restores each one into the same
+   directory (entries are content addressed, so they merge), and full runs
+   always fan out by ecosystem.
+8. **Keep the task cache inside the workspace.** `actions/cache` rejects
+   paths containing `..` and only logs a warning, so the cache at
+   `$GITHUB_WORKSPACE/../mise-task-cache` was never saved and every PR
+   missed. It is now `.cache/mise-tasks`, which is gitignored.
+
 Three more details of mise worth knowing:
 
 - `mise run a b` passes `b` to `a` as an argument. Separate tasks with `:::`,
@@ -235,7 +303,7 @@ scenario.
 | Cache                                     | Key                                         | Saved by       |
 | ----------------------------------------- | ------------------------------------------- | -------------- |
 | mise tools                                | mise-action, per group                      | main           |
-| mise task cache                           | `mise-tasks-<group>-<sha>`, prefix restore  | main           |
+| mise task cache                           | `mise-tasks-<ecosystem>-<sha>`, prefix restore, one restore per ecosystem in the job | main |
 | uv cache                                  | `uv.lock` hash                              | main           |
 | pnpm store                                | `pnpm-lock.yaml` hash                       | main           |
 | Go build and test cache, modules, golangci-lint | `go.sum` hashes + SHA, prefix restore | main           |
@@ -262,6 +330,15 @@ dependency.
 - **Cache poisoning.** PRs never write shared caches, so a bad entry can come
   only from main. The task cache assumes deterministic tasks; a test that
   reads the clock, the network or undeclared files must not be cached.
+- **Cache steps fail silently.** `actions/cache` treats a bad path as a
+  warning, and a save that saves nothing still passes. Check that main
+  actually wrote each cache (`gh api repos/{owner}/{repo}/actions/caches`)
+  after changing a path.
+- **A miss cascades in read-only mode.** When a task misses the cache in a PR
+  (read-only), it records no key, so every task that depends on it misses too
+  (`dependency completed without a cache key`). This costs nothing when the
+  upstream task changed, since the dependents' keys change with it, but it
+  means a lost cache entry reruns everything downstream.
 - **tsrs is a beta.** `TS_CHECKER=tsc` falls back without other changes.
 - **The `--affected-explain` header** reads `HEAD~1...HEAD` when only
   uncommitted changes count. Cosmetic.
