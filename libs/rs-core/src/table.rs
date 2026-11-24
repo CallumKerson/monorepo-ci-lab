@@ -140,3 +140,4 @@ mod tests {
         assert_eq!(err.to_string(), "line 2: expected 2 fields, found 1");
     }
 }
+// Measurement marker: harmless change for CI timing.
