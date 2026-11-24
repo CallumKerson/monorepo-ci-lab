@@ -16,8 +16,6 @@ Benchmarks:
   tasks.
 - hakari: serde builds when crates are built one at a time, with and without
   a cargo-hakari workspace-hack crate.
-- mbx: a Rust build from an empty target dir, plain cargo vs mbx with a warm
-  local store.
 
 Usage: uv run scripts/bench.py [--runs N] [--only ts-checker,vitest,...]
 """
@@ -254,31 +252,11 @@ def bench_hakari(work: Path, runs: int) -> dict:
     return {"without": without, "with": with_hakari}
 
 
-def bench_mbx(work: Path, runs: int) -> dict:
-    checkout = fresh_clone(work)
-    store = work / "mbx-store"
-    if store.exists():
-        shutil.rmtree(store)
-
-    def clean() -> None:
-        shutil.rmtree(checkout / "target", ignore_errors=True)
-
-    plain_env = env_for(checkout)
-    mbx_env = env_for(checkout, MISE_ENV="mbx", MBX_CACHE_DIR=str(store))
-    cmd = ["cargo", "clippy", "--workspace", "--all-targets", "--locked"]
-    plain = median_of(runs, lambda: sh(cmd, checkout, plain_env), clean)
-    clean()
-    sh(cmd, checkout, mbx_env)  # fill the store, as a main run would
-    warm = median_of(runs, lambda: sh(cmd, checkout, mbx_env), clean)
-    return {"plain_cold_target": plain, "mbx_warm_store_cold_target": warm}
-
-
 BENCHES = {
     "ts-checker": bench_ts_checker,
     "vitest": bench_vitest,
     "nextest": bench_nextest,
     "hakari": bench_hakari,
-    "mbx": bench_mbx,
 }
 
 

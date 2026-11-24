@@ -1,5 +1,0 @@
-# MISE_ENV=mbx: build Rust through mr-boxington's content-addressed rustc cache
-# (the "mbx" Rust cache variant in docs/REPORT.md).
-[tools]
-rust = { version = "1.100.0", components = "clippy,rustfmt", mr_boxington = true }
-mr-boxington = "1.30.0"
