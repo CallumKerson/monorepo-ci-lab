@@ -5,7 +5,7 @@
 
 Each benchmark runs in a fresh clone (the same fixed path every time, as on a
 CI runner) so it never touches the working copy, and records the median of
-several runs. Results go to results/bench.json.
+several runs. Results go to docs/results/bench.json.
 
 Benchmarks:
 - ts-checker: tsrs vs TypeScript 7's tsc over every TS project.
@@ -269,7 +269,7 @@ def main(argv: list[str]) -> int:
     )
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--only", default=",".join(BENCHES))
-    parser.add_argument("--out", type=Path, default=REPO / "results" / "bench.json")
+    parser.add_argument("--out", type=Path, default=REPO / "docs" / "results" / "bench.json")
     args = parser.parse_args(argv)
     args.work.mkdir(parents=True, exist_ok=True)
 

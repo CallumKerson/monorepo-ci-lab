@@ -5,8 +5,9 @@
 - `mise run '//...:test'` runs every project's type checks, lint and tests.
 - `mise run --affected test` runs them only for the projects your branch
   changes, plus every project that depends on them.
-- `hk check` runs the file-local checks (formatters, spelling, Markdown and
-  TOML lint) on the files you changed; `hk fix` fixes what it can.
+- `mise run lint --base main` runs the file-local checks (formatters,
+  spelling, Markdown and TOML lint) on the files you changed, as CI does;
+  without `--base`, on every file. `mise run fmt` fixes what it can.
 
 ## Keep `--affected` correct
 
