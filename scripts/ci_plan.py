@@ -1,28 +1,27 @@
 # /// script
 # requires-python = ">=3.14"
 # ///
-"""Plan a CI run: which tier-2 tasks run, grouped into jobs.
+"""Plan a CI run: one tier-2 job per affected project.
 
 mise selects the work (`mise run --affected`); this script only turns that
 selection into a GitHub Actions matrix. It never chooses projects itself.
 
 Inputs come from mise, so no project list is maintained here:
-- the affected tasks (`mise run --affected --affected-json test`), or every
-  `test` task for a full run;
-- the full task closure, including dependencies in other projects, from
+- the affected `test` tasks (`mise run --affected --affected-json test`), or
+  every `test` task for a full run: one per project;
+- each task's closure, including dependencies in other projects, from
   `mise run --dry-run`;
 - each project's root and ecosystem, from `mise tasks graph --json`.
 
-Outputs (written to $GITHUB_OUTPUT when set, and printed as JSON):
-- `tier2`: "true" when any tier-2 task runs;
-- `matrix`: {"include": [{"group", "ecosystems", "tasks"}]}, one entry per group;
-  `tasks` is ready for `mise run` (names separated by `:::`), and
-  `ecosystems` names the caches the group's whole closure uses.
+Outputs (written to $GITHUB_OUTPUT when set; the matrix is also printed as
+JSON): `any`, "true" when a project is selected, and `matrix`,
+{"include": [{"project", "task", "ecosystems"}]}. `project` is the project's
+directory and names the job; `ecosystems` lists, joined by "-", every
+ecosystem in the task's closure, so the job restores those caches (pulumi-py's
+includes node, for ts-lambda's type check). Tools are not planned: `mise run`
+installs what each project needs (see toolsets/).
 
-Tools are not planned here: `mise run` installs the ones each task's project
-needs (see the toolsets/ includes).
-
-Usage: mise run //scripts:plan -- --base REV [--head REV] [--full] [--topology matrix|single|auto]
+Usage: mise run //scripts:plan -- [--base REV [--head REV]]
 """
 
 import argparse
@@ -32,10 +31,6 @@ import re
 import subprocess
 import sys
 from collections.abc import Iterable, Mapping
-
-# Fan out to one job per ecosystem only above this many tasks; below it, one
-# job is cheaper than the extra runner start-ups (see docs/REPORT.md).
-AUTO_FANOUT_MIN_TASKS = 8
 
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 DRY_RUN_TASK = re.compile(r"^\[(//[^\]]*)\] \$ ", re.MULTILINE)
@@ -58,57 +53,22 @@ def project_roots(graph: Mapping) -> dict[str, str]:
     return {p["root"]: p["id"] for p in graph["projects"]}
 
 
-def run_args(tasks: Iterable[str]) -> list[str]:
-    """`mise run` arguments for several tasks: without `:::` the later names
-    would be passed to the first task as its arguments."""
-    args: list[str] = []
-    for task in tasks:
-        args += [":::", task] if args else [task]
-    return args
-
-
 def closure_from_dry_run(output: str) -> list[str]:
     # CI forces colour (CLICOLOR_FORCE), which wraps the task prefix in codes.
     return sorted(set(DRY_RUN_TASK.findall(ANSI.sub("", output))))
 
 
-def ecosystems_of(tasks: Iterable[str], roots: Mapping[str, str]) -> list[str]:
-    return sorted({ecosystem_of(t, roots) for t in tasks})
+def ecosystems_of(tasks: Iterable[str], roots: Mapping[str, str]) -> str:
+    return "-".join(sorted({ecosystem_of(t, roots) for t in tasks}))
 
 
-def group_tasks(
-    selected: Iterable[str], roots: Mapping[str, str], topology: str
-) -> dict[str, list[str]]:
-    """One group per ecosystem (matrix), or one group overall (single)."""
-    selected = sorted(selected)
-    if topology == "auto":
-        topology = "matrix" if len(selected) >= AUTO_FANOUT_MIN_TASKS else "single"
-    groups: dict[str, list[str]] = {}
-    for task in selected:
-        key = ecosystem_of(task, roots) if topology == "matrix" else "all"
-        groups.setdefault(key, []).append(task)
-    return dict(sorted(groups.items()))
-
-
-def plan(
-    groups: Mapping[str, list[str]], closures: Mapping[str, list[str]], roots: Mapping[str, str]
-) -> dict:
-    """The matrix: each group's tasks, and the ecosystems its whole closure uses.
-
-    Main saves the task cache per ecosystem group, so a job restores the cache
-    of every ecosystem in its closure, whatever the topology: a Python group
-    whose tasks depend on a TypeScript task (pulumi-py on ts-lambda) restores
-    the node caches too.
-    """
+def plan(closures: Mapping[str, list[str]], roots: Mapping[str, str]) -> dict:
+    """One matrix entry per selected task, keyed by its closure."""
     include = [
-        {
-            "group": group,
-            "tasks": " ".join(run_args(tasks)),
-            "ecosystems": " ".join(ecosystems_of(closures[group], roots)),
-        }
-        for group, tasks in groups.items()
+        {"project": task_dir(task), "task": task, "ecosystems": ecosystems_of(closure, roots)}
+        for task, closure in sorted(closures.items())
     ]
-    return {"tier2": "true" if include else "false", "matrix": {"include": include}}
+    return {"include": include}
 
 
 # --- I/O ----------------------------------------------------------------------
@@ -122,8 +82,8 @@ def mise(*args: str) -> str:
     return result.stdout + result.stderr
 
 
-def selected_tasks(base: str, head: str, full: bool) -> list[str]:
-    if full:
+def selected_tasks(base: str, head: str) -> list[str]:
+    if not base:
         return sorted(
             t["name"]
             for t in json.loads(mise("tasks", "ls", "--all", "--json"))
@@ -148,31 +108,23 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("--base", default="")
+    parser.add_argument("--base", default="", help="merge base; omit for a full run")
     parser.add_argument("--head", default="HEAD")
-    parser.add_argument("--full", action="store_true", help="run every test task")
-    parser.add_argument("--topology", default="auto", choices=["auto", "matrix", "single"])
     args = parser.parse_args(argv)
 
-    full = args.full or not args.base
-    # A full run saves the task cache, one entry per ecosystem; PR jobs of any
-    # shape restore those entries, so full runs always fan out by ecosystem.
-    topology = "matrix" if full else args.topology
     roots = project_roots(json.loads(mise("tasks", "graph", "--json")))
-    selected = selected_tasks(args.base, args.head, full)
-    groups = group_tasks(selected, roots, topology)
     closures = {
-        group: closure_from_dry_run(mise("run", "--dry-run", "--no-deps", *run_args(tasks)))
-        or tasks
-        for group, tasks in groups.items()
+        # --no-deps skips [deps] installs, not task dependencies.
+        task: closure_from_dry_run(mise("run", "--dry-run", "--no-deps", task)) or [task]
+        for task in selected_tasks(args.base, args.head)
     }
-    result = plan(groups, closures, roots)
+    matrix = plan(closures, roots)
 
-    print(json.dumps(result, indent=2))
+    print(json.dumps(matrix, indent=2))
     if out := os.environ.get("GITHUB_OUTPUT"):
         with open(out, "a") as f:
-            f.write(f"tier2={result['tier2']}\n")
-            f.write(f"matrix={json.dumps(result['matrix'])}\n")
+            f.write(f"matrix={json.dumps(matrix)}\n")
+            f.write(f"any={'true' if matrix['include'] else 'false'}\n")
     return 0
 
 

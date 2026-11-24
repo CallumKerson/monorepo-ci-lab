@@ -1,0 +1,59 @@
+name: Restore caches
+description: >-
+  Restore the caches a project's job uses: the shared mise task cache, and the
+  package and build caches of every ecosystem in the task's closure. Saving
+  happens in save-caches, on main only.
+inputs:
+  project:
+    description: The project's directory, such as apps/py-cli
+    required: true
+  ecosystems:
+    description: Ecosystems in the task's closure, joined by "-" (from ci_plan.py)
+    required: true
+  save:
+    description: Whether this run may save caches ("true" on main)
+    default: "false"
+runs:
+  using: composite
+  steps:
+    # One task cache for the whole repository, merged on main by ci-ok.
+    - name: mise task cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ env.MISE_TASK_CACHE_DIR }}
+        key: mise-tasks-${{ github.sha }}
+        restore-keys: mise-tasks-
+    # Package stores are complete whichever project saved them: key on the lockfile.
+    - name: uv cache
+      if: contains(format('-{0}-', inputs.ecosystems), '-uv-')
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/uv
+        key: uv-${{ hashFiles('uv.lock') }}
+        restore-keys: uv-
+    - name: pnpm store
+      if: contains(format('-{0}-', inputs.ecosystems), '-node-')
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.local/share/pnpm/store
+        key: pnpm-${{ hashFiles('pnpm-lock.yaml') }}
+        restore-keys: pnpm-
+    # Build caches hold only what this project's job compiled: key per project.
+    - name: Go caches
+      if: contains(format('-{0}-', inputs.ecosystems), '-go-')
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        # GOCACHE holds Go's test cache: unchanged packages are test hits.
+        path: |
+          ~/.cache/go-build
+          ~/go/pkg/mod
+          ~/.cache/golangci-lint
+        key: go-${{ inputs.project }}-${{ hashFiles('**/go.sum', 'go.work.sum') }}-${{ github.sha }}
+        restore-keys: go-${{ inputs.project }}-${{ hashFiles('**/go.sum', 'go.work.sum') }}-
+    - name: Rust cache
+      if: contains(format('-{0}-', inputs.ecosystems), '-cargo-')
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      with:
+        prefix-key: v3-rust
+        key: ${{ inputs.project }}
+        save-if: ${{ inputs.save }}
