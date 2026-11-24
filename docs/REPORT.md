@@ -11,22 +11,21 @@
   installs only its project's tools: they come from `toolsets/`, which each
   project includes, so CI keeps no tool lists.
 - **Tier 1 runs `mise run lint`**: hk's `ci` hook on the changed files, with
-  no language toolchain installed. A docs-only change takes about 0.6 s and
+  no language toolchain installed. A docs-only change takes about 0.9 s and
   selects no tier-2 work.
 - **mise's artifact cache does the rest.** With the caches a main run leaves
-  behind, a full run (any root config change) drops from about 13 s to 4.8 s
-  here, and an empty re-push costs 0.5 s.
+  behind, a full run (any root config change) drops from about 16.5 s to
+  6.2 s here, and an empty re-push costs 0.9 s.
 - **On GitHub, a one-project PR takes 33 s end to end**, and a Rust change
   with a dependent 43 s; a full run on main, 17 jobs in parallel, 75 s.
   Selection was right every time, and stacked PRs check only their own
   layer. See [On GitHub](#on-github).
-- **Twelve fixes were needed to make it correct and fast**: four found by the
-  local scenarios and eight only on GitHub, four of them cache bugs that
+- **Fifteen fixes were needed to make it correct and fast**: five found by
+  the local scenarios and ten only on GitHub, four of them cache bugs that
   failed silently. See [What had to change](#what-had-to-change).
 - **mbx loses to rust-cache on hosted runners** (35 s against 27 s for a warm
   Rust job); it is for self-hosted runners with a persistent store.
-- **Next:** cache the Rust toolchain (about 9 s of each Rust job), and
-  measure the remote task cache.
+- **Next:** measure the remote task cache, and prune the merged task cache.
 
 The scenario and benchmark timings are local, on an Apple silicon Mac, with
 each pipeline run in a fresh clone at a fixed path, like a CI runner. They
@@ -139,36 +138,43 @@ Median of 3 runs, in seconds, of tier 1 plus tier 2 for the harmless change.
 `target/`) read-only; "cold" has none of those. Package stores (uv, pnpm,
 cargo registry) are warm in both, as `actions/cache` restores them.
 
-| #   | Change                | `--affected` warm | `--affected` cold | `workspace_indicator` warm |
-| --- | --------------------- | ----------------- | ----------------- | -------------------------- |
-| 1   | py-agent              | 1.25              | 1.26              | 1.37                       |
-| 2   | py-common             | 2.61              | 2.96              | 1.36                       |
-| 3   | ts-core               | 3.72              | 3.74              | 2.09                       |
-| 4   | ts-ui-kit             | 2.36              | 2.51              | 2.31                       |
-| 5   | ts-lambda             | 3.10              | 3.16              | 2.04                       |
-| 6   | go-common             | 1.99              | 4.54              | 1.82                       |
-| 7   | rs-core               | 1.67              | 6.01              | 1.77                       |
-| 8   | rs-tool               | 1.38              | 3.79              | 1.65                       |
-| 9   | docs                  | 0.57              | 0.57              | 0.93                       |
-| 10  | root `mise.toml`      | 4.76              | 13.15             | 0.95 (4)                   |
-| 11  | `pnpm-lock.yaml`      | 1.76              | 3.72              | 0.89 (4)                   |
-| 12a | `Cargo.lock`          | 2.45              | 13.27             | 0.88 (4)                   |
-| 12b | `uv.lock`             | 2.49              | 13.10             | 0.90 (4)                   |
-| 13  | rs-tool `Cargo.toml`  | 1.40              | 3.78              | 0.94                       |
-| 14  | py-agent and go-service | 2.04              | 6.63              | 2.11                       |
-| 15  | empty commit          | 0.53              | 0.53              | 0.88                       |
+| #   | Change | `--affected` warm | `--affected` cold | `workspace_indicator` warm (5) |
+| --- | --- | --- | --- | --- |
+| 1 | py-agent | 1.80 | 1.78 | 1.37 |
+| 2 | py-common | 3.35 | 3.46 | 1.36 |
+| 3 | ts-core | 4.76 | 4.91 | 2.09 |
+| 4 | ts-ui-kit | 3.04 | 3.16 | 2.31 |
+| 5 | ts-lambda | 3.72 | 3.80 | 2.04 |
+| 6 | go-common | 2.41 | 5.05 | 1.82 |
+| 7 | rs-core | 2.59 | 7.13 | 1.77 |
+| 8 | rs-tool | 2.13 | 5.41 | 1.65 |
+| 9 | docs | 0.90 | 0.89 | 0.93 |
+| 10 | root `mise.toml` | 6.21 | 16.52 | 0.95 (4) |
+| 11 | `pnpm-lock.yaml` | 2.90 | 4.93 | 0.89 (4) |
+| 12a | `Cargo.lock` | 3.44 | 16.28 | 0.88 (4) |
+| 12b | `uv.lock` | 3.44 | 16.67 | 0.90 (4) |
+| 13 | rs-tool `Cargo.toml` | 2.20 | 5.40 | 0.94 |
+| 14 | py-agent and go-service | 2.50 | 7.35 | 2.11 |
+| 15 | empty commit | 0.85 | 0.86 | 0.88 |
 
 4. Fast because it is wrong: no project owns the changed file, so hk runs
    nothing, and a toolchain bump or lockfile change goes unchecked.
+5. From the first measurement, before the variant was removed; the other
+   columns are from the rerun on 2026-11-24.
+
+Every run is 0.3–0.7 s slower than in the first measurement. About 0.3 s of
+that is tier 1 starting through `mise run lint` instead of hk directly (the
+docs and empty-commit scenarios show it alone); the rest is the projects
+having grown, and the TS providers now taking turns for the install.
 
 What the numbers say:
 
 - Python and TypeScript cost about the same warm and cold: their checks are
   fast, so most of the time is the install step (`uv sync`, `pnpm install`)
   and process start-up.
-- Go and Rust are where caches pay: cold Rust runs take 3.5–6 s against
-  1.4–1.7 s warm, and the full runs (10, 12a, 12b) drop from about 13 s to
-  2.4–4.8 s.
+- Go and Rust are where caches pay: cold Rust runs take 5.4–7.1 s against
+  2.1–2.6 s warm, and the full runs (10, 12a, 12b) drop from about 16.5 s to
+  3.4–6.2 s.
 - The mise task cache turns unchanged dependents into hits: in scenario 12a,
   every Python, TS and Go task restored its result and only Rust ran.
 
@@ -203,15 +209,16 @@ with two throwaway PRs after main had saved its caches:
 | Change                        | Jobs                   | plan | lint | Slowest project job | PR total |
 | ----------------------------- | ---------------------- | ---- | ---- | ------------------- | -------- |
 | py-agent file                 | apps/py-agent          | 11 s | 9 s  | 13 s                | 33 s     |
-| rs-core file (rs-cli depends) | libs/rs-core, apps/rs-cli | 11 s | 10 s | 24 s             | 43 s     |
+| rs-core file (rs-cli depends) | libs/rs-core, apps/rs-cli | 11 s | 10 s | 24 s, then 21 s (1) | 43 s  |
 | main, full run                | all 17 projects        |      |      |                     | 75 s     |
+
+1. 24 s with the Rust toolchain installed in every job; 21 s (rs-cli 16 s)
+   once it was cached with the minimal profile. See fix 13.
 
 The comparable PRs in the earlier design took 34–45 s for one ecosystem, so
 the extra parallelism costs nothing at this size and gets cheaper as checks
-grow. Of the 24 s Rust job, about 9 s is installing the Rust toolchain:
-mise installs it with rustup into `~/.rustup`, outside mise's data directory,
-so mise-action's tool cache does not cover it. The checks themselves took
-about 1 s on a warm `target/`.
+grow. The Rust checks themselves took about 1 s on a warm `target/`; the
+rest is start-up, checkout and restoring caches.
 
 Each job checks only its own project's closure, so a dependency shared by
 several selected projects (rs-core above) runs its checks in each of their
@@ -222,10 +229,22 @@ seconds when it does.
 
 Each PR in a stack compares against the branch below it, since `plan` takes
 the merge base with the PR's base branch, so it checks only its own layer.
-Caches saved on main restore on any branch. Retargeting a PR, as happens when
-the layer below merges, does not rerun CI, because `pull_request` does not
-listen for `edited`; merging a whole stack at once (`gh stack merge`) avoids
-the question.
+Caches saved on main restore on any branch.
+
+Listening for `edited`, so a PR reruns when the layer below merges and GitHub
+retargets it, was tried (#26) and reverted (#31), for two reasons:
+
+- Skipped jobs still post check runs. A title edit, with every job skipped,
+  posted `ci-ok` as skipped next to the real result, and GitHub counts a
+  skipped required check as passing, so an edit could turn a failing PR
+  green.
+- The retarget does not happen here. Without automatic deletion of merged
+  branches, GitHub closes a PR whose base branch is deleted rather than
+  retargeting it.
+
+Merge a stack with `gh stack merge`, which merges every layer at once, or
+move it on with `gh stack sync`, which rebases and pushes the remaining
+layers; a push reruns CI.
 
 ### Where the time goes
 
@@ -300,10 +319,14 @@ These came out of the scenarios, not the docs:
    cache key`). Each project declares a `[deps.uv]` or `[deps.pnpm]` provider
    instead. Providers run before the project's tasks, only when that project
    runs, and stay out of cache keys.
-2. **The pnpm providers run one at a time**, chained with `depends`. Five TS
-   projects each run `pnpm install` on the same workspace, and run together
-   they failed about one cold run in six (`Failed to write shim file`). uv
-   locks its environment, so the uv providers can run in parallel.
+2. **The pnpm providers run one at a time.** Five TS projects each run
+   `pnpm install` on the same workspace, and run together they failed about
+   one cold run in six (`Failed to write shim file`). Chaining them with
+   `depends` was not enough: a chain breaks when a link is not in the run, as
+   in pulumi-py's closure (ts-core and ts-lambda, not ts-ui-kit), which the
+   rerun found. `scripts/pnpm-install.sh` now takes a lock directory around
+   the install. uv locks its environment, so the uv providers can run in
+   parallel.
 3. **`golangci-lint run --allow-parallel-runners`.** mise runs the Go lint
    tasks in parallel, and golangci-lint otherwise exits with `parallel
    golangci-lint is running`.
@@ -354,8 +377,31 @@ Six more came out of running on GitHub:
     project selects every project, so writing results to a root `results/`
     directory made a re-measurement run all 17 projects. They now go to
     `docs/results/`, which the task-less `custom:docs` project owns.
+13. **Cache the Rust toolchain, with the minimal profile.** rustup keeps
+    toolchains in `~/.rustup`, outside mise's data directory, so mise-action's
+    tool cache never held one and each Rust job spent about 9 s installing
+    it. `MISE_RUSTUP_HOME` moves it inside. That alone made Rust jobs slower
+    (24 s to 28 s): the default profile includes `rust-docs`, about 900 MB of
+    offline HTML, and restoring the 325 MB cache took 11 s. With
+    `profile = "minimal"` and clippy and rustfmt listed, a restore takes 6 s
+    and Rust jobs 16–21 s. The only thing dropped is `rustup doc`.
+14. **Upload only the task cache entries a job wrote.** Each main job
+    restored the whole merged task cache and uploaded the whole directory, so
+    all 17 artifacts were identical copies (63 KB each). `restore-caches`
+    now marks when it restored, `save-caches` uploads only newer entries
+    (0.6–3 KB per project), and `ci-ok` restores the previous cache before
+    adding them.
 
-Two more details of mise worth knowing:
+And one locally, from the rerun of the scenarios:
+
+15. **Pass the project's Python to the uv providers.** `[deps]` providers run
+    with the tools of their `dir`, the repository root, which has no Python.
+    On a machine with a global Python, uv built the shared venv with it
+    (3.15 instead of the pinned 3.14). Runners have none, so CI was
+    unaffected. Each provider now runs
+    `uv sync --python "$(mise -C '{{ config_root }}' which python)"`.
+
+Three more details of mise worth knowing:
 
 - `mise run a b` passes `b` to `a` as an argument. Separate tasks with `:::`.
 - A file outside every project selects every project, and mise has no
@@ -419,11 +465,13 @@ dependency.
   (`dependency completed without a cache key`). This costs nothing when the
   upstream task changed, since the dependents' keys change with it, but it
   means a lost cache entry reruns everything downstream.
-- **The Rust toolchain is not cached.** rustup installs it outside mise's
-  data directory, costing about 9 s per Rust job. Pointing rustup's home into
-  mise's data directory should bring it under the tool cache.
-- **A retargeted stacked PR keeps its old checks.** See
-  [Stacked PRs](#stacked-prs).
+- **The merged task cache only grows.** `ci-ok` carries every earlier entry
+  forward and nothing prunes them. It is 18 KB here; a large repository
+  would want a periodic fresh start, such as a key generation bumped
+  monthly.
+- **Providers do not see their project's tools or environment.** They run
+  with the root's (fix 15), so anything else a provider needs from its
+  project must be passed explicitly.
 - **tsrs is a beta.** `TS_CHECKER=tsc` falls back without other changes.
 - **The `--affected-explain` header** reads `HEAD~1...HEAD` when only
   uncommitted changes count. Cosmetic.
