@@ -1,11 +1,12 @@
-# One profile per crate, each writing a JUnit report to
-# target/nextest/<crate directory>/junit.xml for CI's test reporter. Separate
-# profiles keep crates tested at the same time from writing the same file.
+# One profile per crate, each writing a JUnit report into its crate's reports/
+# directory for CI's test reporter. Paths are relative to
+# target/nextest/<profile>, and nextest has no way to name the crate in a
+# shared path.
 [profile.rs-cli.junit]
-path = "junit.xml"
+path = "../../../apps/rs-cli/reports/nextest.junit.xml"
 
 [profile.rs-tool.junit]
-path = "junit.xml"
+path = "../../../apps/rs-tool/reports/nextest.junit.xml"
 
 [profile.rs-core.junit]
-path = "junit.xml"
+path = "../../../libs/rs-core/reports/nextest.junit.xml"

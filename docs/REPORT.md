@@ -111,9 +111,10 @@ the job summary and sets a commit status per report, such as
 
 Each report is its test task's `outputs`, so a cache hit restores the report
 along with the result, and an unchanged project still reports its tests.
-nextest writes JUnit only to `target/nextest/<profile>/junit.xml`, so each
-crate has a profile of its own (`.config/nextest.toml`) and the task copies
-the report into the crate's `reports/`.
+nextest writes JUnit under `target/nextest/` by default, which mise's task
+cache can't restore (outputs must be inside the project), so each crate has a
+profile of its own (`.config/nextest.toml`) that writes the report straight
+into the crate's `reports/`.
 
 [test-reports-action]: https://github.com/CallumKerson/test-reports-action
 
