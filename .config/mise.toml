@@ -3,7 +3,7 @@ min_version = "2026.11.10"
 monorepo_root = true
 
 [monorepo]
-# Every directory that has its own mise.toml. Globs are one level deep.
+# Every directory that has its own .config/mise.toml. Globs are one level deep.
 config_roots = ["libs/*", "apps/*", "infra/*", "scripts"]
 
 # --- Edges the workspace manifests cannot see -------------------------------
@@ -60,9 +60,15 @@ VIRTUAL_ENV = "{{ config_root }}/.venv"
 _.path = ["{{ config_root }}/node_modules/.bin"]
 GOWORK = "{{ config_root }}/go.work"
 CARGO_TERM_COLOR = "always"
+# Linter configs live in .config/, where golangci-lint, oxlint and rustfmt do
+# not look on their own. Project tasks run in their own directories, so they
+# pass these paths explicitly.
+GOLANGCI_CONFIG = "{{ config_root }}/.config/golangci.yaml"
+OXLINT_CONFIG = "{{ config_root }}/.config/oxlintrc.json"
+RUSTFMT_CONFIG = "{{ config_root }}/.config/rustfmt.toml"
 
 # --- Repository-wide tasks -----------------------------------------------------
-# hk decides which steps run (hk.pkl); these tasks only choose the files.
+# hk decides which steps run (.config/hk.pkl); these tasks only choose the files.
 [tasks.lint]
 description = "File-local checks (hk's ci hook): changed files since --base, or all"
 usage = 'flag "--base <ref>" help="Check only files changed since this revision"'
@@ -83,7 +89,7 @@ run = "hk fix --all"
 cascade = true
 # Every task is invalidated by these. For `--affected`, any root-level file
 # (one that belongs to no project) already selects every project.
-global_inputs = ["mise.toml", "toolsets/*.toml"]
+global_inputs = [".config/mise.toml", "toolsets/*.toml"]
 
 [task_config.input_groups]
 py = ["pyproject.toml", "uv.lock"]
@@ -91,10 +97,10 @@ ts = [
   "package.json",
   "pnpm-lock.yaml",
   "tsconfig.base.json",
-  ".oxlintrc.json",
+  ".config/oxlintrc.json",
 ]
-go = ["go.work", "go.work.sum", ".golangci.yml"]
-rs = ["Cargo.toml", "Cargo.lock", "clippy.toml"]
+go = ["go.work", "go.work.sum", ".config/golangci.yaml"]
+rs = ["Cargo.toml", "Cargo.lock", "clippy.toml", ".config/rustfmt.toml"]
 
 # --- Templates: each project extends these ----------------------------------
 # Package installs are [deps] providers in each project, not task
@@ -128,7 +134,7 @@ cache = { enabled = true, env = ["TS_CHECKER"] }
 
 [task_templates."ts:lint"]
 # Type-aware rules need the type checker's view of the whole program.
-run = "oxlint --type-aware --deny-warnings src"
+run = 'oxlint --config "$OXLINT_CONFIG" --type-aware --deny-warnings src'
 depends = ["^typecheck"]
 sources = ["src/**", "package.json", "tsconfig.json", "@group:ts"]
 outputs = []
@@ -144,13 +150,13 @@ cache = { enabled = true }
 [task_templates."go:fmt"]
 # hk's gofmt step runs this, so formatting uses the project's own Go.
 usage = 'flag "--check" help="Print the diff and fail instead of rewriting"'
-run = "golangci-lint fmt ${usage_check:+--diff} ./..."
+run = 'golangci-lint fmt --config "$GOLANGCI_CONFIG" ${usage_check:+--diff} ./...'
 
 [task_templates."go:lint"]
-# Also reports gofmt issues: .golangci.yml enables the gofmt formatter.
+# Also reports gofmt issues: .config/golangci.yaml enables the gofmt formatter.
 # mise runs the Go projects' lint tasks in parallel; without this flag
 # golangci-lint exits with "parallel golangci-lint is running".
-run = "golangci-lint run --allow-parallel-runners ./..."
+run = 'golangci-lint run --config "$GOLANGCI_CONFIG" --allow-parallel-runners ./...'
 depends = ["^lint"]
 sources = ["**/*.go", "go.mod", "go.sum", "@group:go"]
 outputs = []
@@ -167,12 +173,12 @@ cache = { enabled = true }
 [task_templates."rs:fmt"]
 # hk's rustfmt step runs this, so formatting uses the project's own Rust.
 usage = 'flag "--check" help="Print the diff and fail instead of rewriting"'
-run = "cargo fmt ${usage_check:+--check}"
+run = 'cargo fmt ${usage_check:+--check} -- --config-path "$RUSTFMT_CONFIG"'
 
 [task_templates."rs:lint"]
 # Run from the crate directory, so cargo checks only this package.
 run = [
-  "cargo fmt --check",
+  'cargo fmt --check -- --config-path "$RUSTFMT_CONFIG"',
   "cargo clippy --all-targets --locked -- -D warnings",
 ]
 depends = ["^lint"]

@@ -1,4 +1,4 @@
-# Tools for Rust projects (included by each one's mise.toml).
+# Tools for Rust projects (included by each one's .config/mise.toml).
 [tools]
 # The minimal profile leaves out rust-docs (about 900 MB of offline HTML,
 # `rustup doc`), which nothing here uses and CI would otherwise restore from

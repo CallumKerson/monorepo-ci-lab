@@ -30,7 +30,7 @@ Nothing else is needed for these.
 ### Dependencies you must declare
 
 - **Go**: mise does not read `require` in `go.mod`. When a Go module imports
-  another module in this repository, add an edge in the root `mise.toml`:
+  another module in this repository, add an edge in the root `.config/mise.toml`:
 
   ```toml
   [monorepo.projects."go:example.com/mono/apps/my-app"]
@@ -67,9 +67,13 @@ Nothing else is needed for these.
 
 ### New projects
 
-- Put the project under `libs/`, `apps/` or `infra/`, with a `mise.toml` whose
-  tasks extend the shared templates in the root `mise.toml` (for example
-  `extends = "py:test"`). The config root globs pick it up.
+- Put the project under `libs/`, `apps/` or `infra/`, with a
+  `.config/mise.toml` whose tasks extend the shared templates in the root
+  `.config/mise.toml` (for example `extends = "py:test"`). The config root
+  globs pick it up. Its `include` paths resolve from the `.config/` directory
+  (`../../../toolsets/python.toml`), but every other relative path, such as a
+  `[deps]` provider's `dir` or a task's `sources`, resolves from the project
+  directory.
 - A file that belongs to no project, at the repository root or in a new
   top-level directory, selects every project. That is deliberate for shared
   configuration. For a directory of files that no task reads, add a task-less

@@ -240,9 +240,11 @@ SCENARIOS = (
     ),
     Scenario(
         "10",
-        "root mise.toml",
+        "root .config/mise.toml",
         ALL,
-        harmless=(replace("mise.toml", "# Root of the monorepo:", "# Root of this monorepo:"),),
+        harmless=(
+            replace(".config/mise.toml", "# Root of the monorepo:", "# Root of this monorepo:"),
+        ),
     ),
     Scenario(
         "11",
@@ -527,7 +529,7 @@ def run_pipeline(
     selected, tasks = affected_selection(checkout, env, base, head)
     graph_ok = selected != ["<graph error>"]
     t1_ok, t1_s, t1_log = timed(
-        # As ci.yml: hk.pkl's "ci" hook on the files changed since base.
+        # As ci.yaml: .config/hk.pkl's "ci" hook on the files changed since base.
         ["mise", "run", "lint", "--base", base],
         checkout,
         env,

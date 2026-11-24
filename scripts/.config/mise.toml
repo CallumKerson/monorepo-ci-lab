@@ -1,4 +1,4 @@
-include = ["../toolsets/python.toml"]
+include = ["../../toolsets/python.toml"]
 
 # CI glue scripts: a project of their own so their tests run under --affected.
 [tasks.test]

@@ -219,7 +219,7 @@ ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
 def plain(output: str) -> str:
-    """Drop colour codes: the root mise.toml sets CARGO_TERM_COLOR=always."""
+    """Drop colour codes: the root .config/mise.toml sets CARGO_TERM_COLOR=always."""
     return ANSI.sub("", output)
 
 

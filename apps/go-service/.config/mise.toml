@@ -1,4 +1,4 @@
-include = ["../../toolsets/go.toml"]
+include = ["../../../toolsets/go.toml"]
 
 [tasks.fmt]
 extends = "go:fmt"
