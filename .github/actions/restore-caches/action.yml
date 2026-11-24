@@ -23,6 +23,11 @@ runs:
         path: ${{ env.MISE_TASK_CACHE_DIR }}
         key: mise-tasks-${{ github.sha }}
         restore-keys: mise-tasks-
+    # save-caches uploads only the entries written after this, so each
+    # project's artifact holds its own results, not a copy of the cache.
+    - name: Mark the restored task cache
+      shell: bash
+      run: touch "$RUNNER_TEMP/mise-tasks-restored"
     # Package stores are complete whichever project saved them: key on the lockfile.
     - name: uv cache
       if: contains(format('-{0}-', inputs.ecosystems), '-uv-')
