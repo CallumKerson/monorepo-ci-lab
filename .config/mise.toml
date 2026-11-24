@@ -222,10 +222,9 @@ outputs = []
 cache = { enabled = true }
 
 [task_templates."rs:test"]
-# Each crate has a nextest profile named after the crate, not its directory
-# (two app groups can each have an `api`)
+# Each crate has a nextest profile named after the crate
 # (.config/nextest.toml), which writes the JUnit report to the crate's
-# reports/. It can't stay in target/nextest/<profile>/junit.xml, which
+# reports/. Not after its directory: two app groups can each have an `api`. It can't stay in target/nextest/<profile>/junit.xml, which
 # test-reports-action also finds: mise caches only outputs inside the task's
 # directory, and a cache hit has to restore the report.
 run = """
