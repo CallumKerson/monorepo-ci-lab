@@ -53,3 +53,30 @@ def test_one_job_per_project_with_its_closure_ecosystems() -> None:
 
 def test_nothing_selected_means_an_empty_matrix() -> None:
     assert ci_plan.plan({}, ROOTS) == {"include": []}
+
+
+def test_a_task_another_job_runs_gets_no_job_of_its_own() -> None:
+    # An app group's test depends on its components' tests, so a change in
+    # one component selects both; the group's job runs the component's test.
+    roots = {
+        **ROOTS,
+        "apps/shop": "custom:shop",
+        "apps/shop/api": "cargo:shop-api",
+        "apps/shop/web": "node:@mono/shop-web",
+    }
+    closures = {
+        "//apps/shop/api:test": ["//apps/shop/api:lint", "//apps/shop/api:test"],
+        "//apps/shop:test": [
+            "//apps/shop/api:lint",
+            "//apps/shop/api:test",
+            "//apps/shop/web:test",
+            "//apps/shop:test",
+        ],
+        "//apps/rs-cli:test": ["//apps/rs-cli:lint", "//apps/rs-cli:test"],
+    }
+    assert ci_plan.plan(closures, roots) == {
+        "include": [
+            {"project": "apps/rs-cli", "task": "//apps/rs-cli:test", "ecosystems": "cargo"},
+            {"project": "apps/shop", "task": "//apps/shop:test", "ecosystems": "cargo-custom-node"},
+        ]
+    }

@@ -8,6 +8,3 @@ extends = "rs:lint"
 
 [tasks.test]
 extends = "rs:test"
-
-[tasks.env]
-run = "echo port=$SHOP_API_PORT"

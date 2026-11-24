@@ -188,6 +188,25 @@ importers:
         specifier: ^4
         version: 4.1.12(@types/node@26.6.6)(happy-dom@20.14.6)(vite@8.3.8(@types/node@26.6.6))
 
+  apps/shop/client:
+    dependencies:
+      '@mono/ts-core':
+        specifier: workspace:*
+        version: link:../../../libs/ts-core
+
+  apps/shop/web:
+    dependencies:
+      '@mono/shop-client':
+        specifier: workspace:*
+        version: link:../client
+      '@mono/ts-ui-kit':
+        specifier: workspace:*
+        version: link:../../../libs/ts-ui-kit
+    devDependencies:
+      happy-dom:
+        specifier: ^20
+        version: 20.14.6
+
   apps/ts-cli:
     dependencies:
       '@mono/ts-core':

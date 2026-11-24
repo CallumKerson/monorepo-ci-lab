@@ -4,6 +4,8 @@ monorepo_root = true
 
 [monorepo]
 # Every directory that has its own .config/mise.toml. Globs are one level deep.
+# An app group's components are one level further down. `[!.]*`, not `*`:
+# `*` also matches the group's own .config directory and makes it a project.
 config_roots = ["libs/*", "apps/*", "apps/shop/[!.]*", "infra/*", "scripts"]
 
 # --- Edges the workspace manifests cannot see -------------------------------
@@ -21,10 +23,17 @@ depends_add = ["node:@mono/ts-lambda", "uv:py-lambda"]
 [monorepo.projects."custom:docs"]
 root = "docs"
 
-# The shop app groups its components (apps/shop/*) into one app.
+# An app group: one app made of several projects (apps/shop/*), see
+# docs/CONTRIBUTING.md. Declared as a project so its own files (its
+# .config/mise.toml) select only it, not every project, and depending on its
+# components so a change in any of them selects the whole app.
 [monorepo.projects."custom:shop"]
 root = "apps/shop"
 depends_add = ["cargo:shop-api", "node:@mono/shop-client", "node:@mono/shop-web"]
+
+# The shop client's tests read the API's contract (apps/shop/api/routes.json).
+[monorepo.projects."node:@mono/shop-client"]
+depends_add = ["cargo:shop-api"]
 
 # CI glue (scenario harness, CI planner) with its own unit tests.
 [monorepo.projects."custom:scripts"]
@@ -124,20 +133,27 @@ rs = [
 # Upstream projects' sources reach the cache key through `^typecheck` /
 # `^build`, whose cache keys propagate to dependents.
 #
+# `../.config/mise.toml` in every task's sources is the parent directory's
+# config: an app group's (apps/shop), whose [env] and [tools] its components
+# inherit. The cache key holds only the config file that defines a task, so
+# without this source a component would restore results from before a change
+# to its group's [env]. For a project directly under apps/ or libs/, no file
+# matches and nothing changes.
+#
 # Every test task writes a report to reports/ in its project for CI's test
 # reporter (`*.junit.xml`, or `*.gotest.json` for Go). Each report is the
 # task's output, so a cached result restores its report too.
 [task_templates."py:typecheck"]
 run = "ty check src tests"
 depends = ["^typecheck"]
-sources = ["src/**/*.py", "tests/**/*.py", "pyproject.toml", "@group:py"]
+sources = ["src/**/*.py", "tests/**/*.py", "pyproject.toml", "@group:py", "../.config/mise.toml"]
 outputs = []
 cache = { enabled = true }
 
 [task_templates."py:test"]
 run = "uv run --frozen --no-sync pytest --junit-xml=reports/pytest.junit.xml"
 depends = [":typecheck"]
-sources = ["src/**/*.py", "tests/**/*.py", "pyproject.toml", "@group:py"]
+sources = ["src/**/*.py", "tests/**/*.py", "pyproject.toml", "@group:py", "../.config/mise.toml"]
 outputs = ["reports/pytest.junit.xml"]
 cache = { enabled = true }
 
@@ -146,7 +162,7 @@ cache = { enabled = true }
 # (default) or tsc, which is TypeScript 7's native compiler.
 run = "${TS_CHECKER:-tsrs} -p tsconfig.json"
 depends = ["^typecheck"]
-sources = ["src/**", "*.ts", "package.json", "tsconfig.json", "@group:ts"]
+sources = ["src/**", "*.ts", "package.json", "tsconfig.json", "@group:ts", "../.config/mise.toml"]
 outputs = []
 cache = { enabled = true, env = ["TS_CHECKER"] }
 
@@ -154,14 +170,14 @@ cache = { enabled = true, env = ["TS_CHECKER"] }
 # Type-aware rules need the type checker's view of the whole program.
 run = 'oxlint --config "$OXLINT_CONFIG" --type-aware --deny-warnings src'
 depends = ["^typecheck"]
-sources = ["src/**", "package.json", "tsconfig.json", "@group:ts"]
+sources = ["src/**", "package.json", "tsconfig.json", "@group:ts", "../.config/mise.toml"]
 outputs = []
 cache = { enabled = true }
 
 [task_templates."ts:test"]
 run = "vitest run --reporter=default --reporter=junit --outputFile.junit=reports/vitest.junit.xml"
 depends = [":typecheck", ":lint"]
-sources = ["src/**", "*.ts", "package.json", "tsconfig.json", "@group:ts"]
+sources = ["src/**", "*.ts", "package.json", "tsconfig.json", "@group:ts", "../.config/mise.toml"]
 outputs = ["reports/vitest.junit.xml"]
 cache = { enabled = true }
 
@@ -176,7 +192,7 @@ run = 'golangci-lint fmt --config "$GOLANGCI_CONFIG" ${usage_check:+--diff} ./..
 # golangci-lint exits with "parallel golangci-lint is running".
 run = 'golangci-lint run --config "$GOLANGCI_CONFIG" --allow-parallel-runners ./...'
 depends = ["^lint"]
-sources = ["**/*.go", "go.mod", "go.sum", "@group:go"]
+sources = ["**/*.go", "go.mod", "go.sum", "@group:go", "../.config/mise.toml"]
 outputs = []
 cache = { enabled = true }
 
@@ -185,7 +201,7 @@ cache = { enabled = true }
 # gotestsum runs `go test -json`, prints readable results and keeps the JSON.
 run = "mkdir -p reports && gotestsum --format pkgname --jsonfile reports/go.gotest.json -- ./..."
 depends = [":lint"]
-sources = ["**/*.go", "go.mod", "go.sum", "@group:go"]
+sources = ["**/*.go", "go.mod", "go.sum", "@group:go", "../.config/mise.toml"]
 outputs = ["reports/go.gotest.json"]
 cache = { enabled = true }
 
@@ -201,18 +217,23 @@ run = [
   "cargo clippy --all-targets --locked -- -D warnings",
 ]
 depends = ["^lint"]
-sources = ["src/**", "Cargo.toml", "@group:rs"]
+sources = ["src/**", "Cargo.toml", "@group:rs", "../.config/mise.toml"]
 outputs = []
 cache = { enabled = true }
 
 [task_templates."rs:test"]
-# Each crate has a nextest profile named after its directory
+# Each crate has a nextest profile named after the crate, not its directory
+# (two app groups can each have an `api`)
 # (.config/nextest.toml), which writes the JUnit report to the crate's
 # reports/. It can't stay in target/nextest/<profile>/junit.xml, which
 # test-reports-action also finds: mise caches only outputs inside the task's
 # directory, and a cache hit has to restore the report.
-run = 'cargo nextest run --locked --no-tests=fail --profile "$(basename "$PWD")"'
+run = """
+pkgid=$(cargo pkgid)  # path+file:///…/apps/rs-cli#rs-cli@0.1.0
+crate=${pkgid##*#}
+cargo nextest run --locked --no-tests=fail --profile "${crate%@*}"
+"""
 depends = [":lint"]
-sources = ["src/**", "Cargo.toml", "@group:rs"]
+sources = ["src/**", "Cargo.toml", "@group:rs", "../.config/mise.toml"]
 outputs = ["reports/nextest.junit.xml"]
 cache = { enabled = true }

@@ -9,11 +9,9 @@ extends = "ts:lint"
 [tasks.test]
 extends = "ts:test"
 
-[tasks.env]
-run = "echo port=$SHOP_API_PORT; which node"
-
+# Installs the whole pnpm workspace before this project's tasks run.
 [deps.pnpm]
 auto = true
 dir = "../../.."
-run = "sh scripts/pnpm-install.sh"
+run = "sh scripts/pnpm-install.sh"  # one install at a time; see the script
 timeout = "5m"
