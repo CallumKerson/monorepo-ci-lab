@@ -22,7 +22,10 @@ runs:
       with:
         path: ${{ env.MISE_TASK_CACHE_DIR }}
         key: mise-tasks-${{ github.sha }}
-        restore-keys: mise-tasks-
+        # The newest save for this commit, else the newest at all.
+        restore-keys: |
+          mise-tasks-${{ github.sha }}-
+          mise-tasks-
     # save-caches uploads only the entries written after this, so each
     # project's artifact holds its own results, not a copy of the cache.
     - name: Mark the restored task cache
