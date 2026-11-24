@@ -327,9 +327,13 @@ These came out of the scenarios, not the docs:
    one cold run in six (`Failed to write shim file`). Chaining them with
    `depends` was not enough: a chain breaks when a link is not in the run, as
    in pulumi-py's closure (ts-core and ts-lambda, not ts-ui-kit), which the
-   rerun found. `scripts/pnpm-install.sh` now takes a lock directory around
-   the install. uv locks its environment, so the uv providers can run in
-   parallel.
+   rerun found. `scripts/pnpm-install.sh` now takes a lock around the
+   install. The lock was first a directory made with `mkdir`, which failed
+   about one TypeScript job in four on GitHub: Ubuntu 26.04's `mkdir`
+   (uutils coreutils 0.10) let two processes create the same directory 255
+   times in 300 races ([uutils/coreutils#16344](https://github.com/uutils/coreutils/issues/16344)). It is now a file the shell creates with `noclobber`
+   (`O_EXCL`), 0 in 300. uv locks its environment, so the uv providers can
+   run in parallel.
 3. **`golangci-lint run --allow-parallel-runners`.** mise runs the Go lint
    tasks in parallel, and golangci-lint otherwise exits with `parallel
    golangci-lint is running`.
