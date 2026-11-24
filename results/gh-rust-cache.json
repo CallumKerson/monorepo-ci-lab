@@ -1,0 +1,132 @@
+[
+  {
+    "cache": "rust-cache",
+    "kind": "cold",
+    "run": 45296025084,
+    "job_s": 48.0,
+    "restore_s": 1.0,
+    "checks_s": 24.0,
+    "save_s": 0.0,
+    "conclusion": "success"
+  },
+  {
+    "cache": "rust-cache",
+    "kind": "cold",
+    "run": 45296331586,
+    "job_s": 39.0,
+    "restore_s": 0.0,
+    "checks_s": 18.0,
+    "save_s": 0.0,
+    "conclusion": "success"
+  },
+  {
+    "cache": "rust-cache",
+    "kind": "cold",
+    "run": 45296485081,
+    "job_s": 46.0,
+    "restore_s": 0.0,
+    "checks_s": 23.0,
+    "save_s": 0.0,
+    "conclusion": "success"
+  },
+  {
+    "cache": "rust-cache",
+    "kind": "warm",
+    "run": 45296652194,
+    "job_s": 26.0,
+    "restore_s": 2.0,
+    "checks_s": 3.0,
+    "save_s": 0.0,
+    "conclusion": "success"
+  },
+  {
+    "cache": "rust-cache",
+    "kind": "warm",
+    "run": 45296794077,
+    "job_s": 27.0,
+    "restore_s": 1.0,
+    "checks_s": 3.0,
+    "save_s": 0.0,
+    "conclusion": "success"
+  },
+  {
+    "cache": "rust-cache",
+    "kind": "warm",
+    "run": 45296943375,
+    "job_s": 37.0,
+    "restore_s": 6.0,
+    "checks_s": 2.0,
+    "save_s": 1.0,
+    "conclusion": "success"
+  },
+  {
+    "cache": "mbx",
+    "kind": "cold",
+    "run": 45297102039,
+    "job_s": 43.0,
+    "restore_s": 1.0,
+    "checks_s": 18.0,
+    "save_s": 3.0,
+    "conclusion": "success"
+  },
+  {
+    "cache": "mbx",
+    "kind": "cold",
+    "run": 45297275496,
+    "job_s": 43.0,
+    "restore_s": 1.0,
+    "checks_s": 16.0,
+    "save_s": 3.0,
+    "conclusion": "success"
+  },
+  {
+    "cache": "mbx",
+    "kind": "cold",
+    "run": 45297440911,
+    "job_s": 48.0,
+    "restore_s": 0.0,
+    "checks_s": 20.0,
+    "save_s": 3.0,
+    "conclusion": "success"
+  },
+  {
+    "cache": "mbx",
+    "kind": "seed",
+    "run": 45297611000,
+    "job_s": 45.0,
+    "restore_s": 1.0,
+    "checks_s": 23.0,
+    "save_s": 2.0,
+    "conclusion": "success"
+  },
+  {
+    "cache": "mbx",
+    "kind": "warm",
+    "run": 45297799706,
+    "job_s": 34.0,
+    "restore_s": 3.0,
+    "checks_s": 6.0,
+    "save_s": 5.0,
+    "conclusion": "success"
+  },
+  {
+    "cache": "mbx",
+    "kind": "warm",
+    "run": 45297954171,
+    "job_s": 35.0,
+    "restore_s": 3.0,
+    "checks_s": 5.0,
+    "save_s": 6.0,
+    "conclusion": "success"
+  },
+  {
+    "cache": "mbx",
+    "kind": "warm",
+    "run": 45298106833,
+    "job_s": 36.0,
+    "restore_s": 2.0,
+    "checks_s": 6.0,
+    "save_s": 4.0,
+    "conclusion": "success"
+  }
+]

@@ -16,11 +16,12 @@
   all four languages, and a full run on main about a minute. Selection was
   right every time, and unchanged checks came from the task cache. See
   [On GitHub](#on-github).
-- **Eight fixes were needed to make it correct**: four found by the local
-  scenarios and four only on GitHub, two of them cache bugs that failed
+- **Ten fixes were needed to make it correct**: four found by the local
+  scenarios and six only on GitHub, three of them cache bugs that failed
   silently. See [What had to change](#what-had-to-change).
-- **Not yet measured:** mbx vs rust-cache over the Actions cache, the remote
-  task cache, and job topology at a size where the checks outweigh runner
+- **mbx loses to rust-cache on hosted runners** (35 s against 27 s for a warm
+  Rust job); it is for self-hosted runners with a persistent store.
+- **Not yet measured:** the remote task cache, and job topology at a size where the checks outweigh runner
   start-up. The workflow has a `workflow_dispatch` input for each.
 
 The scenario and benchmark timings are local, on an Apple silicon Mac, with
@@ -205,11 +206,24 @@ Raw numbers: `results/bench.json`, from `scripts/bench.py`.
 - **Project selection: `--affected` over `workspace_indicator`.** The latter
   missed 6 of 11 mutations (table above). It is in the workflow only as the
   `selection: wsi` variant, and never gates a merge.
-- **Rust cache: rust-cache for now; measure mbx on GitHub.** Locally, clippy
-  over the workspace from an empty `target/` took 0.23 s with a warm mbx store
-  and 2.75 s without. On GitHub, mbx-action's default `github` backend
-  transports the `target/` tree, much as rust-cache does, so the gap will be
-  smaller. Run the workflow with `rust_cache: mbx` to measure it.
+- **Rust cache: keep rust-cache on hosted runners.** Measured on GitHub with
+  the task cache off, so every Rust check compiled (three runs each, medians,
+  in seconds; raw data in `results/gh-rust-cache.json`):
+
+  | Cache      | State | Restore | Checks | Save | Rust job |
+  | ---------- | ----- | ------- | ------ | ---- | -------- |
+  | rust-cache | cold  | 0       | 23     | 0    | 46       |
+  | rust-cache | warm  | 2       | 3      | 0    | 27       |
+  | mbx        | cold  | 1       | 18     | 3    | 43       |
+  | mbx        | warm  | 3       | 6      | 5    | 35       |
+
+  Warm, rust-cache was faster on every part: checks took 3 s against 6 s,
+  and mbx also saved after every manual run, because the benchmark allowed
+  it. With the `github` backend, mbx transports the `target/` tree much as
+  rust-cache does, so its local advantage (0.23 s against 2.75 s from an empty
+  `target/`, from a store on disk) does not carry over. mbx belongs on
+  self-hosted runners with a persistent `local` store or a `remote` one,
+  where nothing is transported per job.
 - **cargo-hakari: adopt when the Rust workspace grows.** Building rs-tool and
   then rs-cli one at a time, as the per-crate tasks do, compiled `serde_core`
   twice with different features; with hakari, once. At this size the wall time
@@ -258,7 +272,7 @@ These came out of the scenarios, not the docs:
    repository root a Node project, which then owns every root file, so root
    config changes no longer select everything.
 
-Four more came out of running on GitHub:
+Six more came out of running on GitHub:
 
 5. **oxfmt from aqua, not npm.** The default `oxfmt` backend is the npm
    package, which needs Node, so tier 1 failed to install it on a runner with
@@ -277,6 +291,17 @@ Four more came out of running on GitHub:
    paths containing `..` and only logs a warning, so the cache at
    `$GITHUB_WORKSPACE/../mise-task-cache` was never saved and every PR
    missed. It is now `.cache/mise-tasks`, which is gitignored.
+9. **Compile Rust on main even when the task cache could skip it.** Main's
+   Rust checks were restored from the task cache, so cargo compiled nothing
+   and rust-cache saved a `target/` with no build output (2.4 MB against
+   42 MB). Its key then existed, so later runs never replaced it, and PRs
+   touching Rust would compile cold. Main's Rust job now runs with the task
+   cache `write-only`. The task cache records results, not build state: it
+   restores nothing on a miss, which is exactly when a build cache is needed.
+10. **Quote `on` and `off` in workflow inputs.** GitHub reads workflow files
+    as YAML 1.1, so unquoted `on`/`off` became booleans and a dispatch with
+    `task_cache=off` failed with HTTP 422. Neither jactionlint nor ryl flagged
+    it.
 
 Three more details of mise worth knowing:
 
