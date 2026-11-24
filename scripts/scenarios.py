@@ -334,13 +334,13 @@ SCENARIOS = (
     # Tool bumps, as Renovate makes them: only the projects that use the tool.
     Scenario(
         "18",
-        "lint tool bump (hk)",
+        "lint tool bump (tombi)",
         frozenset({"custom:lint-tools"}),
         harmless=(
             replace(
                 ".config/mise/conf.d/lint.toml",
-                'hk = { version = "2.13.0"',
-                'hk = { version = "2.12.0"',
+                'tombi = { version = "1.11.1"',
+                'tombi = { version = "1.11.3"',
             ),
         ),
     ),
