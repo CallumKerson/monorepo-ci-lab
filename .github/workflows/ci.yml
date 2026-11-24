@@ -14,10 +14,6 @@ name: CI
 
 on:
   pull_request:
-    # `edited` so a stacked PR reruns when the layer below merges and GitHub
-    # retargets it: its base, and so its merge base and selection, change.
-    # Other edits (title, body) skip every job; see NOT_A_RETARGET below.
-    types: [opened, synchronize, reopened, edited]
   push:
     branches: [main]
   merge_group:
@@ -34,12 +30,8 @@ on:
         options: ["on", "off"]
         default: "on"
 
-# A title or body edit gets a group of its own, so it never cancels a real
-# run in progress.
 concurrency:
-  group: >-
-    ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}${{
-    github.event.action == 'edited' && !github.event.changes.base && format('-edit-{0}', github.run_id) || '' }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -68,8 +60,6 @@ env:
 
 jobs:
   plan:
-    # NOT_A_RETARGET: a PR edit that leaves the base alone checks nothing.
-    if: github.event.action != 'edited' || github.event.changes.base
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -186,9 +176,7 @@ jobs:
   ci-ok:
     # The one required status check. It always runs, so a skipped test job (a
     # docs-only change selects no project) still produces a result.
-    # Not for an edit that leaves the base alone either: every job skipped
-    # would pass, and that pass would replace the commit's real ci-ok result.
-    if: always() && (github.event.action != 'edited' || github.event.changes.base)
+    if: always()
     needs: [plan, lint, test]
     runs-on: ubuntu-latest
     timeout-minutes: 5
