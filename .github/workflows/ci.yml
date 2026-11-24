@@ -74,7 +74,7 @@ jobs:
         with:
           version: ${{ env.MISE_VERSION }}
           monorepo: false # the plan task installs Python and uv
-          cache_key_prefix: mise-v5-plan
+          cache_key_prefix: mise-v6-plan
           cache_save: ${{ env.SAVE_CACHE }}
           cache_save_post: true
       - name: Find the base revision
@@ -118,7 +118,7 @@ jobs:
         with:
           version: ${{ env.MISE_VERSION }}
           monorepo: false # hk and the linters install on first use
-          cache_key_prefix: mise-v5-lint
+          cache_key_prefix: mise-v6-lint
           cache_save: ${{ env.SAVE_CACHE }}
           cache_save_post: true
       - name: File-local checks
@@ -141,7 +141,7 @@ jobs:
         with:
           version: ${{ env.MISE_VERSION }}
           monorepo: false # `mise run` installs the project's tools
-          cache_key_prefix: mise-v5-${{ matrix.ecosystems }}
+          cache_key_prefix: mise-v6-${{ matrix.ecosystems }}
           cache_save: ${{ env.SAVE_CACHE }}
           cache_save_post: true
       - name: Restore caches
