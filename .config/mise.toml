@@ -35,6 +35,12 @@ depends_add = ["cargo:shop-api", "node:@mono/shop-client", "node:@mono/shop-web"
 [monorepo.projects."node:@mono/shop-client"]
 depends_add = ["cargo:shop-api"]
 
+[monorepo.projects."custom:toolset-python"]
+root = "toolsets/python.toml"
+
+[monorepo.projects."uv:py-agent"]
+depends_add = ["custom:toolset-python"]
+
 # CI glue (scenario harness, CI planner) with its own unit tests.
 [monorepo.projects."custom:scripts"]
 root = "scripts"
@@ -106,7 +112,7 @@ run = "hk fix --all"
 cascade = true
 # Every task is invalidated by these. For `--affected`, any root-level file
 # (one that belongs to no project) already selects every project.
-global_inputs = [".config/mise.toml", "toolsets/*.toml"]
+global_inputs = [".config/mise.toml"]
 
 [task_config.input_groups]
 py = ["pyproject.toml", "uv.lock"]
