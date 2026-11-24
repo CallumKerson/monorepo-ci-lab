@@ -536,7 +536,8 @@ def run_pipeline(
     selected, tasks = affected_selection(checkout, env, base, head)
     graph_ok = selected != ["<graph error>"]
     t1_ok, t1_s, t1_log = timed(
-        ["mise", "x", "--", "hk", "check", "--from-ref", base, "--to-ref", head, "--no-fail-fast"],
+        # As ci.yml: hk.pkl's "ci" hook on the files changed since base.
+        ["mise", "run", "lint", "--base", base],
         checkout,
         env,
     )
@@ -646,14 +647,9 @@ def prepare_origin(work: Path) -> Path:
     if origin.exists():
         shutil.rmtree(origin)
     git(work, "clone", "--quiet", "--no-local", str(REPO), str(origin))
-    git(
-        origin,
-        "checkout",
-        "--quiet",
-        "-B",
-        "main",
-        "origin/main" if "origin/main" in git(origin, "branch", "-r") else "HEAD",
-    )
+    # Test the commit this script runs from, whatever branch it is on: the
+    # scenarios' "main" is that commit.
+    git(origin, "checkout", "--quiet", "-B", "main", git(REPO, "rev-parse", "HEAD"))
     run(["mise", "trust", "--quiet", str(origin)], origin)
     return origin
 

@@ -147,14 +147,8 @@ jobs:
       - name: File-local checks
         env:
           BASE: ${{ needs.plan.outputs.base }}
-        # gofmt and rustfmt need their toolchains, so they run in the Go and
-        # Rust tier-2 jobs instead.
-        run: |
-          if [ "${{ needs.plan.outputs.full }}" = "true" ]; then
-            hk check --all --skip-step gofmt --skip-step rustfmt
-          else
-            hk check --from-ref "$BASE" --to-ref HEAD --skip-step gofmt --skip-step rustfmt
-          fi
+        # hk.pkl's "ci" hook lists the steps; with no base, every file.
+        run: mise run lint ${BASE:+--base "$BASE"}
 
   tier2:
     needs: plan
@@ -273,16 +267,6 @@ jobs:
           save-on-workflow-dispatch: true
 
       # --- Checks -----------------------------------------------------------
-      - name: Toolchain formatters on changed files
-        if: (env.USES_GO == 'true' || env.USES_RS == 'true') && needs.plan.outputs.full == 'false'
-        env:
-          BASE: ${{ needs.plan.outputs.base }}
-        run: |
-          steps=()
-          [ "$USES_GO" = "true" ] && steps+=(--step gofmt)
-          [ "$USES_RS" = "true" ] && steps+=(--step rustfmt)
-          # hk is lazy: this installs it on first use.
-          mise x -- hk check --from-ref "$BASE" --to-ref HEAD "${steps[@]}"
       - name: Type checks, lint and tests
         env:
           TASKS: ${{ matrix.tasks }}

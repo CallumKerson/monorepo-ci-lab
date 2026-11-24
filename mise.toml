@@ -61,6 +61,22 @@ _.path = ["{{ config_root }}/node_modules/.bin"]
 GOWORK = "{{ config_root }}/go.work"
 CARGO_TERM_COLOR = "always"
 
+# --- Repository-wide tasks -----------------------------------------------------
+# hk decides which steps run (hk.pkl); these tasks only choose the files.
+[tasks.lint]
+description = "File-local checks (hk's ci hook): changed files since --base, or all"
+usage = 'flag "--base <ref>" help="Check only files changed since this revision"'
+run = """
+if [ -n "${usage_base:-}" ]; then
+  exec hk run ci --from-ref "$usage_base" --to-ref HEAD
+fi
+exec hk run ci --all
+"""
+
+[tasks.fmt]
+description = "Fix formatting in every file, Go and Rust included"
+run = "hk fix --all"
+
 # --- Task inputs --------------------------------------------------------------
 [task_config]
 # Cascade to every project's config root, so templates can use the groups.

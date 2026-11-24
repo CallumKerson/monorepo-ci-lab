@@ -16,10 +16,9 @@ exclude =
   )
 
 // Tier 1: file-local checks. Each runs only on the files it is given, so CI
-// passes just the files changed since the merge base. None of these needs a
-// language toolchain except gofmt and rustfmt, which run each project's own
-// `fmt` task so they get that project's Go or Rust.
-local linters = new Mapping<String, Step> {
+// passes just the files changed since the merge base. None needs a language
+// toolchain or packages, so CI runs them in one job with only the root tools.
+local file_local = new Mapping<String, Step> {
   // Repository hygiene, as in every other repo
   ["byte_order_marker"] = Builtins.byte_order_marker
   ["check_added_large_files"] = Builtins.check_added_large_files
@@ -52,7 +51,12 @@ local linters = new Mapping<String, Step> {
     glob = List("**/*.ts", "**/*.tsx", "**/*.js", "**/*.mjs", "**/*.json", "**/*.jsonc")
   }
   ["oxlint"] = Builtins.ox_lint
-  // Need their toolchains: run the owning project's mise task
+}
+
+// Formatters that need a project's toolchain: each runs the owning project's
+// `fmt` task, so it gets that project's Go or Rust. Not in the "ci" hook:
+// each project's lint task checks its formatting in tier 2.
+local toolchain_formatters = new Mapping<String, Step> {
   ["gofmt"] {
     glob = "**/*.go"
     workspace_indicator = "go.mod"
@@ -65,6 +69,10 @@ local linters = new Mapping<String, Step> {
     check = "mise run //{{workspace}}:fmt --check"
     fix = "mise run //{{workspace}}:fmt"
   }
+}
+
+local linters = (file_local) {
+  ...toolchain_formatters
 }
 
 local commit_message_check = new Mapping<String, Step> {
@@ -90,6 +98,10 @@ hooks {
   }
   ["check"] {
     steps = linters
+  }
+  // Tier 1 in CI, through `mise run lint`: the file-local steps only.
+  ["ci"] {
+    steps = file_local
   }
   // Variant B for the comparison in docs/REPORT.md: project-level checks
   // selected by hk's `workspace_indicator` (the project that owns a changed
