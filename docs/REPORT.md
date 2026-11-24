@@ -6,23 +6,27 @@
   projects in all 15 scenarios and caught every breaking mutation. hk's
   `workspace_indicator` missed 6 of 11 mutations: every break that only a
   dependent project can see.
-- **Tier 1 runs through hk on the changed files only**, with no language
-  toolchain installed. A docs-only change takes about 0.6 s and selects no
-  tier-2 work.
+- **One CI job per affected project**, named after its directory
+  (`apps/py-cli`), so a PR's checks list the projects it touches. Each job
+  installs only its project's tools: they come from `toolsets/`, which each
+  project includes, so CI keeps no tool lists.
+- **Tier 1 runs `mise run lint`**: hk's `ci` hook on the changed files, with
+  no language toolchain installed. A docs-only change takes about 0.6 s and
+  selects no tier-2 work.
 - **mise's artifact cache does the rest.** With the caches a main run leaves
   behind, a full run (any root config change) drops from about 13 s to 4.8 s
   here, and an empty re-push costs 0.5 s.
-- **On GitHub, a PR takes 34–59 s end to end** across eight feature PRs in
-  all four languages, and a full run on main about a minute. Selection was
-  right every time, and unchanged checks came from the task cache. See
-  [On GitHub](#on-github).
-- **Ten fixes were needed to make it correct**: four found by the local
-  scenarios and six only on GitHub, three of them cache bugs that failed
-  silently. See [What had to change](#what-had-to-change).
+- **On GitHub, a one-project PR takes 33 s end to end**, and a Rust change
+  with a dependent 43 s; a full run on main, 17 jobs in parallel, 75 s.
+  Selection was right every time, and stacked PRs check only their own
+  layer. See [On GitHub](#on-github).
+- **Twelve fixes were needed to make it correct and fast**: four found by the
+  local scenarios and eight only on GitHub, four of them cache bugs that
+  failed silently. See [What had to change](#what-had-to-change).
 - **mbx loses to rust-cache on hosted runners** (35 s against 27 s for a warm
   Rust job); it is for self-hosted runners with a persistent store.
-- **Not yet measured:** the remote task cache, and job topology at a size where the checks outweigh runner
-  start-up. The workflow has a `workflow_dispatch` input for each.
+- **Next:** cache the Rust toolchain (about 9 s of each Rust job), and
+  measure the remote task cache.
 
 The scenario and benchmark timings are local, on an Apple silicon Mac, with
 each pipeline run in a fresh clone at a fixed path, like a CI runner. They
@@ -52,35 +56,42 @@ times.
 | jactionlint / shellcheck    | 2.6.0 / 0.11.0                         |
 
 Actions, pinned by commit SHA: checkout 7.0.1, mise-action 5.3.0, cache 6.1.0,
-rust-cache 2.9.3, mr-boxington-action 1.7.4.
+upload-artifact 7.0.2, download-artifact 8.0.2, rust-cache 2.9.3. The mbx
+comparison used mr-boxington-action 1.7.4, and cargo-hakari runs only in
+`scripts/bench.py`.
 
 ## How the pipeline works
 
 | Tier              | Runs                                                                                                        | Selected by                                                              |
 | ----------------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| 1. File-local     | hygiene checks, typos, rumdl, tombi, ryl, pkl, jactionlint, ruff, oxfmt, oxlint (syntax), gofmt, rustfmt    | `hk check --from-ref <merge base> --to-ref HEAD`                         |
-| 2. Project-level  | ty + pytest; tsrs + type-aware oxlint + vitest; golangci-lint + go test; clippy + nextest                    | `mise run --affected test`; each `test` depends on its project's checks  |
+| 1. File-local     | hygiene checks, typos, rumdl, tombi, ryl, pkl, jactionlint, ruff, oxfmt, oxlint (syntax)                     | `mise run lint --base <merge base>` (hk's `ci` hook, changed files only) |
+| 2. Project-level  | ty + pytest; tsrs + type-aware oxlint + vitest; golangci-lint (with gofmt) + go test; rustfmt + clippy + nextest | `mise run --affected test`; each `test` depends on its project's checks  |
 | 3. Within-project | Go's test cache; mise's per-task artifact cache                                                             | content hashes                                                           |
+
+gofmt and rustfmt need their toolchains, so they run in each project's lint
+task, not tier 1. Locally, hk's `pre-commit` and `fix` hooks still run them,
+through each project's `fmt` task; `mise run fmt` fixes everything.
 
 `.github/workflows/ci.yml` has four jobs:
 
 1. **plan** finds the merge base (`git merge-base origin/$BASE_REF HEAD` for a
    PR, the merge group's base SHA in a merge queue, none on main, which means
    a full run). It logs `--affected-explain`, then runs
-   `scripts/ci_plan.py`, which asks mise for the affected tasks and their
-   whole closure (`mise run --dry-run`) and groups them into a matrix with the
-   tools each group needs. The script keeps no project list, only which tools
-   each ecosystem needs.
-2. **tier1** installs only standalone binaries (no Python, Node, Go or Rust)
-   and runs hk on the changed files.
-3. **tier2** runs one job per group and installs only that group's tools. A
-   group that depends on another language gets those tools too: the Python
-   group installs Node when pulumi-py is selected, because pulumi-py's checks
-   run ts-lambda's type check first. `MISE_AUTO_INSTALL=false` makes a
-   missing tool fail the task rather than quietly installing the whole
-   toolset.
+   `mise run //scripts:plan`, which asks mise for the affected `test` tasks
+   and each one's closure (`mise run --dry-run`), and returns one matrix
+   entry per project: its directory, its task and the ecosystems in its
+   closure. The script keeps no project or tool list.
+2. **lint** runs tier 1. It installs only the root's tools, all of them lazy,
+   so hk and each linter install the first time they run.
+3. **test** runs one job per affected project, named after the project's
+   directory. `mise run` installs the tools of every project whose tasks it
+   runs: pulumi-py's job gets Node too, because its checks run ts-lambda's
+   type check first. A local action, `restore-caches`, restores the caches
+   for the ecosystems in the task's closure; `save-caches` saves them on
+   main.
 4. **ci-ok** always runs and fails if any needed job failed or was cancelled.
-   It is the only required check, so skipped jobs never block a merge.
+   It is the only required check, so skipped jobs never block a merge. On
+   main it first merges every job's task cache into one entry.
 
 Pushes to main run everything and are the only runs that save caches. Pull
 requests restore caches and use the mise task cache read-only.
@@ -89,7 +100,9 @@ requests restore caches and use the mise task cache read-only.
 
 Each scenario runs as a mutation (`scripts/scenarios.py`): a harmless change
 must pass and select exactly the expected projects, and a breaking change must
-fail. Raw results are in `results/`.
+fail. Raw results are in `docs/results/`. The `workspace_indicator` columns
+here and under [Timings](#timings) come from the comparison that settled
+selection; that variant has since been removed.
 
 | #   | Change                                   | Expected selection                       | `--affected` selection | `--affected` mutation | `workspace_indicator` mutation |
 | --- | ---------------------------------------- | ---------------------------------------- | ---------------------- | --------------------- | ------------------------------ |
@@ -179,20 +192,49 @@ below.
 
 "Tier 2" is the slowest tier-2 job; "PR total" runs from the plan job's start
 to `ci-ok`'s end. A full run on main took about 60 s with five parallel jobs.
+These PRs ran the earlier design, one tier-2 job per ecosystem group.
 
-Where the time goes in a typical PR:
+### One job per project
+
+The pipeline then moved to one job per affected project, so a PR's checks
+read as the projects it touches rather than as ecosystem groups. Measured
+with two throwaway PRs after main had saved its caches:
+
+| Change                        | Jobs                   | plan | lint | Slowest project job | PR total |
+| ----------------------------- | ---------------------- | ---- | ---- | ------------------- | -------- |
+| py-agent file                 | apps/py-agent          | 11 s | 9 s  | 13 s                | 33 s     |
+| rs-core file (rs-cli depends) | libs/rs-core, apps/rs-cli | 11 s | 10 s | 24 s             | 43 s     |
+| main, full run                | all 17 projects        |      |      |                     | 75 s     |
+
+The comparable PRs in the earlier design took 34–45 s for one ecosystem, so
+the extra parallelism costs nothing at this size and gets cheaper as checks
+grow. Of the 24 s Rust job, about 9 s is installing the Rust toolchain:
+mise installs it with rustup into `~/.rustup`, outside mise's data directory,
+so mise-action's tool cache does not cover it. The checks themselves took
+about 1 s on a warm `target/`.
+
+Each job checks only its own project's closure, so a dependency shared by
+several selected projects (rs-core above) runs its checks in each of their
+jobs. Those are task cache hits on a PR that does not change it, and a few
+seconds when it does.
+
+### Stacked PRs
+
+Each PR in a stack compares against the branch below it, since `plan` takes
+the merge base with the PR's base branch, so it checks only its own layer.
+Caches saved on main restore on any branch. Retargeting a PR, as happens when
+the layer below merges, does not rerun CI, because `pull_request` does not
+listen for `edited`; merging a whole stack at once (`gh stack merge`) avoids
+the question.
+
+### Where the time goes
 
 - **plan** takes 10–17 s: checkout with full history, mise-action, then mise
   building the project graph and the dry runs.
-- **tier1** takes about 10 s, and runs alongside tier 2.
-- **tier 2** spends most of its 15–37 s on start-up, checkout, installing the
-  group's tools and restoring caches. The checks themselves take a few
-  seconds at this size: about 1 s of Go tests, 0.5 s of Rust compiles on a
-  warm `target/`.
-
-So at this size, runner start-up and setup are the cost, and a single job for
-small PRs is right. The projects would need to grow by one or two orders of
-magnitude before splitting work across jobs pays.
+- **lint** takes about 10 s, and runs alongside the project jobs.
+- **project jobs** spend most of their time on start-up, checkout and
+  restoring caches. The checks themselves take a few seconds at this size:
+  about 1 s of Go tests, 0.5 s of Rust compiles on a warm `target/`.
 
 Lockfile PRs are the expensive ones. `Cargo.lock` selects every project, but
 the per-ecosystem task cache turned that into a Rust-only run plus cache
@@ -201,14 +243,13 @@ reruns every TS task even when, as in #8, it adds a package to one project.
 
 ## Comparisons
 
-Raw numbers: `results/bench.json`, from `scripts/bench.py`.
+Raw numbers: `docs/results/bench.json`, from `scripts/bench.py`.
 
 - **Project selection: `--affected` over `workspace_indicator`.** The latter
-  missed 6 of 11 mutations (table above). It is in the workflow only as the
-  `selection: wsi` variant, and never gates a merge.
+  missed 6 of 11 mutations (table above), so its variant was removed.
 - **Rust cache: keep rust-cache on hosted runners.** Measured on GitHub with
   the task cache off, so every Rust check compiled (three runs each, medians,
-  in seconds; raw data in `results/gh-rust-cache.json`):
+  in seconds; raw data in `docs/results/gh-rust-cache.json`):
 
   | Cache      | State | Restore | Checks | Save | Rust job |
   | ---------- | ----- | ------- | ------ | ---- | -------- |
@@ -229,14 +270,12 @@ Raw numbers: `results/bench.json`, from `scripts/bench.py`.
   twice with different features; with hakari, once. At this size the wall time
   is the same (4.4 s). Adopting it means a `workspace-hack` crate and
   `cargo hakari generate --diff` in CI to keep it current.
-- **Job topology: one job for PRs, fan out for full runs.**
-  `ci_plan.py --topology auto`, the default, fans out only at 8 or more
-  tasks, and full runs always fan out so the task cache is saved per
-  ecosystem. Seven of the eight feature PRs ran one tier-2 job in 15–37 s,
-  most of it setup (see [On GitHub](#on-github)); the one that fanned out
-  (#7, five jobs) took 37 s for its slowest. At this size the checks are too
-  small for a matrix to win; rerun the comparison with the `topology` input
-  once they take minutes.
+- **Job topology: one job per project.** Grouping by ecosystem, with a
+  single job for small PRs, was no faster at this size (34–45 s against
+  33–43 s; see [One job per project](#one-job-per-project)), and a list of
+  ecosystem groups says less about a PR than a list of projects. Per-project
+  jobs get relatively cheaper as checks grow, since their start-up runs in
+  parallel.
 - **TS type checker: keep tsrs.** It took 1.01 s against 1.09 s for
   TypeScript 7's `tsc` across the five projects, and both checked every
   project correctly. tsrs installed from npm without trouble. `TS_CHECKER=tsc`
@@ -281,12 +320,12 @@ Six more came out of running on GitHub:
    (`CLICOLOR_FORCE`), which wraps each `[task]` prefix in escape codes, so
    the planner saw no cross-language dependencies and the Python job lacked
    Node for ts-lambda's type check.
-7. **Restore the task cache of every ecosystem a job touches.** Main saves one
-   task cache per ecosystem job, but a small PR runs a single job named
-   `all`, which looked for an `all` cache that never existed. The planner now
-   lists each job's ecosystems, the job restores each one into the same
-   directory (entries are content addressed, so they merge), and full runs
-   always fan out by ecosystem.
+7. **One task cache for the whole repository.** Main saved one task cache
+   per ecosystem job, but a small PR ran a single job named `all`, which
+   looked for an `all` cache that never existed. Now each main job uploads
+   its task cache as an artifact and `ci-ok` merges them into one
+   `mise-tasks-<sha>` entry (entries are content addressed, so merging the
+   directories merges the caches). Every job restores that one entry.
 8. **Keep the task cache inside the workspace.** `actions/cache` rejects
    paths containing `..` and only logs a warning, so the cache at
    `$GITHUB_WORKSPACE/../mise-task-cache` was never saved and every PR
@@ -302,14 +341,27 @@ Six more came out of running on GitHub:
     as YAML 1.1, so unquoted `on`/`off` became booleans and a dispatch with
     `task_cache=off` failed with HTTP 422. Neither jactionlint nor ryl flagged
     it.
+11. **Keep mise-action's install step, limited with `monorepo: false`.**
+    With `install: false`, so that `mise run` installs each project's tools,
+    main never saved a tool cache: mise-action saves only after its own
+    install step. Every job reinstalled its tools, 2 s in a Python job and
+    9 s in a Rust one. With `monorepo: false` the step runs but covers only
+    the root, whose tools are all lazy, and `cache_save_post` saves what
+    `mise run` installed. A full run on main dropped from 107 s to 75 s.
+    Leaving `monorepo` on is no better: mise-action then adds `--monorepo`
+    and installs every project's tools in every job.
+12. **Keep measurement output inside a project.** A file outside every
+    project selects every project, so writing results to a root `results/`
+    directory made a re-measurement run all 17 projects. They now go to
+    `docs/results/`, which the task-less `custom:docs` project owns.
 
-Three more details of mise worth knowing:
+Two more details of mise worth knowing:
 
-- `mise run a b` passes `b` to `a` as an argument. Separate tasks with `:::`,
-  as `ci_plan.py` does.
-- A file outside every project selects every project, so `docs/` is a
-  task-less project (`custom:docs`); otherwise a docs-only change would run
-  everything.
+- `mise run a b` passes `b` to `a` as an argument. Separate tasks with `:::`.
+- A file outside every project selects every project, and mise has no
+  setting to exclude paths. `docs/` is a task-less project (`custom:docs`) so
+  a docs-only change selects nothing; a change to `.github/`, `hk.pkl` or the
+  root config still runs everything, which is the safe answer.
 - Projects see the root's input groups only with
   `[task_config] cascade = true`.
 
@@ -327,12 +379,15 @@ scenario.
 
 | Cache                                     | Key                                         | Saved by       |
 | ----------------------------------------- | ------------------------------------------- | -------------- |
-| mise tools                                | mise-action, per group                      | main           |
-| mise task cache                           | `mise-tasks-<ecosystem>-<sha>`, prefix restore, one restore per ecosystem in the job | main |
-| uv cache                                  | `uv.lock` hash                              | main           |
-| pnpm store                                | `pnpm-lock.yaml` hash                       | main           |
-| Go build and test cache, modules, golangci-lint | `go.sum` hashes + SHA, prefix restore | main           |
-| Rust                                      | rust-cache (`save-if`) or mbx-action        | main           |
+| mise tools                                | mise-action, per closure ecosystems (`cargo`, `node-uv`) | main |
+| mise task cache                           | `mise-tasks-<sha>`, prefix restore; merged from every job by `ci-ok` | main |
+| uv cache                                  | `uv.lock` hash; the first job to save wins  | main           |
+| pnpm store                                | `pnpm-lock.yaml` hash; the first job to save wins | main     |
+| Go build and test cache, modules, golangci-lint | project + `go.sum` hashes + SHA, prefix restore | main |
+| Rust                                      | rust-cache, keyed per project (`save-if`)   | main           |
+
+`.github/actions/restore-caches` and `save-caches` hold the cache steps, so
+the workflow passes only a project and its ecosystems.
 
 The task cache keys each task on its source contents, the config that defines
 it, tool versions, the operating system, and the keys of the tasks it depends
@@ -364,6 +419,11 @@ dependency.
   (`dependency completed without a cache key`). This costs nothing when the
   upstream task changed, since the dependents' keys change with it, but it
   means a lost cache entry reruns everything downstream.
+- **The Rust toolchain is not cached.** rustup installs it outside mise's
+  data directory, costing about 9 s per Rust job. Pointing rustup's home into
+  mise's data directory should bring it under the tool cache.
+- **A retargeted stacked PR keeps its old checks.** See
+  [Stacked PRs](#stacked-prs).
 - **tsrs is a beta.** `TS_CHECKER=tsc` falls back without other changes.
 - **The `--affected-explain` header** reads `HEAD~1...HEAD` when only
   uncommitted changes count. Cosmetic.
@@ -388,6 +448,8 @@ dependency.
 
 ```sh
 mise run '//...:test'                                       # everything
+mise run lint --base main                                   # tier 1, as CI runs it
+mise run //scripts:plan -- --base main                      # CI's matrix
 uv run scripts/scenarios.py                                 # correctness and timings
 uv run scripts/bench.py                                     # tool comparisons
 mise run //scripts:test                                     # planner unit tests

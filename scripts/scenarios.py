@@ -660,7 +660,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument(
         "--caches", default="warm,cold", help="cache states to time: warm, cold or both"
     )
-    parser.add_argument("--out", type=Path, default=REPO / "results")
+    parser.add_argument("--out", type=Path, default=REPO / "docs" / "results")
     args = parser.parse_args(argv)
 
     args.work.mkdir(parents=True, exist_ok=True)
