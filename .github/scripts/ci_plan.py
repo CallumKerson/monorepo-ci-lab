@@ -15,7 +15,8 @@ Inputs come from mise, so no project list is maintained here:
 
 A task in another selected task's closure gets no job of its own (an app
 group's components, see plan()). The plan fails if a project includes a
-toolset it cannot reach in the project graph (see toolset_gaps()).
+toolset it cannot reach in the project graph (see toolset_gaps()), or if a
+workspace project has no `test` task (see untested_projects()).
 
 Outputs (written to $GITHUB_OUTPUT when set; the matrix is also printed as
 JSON): `any`, "true" when a project is selected, and `matrix`,
@@ -118,6 +119,22 @@ def toolset_gaps(graph: Mapping, includes: Mapping[str, list[str]]) -> list[tupl
     return gaps
 
 
+def untested_projects(graph: Mapping, tasks: Iterable[str]) -> list[str]:
+    """Workspace projects with no `test` task, which CI would never check.
+
+    mise finds a project from its workspace manifest (pyproject.toml,
+    package.json, go.work, Cargo.toml) even when no `config_roots` glob loads
+    its tasks, and then it has no `test` task for the plan to select. A
+    `custom:` project is declared in .config/mise.toml and may have no tasks.
+    """
+    names = set(tasks)
+    return sorted(
+        p["id"]
+        for p in graph["projects"]
+        if not p["id"].startswith("custom:") and f"//{p['root']}:test" not in names
+    )
+
+
 def read_includes(graph: Mapping) -> dict[str, list[str]]:
     includes = {}
     for project in graph["projects"]:
@@ -138,13 +155,13 @@ def mise(*args: str) -> str:
     return result.stdout + result.stderr
 
 
+def all_tasks() -> list[str]:
+    return [t["name"] for t in json.loads(mise("tasks", "ls", "--all", "--json"))]
+
+
 def selected_tasks(base: str, head: str) -> list[str]:
     if not base:
-        return sorted(
-            t["name"]
-            for t in json.loads(mise("tasks", "ls", "--all", "--json"))
-            if t["name"].endswith(":test") and t["name"].startswith("//")
-        )
+        return sorted(t for t in all_tasks() if t.endswith(":test") and t.startswith("//"))
     data = json.loads(
         mise(
             "run",
@@ -169,13 +186,19 @@ def main(argv: list[str]) -> int:
     args = parser.parse_args(argv)
 
     graph = json.loads(mise("tasks", "graph", "--json"))
-    if gaps := toolset_gaps(graph, read_includes(graph)):
-        for project, toolset in gaps:
-            sys.stderr.write(
-                f"{project} includes {toolset}'s file but does not depend on it, so bumping a"
-                f" tool there would not select it. Add an edge in .config/mise.toml:\n"
-                f'  [monorepo.projects."{project}"]\n  depends_add = ["{toolset}"]\n'
-            )
+    problems = [
+        f"{project} includes {toolset}'s file but does not depend on it, so bumping a"
+        f" tool there would not select it. Add an edge in .config/mise.toml:\n"
+        f'  [monorepo.projects."{project}"]\n  depends_add = ["{toolset}"]'
+        for project, toolset in toolset_gaps(graph, read_includes(graph))
+    ] + [
+        f"{project} has no test task, so CI would never check it. Give it a"
+        " .config/mise.toml with a `test` task, and make sure a `config_roots`"
+        " glob in .config/mise.toml matches its directory."
+        for project in untested_projects(graph, all_tasks())
+    ]
+    if problems:
+        sys.stderr.write("\n".join(problems) + "\n")
         return 1
     roots = project_roots(graph)
     closures = {

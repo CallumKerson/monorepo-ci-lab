@@ -76,7 +76,10 @@ Nothing else is needed for these.
 - Put the project under `libs/`, `apps/` or `infra/`, with a
   `.config/mise.toml` whose tasks extend the shared templates in the root
   `.config/mise.toml` (for example `extends = "py:test"`). The config root
-  globs pick it up. Its `include` paths resolve from the `.config/` directory
+  globs pick it up; for a new top-level directory, add one to `config_roots`.
+  Without it, mise still finds the project from its workspace manifest but
+  loads none of its tasks, so the CI plan fails: every workspace project needs
+  a `test` task. Its `include` paths resolve from the `.config/` directory
   (`../../../toolsets/python.toml`), but every other relative path, such as a
   `[deps]` provider's `dir` or a task's `sources`, resolves from the project
   directory.
