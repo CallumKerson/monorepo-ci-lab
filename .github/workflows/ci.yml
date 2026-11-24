@@ -178,7 +178,8 @@ jobs:
       USES_RS: ${{ contains(matrix.tools, 'rust') }}
       RUST_CACHE: ${{ inputs.rust_cache || 'rust-cache' }}
       # A per-run key restores nothing, for cold-cache benchmarks.
-      RUST_CACHE_GENERATION: ${{ inputs.rust_cold && format('cold-{0}', github.run_id) || 'v1' }}
+      # v2: v1 entries were saved from main runs that compiled nothing.
+      RUST_CACHE_GENERATION: ${{ inputs.rust_cold && format('cold-{0}', github.run_id) || 'v2' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -292,6 +293,12 @@ jobs:
           mode=read-only
           [ "$SAVE_CACHE" = "true" ] && mode=read-write
           [ "$TASK_CACHE" = "off" ] && mode=off
+          # On main, Rust checks must compile even when the task cache could
+          # restore them: otherwise nothing lands in target/, and the Rust
+          # build cache saved below is empty, leaving PRs to compile cold.
+          if [ "$SAVE_CACHE" = "true" ] && [ "$USES_RS" = "true" ]; then
+            mode=write-only
+          fi
           # shellcheck disable=SC2086 # TASKS holds names separated by :::
           mise run --task-cache "$mode" --task-cache-stats --continue-on-error $TASKS
 
