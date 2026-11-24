@@ -337,7 +337,9 @@ def apply_edit(root: Path, edit: Edit) -> None:
             (root / path).write_text(git(root, "show", f"{ref}:{path}") + "\n")
         case "cmd":
             cwd, *argv = rest
-            result = run(["mise", "x", "--", *argv], root / cwd, tool_env(root))
+            # --no-deps: the edits are what change the manifests, so the
+            # project's install providers must not run against them first.
+            result = run(["mise", "x", "--no-deps", "--", *argv], root / cwd, tool_env(root))
             if result.returncode != 0:
                 raise RuntimeError(f"{' '.join(argv)}: {result.stderr[-2000:]}")
 
