@@ -121,6 +121,9 @@ jobs:
     needs: plan
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+      statuses: write # test reports
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -136,6 +139,12 @@ jobs:
         env:
           BASE: ${{ needs.plan.outputs.base }}
         run: mise run lint ${BASE:+--base "$BASE"}
+      # hk's step results (reports/hk.junit.xml) as a summary and a status.
+      - name: Report results
+        if: ${{ !cancelled() }}
+        uses: CallumKerson/test-reports-action@a4d5c4b4345ee9ddb62623a091af0bd90e322094 # v0.2.1
+        with:
+          name: lint
 
   test:
     needs: plan
@@ -143,6 +152,9 @@ jobs:
     name: ${{ matrix.project }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      contents: read
+      statuses: write # test reports
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
@@ -177,6 +189,14 @@ jobs:
           fi
           [ "$TASK_CACHE" = "off" ] && mode=off
           mise run --task-cache "$mode" --task-cache-stats "$TASK"
+      # The project's test report (reports/ in its directory, written by its
+      # test task or restored with it from the task cache) as a job summary
+      # and a `Tests (<project>) / <tool>` commit status.
+      - name: Report test results
+        if: ${{ !cancelled() }}
+        uses: CallumKerson/test-reports-action@a4d5c4b4345ee9ddb62623a091af0bd90e322094 # v0.2.1
+        with:
+          name: ${{ matrix.project }}
       - name: Save caches
         uses: ./.github/actions/save-caches
         with:

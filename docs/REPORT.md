@@ -100,6 +100,23 @@ through each project's `fmt` task; `mise run fmt` fixes everything.
 Pushes to main run everything and are the only runs that save caches. Pull
 requests restore caches and use the mise task cache read-only.
 
+### Test reports
+
+Every test task writes a report to `reports/` in its project: JUnit XML from
+pytest, vitest and nextest, and Go test JSON from gotestsum. The lint task
+writes hk's step results the same way. After the task, even when it fails,
+the lint and test jobs run [test-reports-action], which adds each report to
+the job summary and sets a commit status per report, such as
+`Tests (libs/py-common) / pytest`.
+
+Each report is its test task's `outputs`, so a cache hit restores the report
+along with the result, and an unchanged project still reports its tests.
+nextest writes JUnit only to `target/nextest/<profile>/junit.xml`, so each
+crate has a profile of its own (`.config/nextest.toml`) and the task copies
+the report into the crate's `reports/`.
+
+[test-reports-action]: https://github.com/CallumKerson/test-reports-action
+
 ## Correctness
 
 Each scenario runs as a mutation (`scripts/scenarios.py`): a harmless change
