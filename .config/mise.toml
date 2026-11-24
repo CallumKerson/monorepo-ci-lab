@@ -23,6 +23,12 @@ depends_add = ["node:@mono/ts-lambda", "uv:py-lambda"]
 [monorepo.projects."custom:docs"]
 root = "docs"
 
+# The root README too, as a project of one file. A README inside a project
+# belongs to that project, so editing one starts its and its dependents' CI
+# jobs, which restore every result from the task cache.
+[monorepo.projects."custom:readme"]
+root = "README.md"
+
 # An app group: one app made of several projects (apps/shop/*), see
 # docs/CONTRIBUTING.md. Declared as a project so its own files (its
 # .config/mise.toml) select only it, not every project, and depending on its
