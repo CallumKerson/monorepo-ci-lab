@@ -1,3 +1,8 @@
+include = ["../../toolsets/rust.toml"]
+
+[tasks.fmt]
+extends = "rs:fmt"
+
 [tasks.lint]
 extends = "rs:lint"
 

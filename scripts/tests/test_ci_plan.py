@@ -29,14 +29,13 @@ def test_ecosystem_comes_from_the_owning_project() -> None:
     assert ci_plan.ecosystem_of("//apps/ts-lambda:test", ROOTS) == "node"
 
 
-def test_cross_language_closure_adds_tools() -> None:
+def test_cross_language_closure_adds_ecosystems() -> None:
     groups = ci_plan.group_tasks(["//infra/pulumi-py:test"], ROOTS, "matrix")
     closures = {"uv": ci_plan.closure_from_dry_run(DRY_RUN)}
     assert ci_plan.plan(groups, closures, ROOTS)["matrix"]["include"] == [
         {
             "group": "uv",
             "tasks": "//infra/pulumi-py:test",
-            "tools": "node pnpm oxlint python uv ty",
             "ecosystems": "node uv",
         }
     ]
@@ -60,14 +59,8 @@ def test_auto_fans_out_only_for_large_selections() -> None:
     assert list(ci_plan.group_tasks(small, ROOTS, "auto")) == ["all"]
 
 
-def test_plan_lists_the_union_of_tools() -> None:
-    groups = {"all": ["//apps/go-cli:test", "//apps/rs-cli:test"]}
-    plan = ci_plan.plan(groups, {"all": groups["all"]}, ROOTS)
-    assert plan["tools"] == "rust cargo-nextest go golangci-lint"
-
-
 def test_nothing_selected_means_no_tier2() -> None:
-    assert ci_plan.plan({}, {}, ROOTS) == {"tier2": "false", "matrix": {"include": []}, "tools": ""}
+    assert ci_plan.plan({}, {}, ROOTS) == {"tier2": "false", "matrix": {"include": []}}
 
 
 def test_run_args_separate_tasks() -> None:

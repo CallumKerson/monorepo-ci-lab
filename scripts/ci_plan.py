@@ -1,7 +1,7 @@
 # /// script
 # requires-python = ">=3.14"
 # ///
-"""Plan a CI run: which tier-2 tasks run, grouped into jobs, and which tools each needs.
+"""Plan a CI run: which tier-2 tasks run, grouped into jobs.
 
 mise selects the work (`mise run --affected`); this script only turns that
 selection into a GitHub Actions matrix. It never chooses projects itself.
@@ -15,11 +15,14 @@ Inputs come from mise, so no project list is maintained here:
 
 Outputs (written to $GITHUB_OUTPUT when set, and printed as JSON):
 - `tier2`: "true" when any tier-2 task runs;
-- `matrix`: {"include": [{"group", "tools", "ecosystems", "tasks"}]}, one entry per group;
-  `tasks` is ready for `mise run` (names separated by `:::`);
-- `tools`: every tool the tier-2 tasks need, space separated (single job).
+- `matrix`: {"include": [{"group", "ecosystems", "tasks"}]}, one entry per group;
+  `tasks` is ready for `mise run` (names separated by `:::`), and
+  `ecosystems` names the caches the group's whole closure uses.
 
-Usage: uv run scripts/ci_plan.py --base REV [--head REV] [--full] [--topology matrix|single|auto]
+Tools are not planned here: `mise run` installs the ones each task's project
+needs (see the toolsets/ includes).
+
+Usage: mise run //scripts:plan -- --base REV [--head REV] [--full] [--topology matrix|single|auto]
 """
 
 import argparse
@@ -29,16 +32,6 @@ import re
 import subprocess
 import sys
 from collections.abc import Iterable, Mapping
-
-# Tools each ecosystem's tasks need, by mise project ID prefix. The pins
-# themselves live in the root mise.toml.
-ECOSYSTEM_TOOLS: Mapping[str, tuple[str, ...]] = {
-    "uv": ("python", "uv", "ty"),
-    "node": ("node", "pnpm", "oxlint"),
-    "go": ("go", "golangci-lint"),
-    "cargo": ("rust", "cargo-nextest"),
-    "custom": ("python", "uv"),  # scripts/
-}
 
 # Fan out to one job per ecosystem only above this many tasks; below it, one
 # job is cheaper than the extra runner start-ups (see docs/REPORT.md).
@@ -83,10 +76,6 @@ def ecosystems_of(tasks: Iterable[str], roots: Mapping[str, str]) -> list[str]:
     return sorted({ecosystem_of(t, roots) for t in tasks})
 
 
-def tools_for(tasks: Iterable[str], roots: Mapping[str, str]) -> list[str]:
-    return [tool for eco in ecosystems_of(tasks, roots) for tool in ECOSYSTEM_TOOLS.get(eco, ())]
-
-
 def group_tasks(
     selected: Iterable[str], roots: Mapping[str, str], topology: str
 ) -> dict[str, list[str]]:
@@ -104,29 +93,22 @@ def group_tasks(
 def plan(
     groups: Mapping[str, list[str]], closures: Mapping[str, list[str]], roots: Mapping[str, str]
 ) -> dict:
-    """The matrix: each group's tasks, and the tools and ecosystems its whole closure needs.
+    """The matrix: each group's tasks, and the ecosystems its whole closure uses.
 
     Main saves the task cache per ecosystem group, so a job restores the cache
-    of every ecosystem in its closure, whatever the topology.
-
-    A Python group whose tasks depend on a TypeScript task (pulumi-py on
-    ts-lambda) therefore also installs Node.
+    of every ecosystem in its closure, whatever the topology: a Python group
+    whose tasks depend on a TypeScript task (pulumi-py on ts-lambda) restores
+    the node caches too.
     """
     include = [
         {
             "group": group,
             "tasks": " ".join(run_args(tasks)),
-            "tools": " ".join(tools_for(closures[group], roots)),
             "ecosystems": " ".join(ecosystems_of(closures[group], roots)),
         }
         for group, tasks in groups.items()
     ]
-    all_tools = dict.fromkeys(t for g in include for t in g["tools"].split())
-    return {
-        "tier2": "true" if include else "false",
-        "matrix": {"include": include},
-        "tools": " ".join(all_tools),
-    }
+    return {"tier2": "true" if include else "false", "matrix": {"include": include}}
 
 
 # --- I/O ----------------------------------------------------------------------
@@ -191,7 +173,6 @@ def main(argv: list[str]) -> int:
         with open(out, "a") as f:
             f.write(f"tier2={result['tier2']}\n")
             f.write(f"matrix={json.dumps(result['matrix'])}\n")
-            f.write(f"tools={result['tools']}\n")
     return 0
 
 
