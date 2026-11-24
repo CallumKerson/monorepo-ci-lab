@@ -46,6 +46,14 @@ env:
   MISE_TASK_CACHE_DIR: ${{ github.workspace }}/.cache/mise-tasks
   CLICOLOR_FORCE: "1"
 
+# Tools: `mise run` installs those of the projects whose tasks it runs
+# (toolsets/, included per project), and the root's linters are lazy. So
+# every mise-action step sets `monorepo: false`, and its own `mise install`
+# covers only the root and installs nothing. That step must still run (not
+# `install: false`): mise-action saves its tool cache only after it, and with
+# `cache_save_post` it saves in the post step, after `mise run` has installed
+# the job's tools.
+
 jobs:
   plan:
     runs-on: ubuntu-latest
@@ -61,8 +69,8 @@ jobs:
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
           version: ${{ env.MISE_VERSION }}
-          install: false # the plan task installs Python and uv itself
-          cache_key_prefix: mise-v3-plan
+          monorepo: false # the plan task installs Python and uv
+          cache_key_prefix: mise-v4-plan
           cache_save: ${{ env.SAVE_CACHE }}
           cache_save_post: true
       - name: Find the base revision
@@ -105,11 +113,8 @@ jobs:
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
           version: ${{ env.MISE_VERSION }}
-          # Not `mise install`: mise-action adds --monorepo, which installs
-          # every project's tools. `mise run lint` installs the root's, and
-          # hk and the linters install on first use (they are lazy).
-          install: false
-          cache_key_prefix: mise-v3-lint
+          monorepo: false # hk and the linters install on first use
+          cache_key_prefix: mise-v4-lint
           cache_save: ${{ env.SAVE_CACHE }}
           cache_save_post: true
       - name: File-local checks
@@ -131,10 +136,8 @@ jobs:
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
           version: ${{ env.MISE_VERSION }}
-          # `mise run` installs what the project's tasks need; save the tool
-          # cache after the job so those installs are in it.
-          install: false
-          cache_key_prefix: mise-v3-${{ matrix.ecosystems }}
+          monorepo: false # `mise run` installs the project's tools
+          cache_key_prefix: mise-v4-${{ matrix.ecosystems }}
           cache_save: ${{ env.SAVE_CACHE }}
           cache_save_post: true
       - name: Restore caches
