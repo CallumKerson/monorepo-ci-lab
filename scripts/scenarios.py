@@ -55,8 +55,9 @@ def restore(path: str, ref: str = "main") -> Edit:
     return ("restore", path, ref)
 
 
-def cmd(*argv: str) -> Edit:
-    return ("cmd", *argv)
+def cmd(cwd: str, *argv: str) -> Edit:
+    """Run argv in a project directory, with that project's tools."""
+    return ("cmd", cwd, *argv)
 
 
 @dataclass(frozen=True)
@@ -250,9 +251,9 @@ SCENARIOS = (
         # Base resolves kleur 4.1.4 under ts-cli's ^4 range; the change moves
         # the lockfile alone back to main's resolution.
         setup=(
-            cmd("pnpm", "add", "kleur@4.1.4", "--filter", "@mono/ts-cli"),
+            cmd("apps/ts-cli", "pnpm", "add", "kleur@4.1.4", "--filter", "@mono/ts-cli"),
             replace("apps/ts-cli/package.json", '"kleur": "4.1.4"', '"kleur": "^4"'),
-            cmd("pnpm", "install", "--lockfile-only"),
+            cmd("apps/ts-cli", "pnpm", "install", "--lockfile-only"),
         ),
         harmless=(restore("pnpm-lock.yaml"),),
     ),
@@ -260,14 +261,14 @@ SCENARIOS = (
         "12a",
         "Cargo.lock change",
         ALL,
-        setup=(cmd("cargo", "update", "-p", "itoa", "--precise", "1.0.14"),),
+        setup=(cmd("libs/rs-core", "cargo", "update", "-p", "itoa", "--precise", "1.0.14"),),
         harmless=(restore("Cargo.lock"),),
     ),
     Scenario(
         "12b",
         "uv.lock change",
         ALL,
-        setup=(cmd("uv", "lock", "--upgrade-package", "pygments==2.18.0"),),
+        setup=(cmd("libs/py-common", "uv", "lock", "--upgrade-package", "pygments==2.18.0"),),
         harmless=(restore("uv.lock"),),
     ),
     Scenario(
@@ -335,9 +336,10 @@ def apply_edit(root: Path, edit: Edit) -> None:
             path, ref = rest
             (root / path).write_text(git(root, "show", f"{ref}:{path}") + "\n")
         case "cmd":
-            result = run(["mise", "x", "--", *rest], root, tool_env(root))
+            cwd, *argv = rest
+            result = run(["mise", "x", "--", *argv], root / cwd, tool_env(root))
             if result.returncode != 0:
-                raise RuntimeError(f"{' '.join(rest)}: {result.stderr[-2000:]}")
+                raise RuntimeError(f"{' '.join(argv)}: {result.stderr[-2000:]}")
 
 
 def commit_edits(root: Path, edits: Iterable[Edit], message: str) -> str:
