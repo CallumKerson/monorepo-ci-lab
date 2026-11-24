@@ -25,55 +25,31 @@ def test_closure_from_dry_run_lists_each_task_once() -> None:
     ]
 
 
-def test_ecosystem_comes_from_the_owning_project() -> None:
-    assert ci_plan.ecosystem_of("//apps/ts-lambda:test", ROOTS) == "node"
-
-
-def test_cross_language_closure_adds_ecosystems() -> None:
-    groups = ci_plan.group_tasks(["//infra/pulumi-py:test"], ROOTS, "matrix")
-    closures = {"uv": ci_plan.closure_from_dry_run(DRY_RUN)}
-    assert ci_plan.plan(groups, closures, ROOTS)["matrix"]["include"] == [
-        {
-            "group": "uv",
-            "tasks": "//infra/pulumi-py:test",
-            "ecosystems": "node uv",
-        }
-    ]
-
-
-def test_matrix_groups_by_ecosystem() -> None:
-    tasks = ["//apps/rs-cli:test", "//apps/go-cli:test"]
-    assert ci_plan.group_tasks(tasks, ROOTS, "matrix") == {
-        "cargo": ["//apps/rs-cli:test"],
-        "go": ["//apps/go-cli:test"],
-    }
-
-
-def test_single_topology_is_one_group() -> None:
-    tasks = ["//apps/go-cli:test", "//apps/rs-cli:test"]
-    assert list(ci_plan.group_tasks(tasks, ROOTS, "single")) == ["all"]
-
-
-def test_auto_fans_out_only_for_large_selections() -> None:
-    small = ["//apps/go-cli:test", "//apps/rs-cli:test"]
-    assert list(ci_plan.group_tasks(small, ROOTS, "auto")) == ["all"]
-
-
-def test_nothing_selected_means_no_tier2() -> None:
-    assert ci_plan.plan({}, {}, ROOTS) == {"tier2": "false", "matrix": {"include": []}}
-
-
-def test_run_args_separate_tasks() -> None:
-    assert ci_plan.run_args(["//a:test", "//b:test"]) == ["//a:test", ":::", "//b:test"]
-
-
 def test_closure_ignores_colour_codes() -> None:
     coloured = "\x1b[36m[//apps/ts-lambda:typecheck]\x1b[0m $ tsrs -p tsconfig.json\n"
     assert ci_plan.closure_from_dry_run(coloured) == ["//apps/ts-lambda:typecheck"]
 
 
-def test_plan_lists_closure_ecosystems_for_cache_restore() -> None:
-    groups = {"uv": ["//infra/pulumi-py:test"]}
-    closures = {"uv": ["//infra/pulumi-py:test", "//apps/ts-lambda:typecheck"]}
-    plan = ci_plan.plan(groups, closures, ROOTS)
-    assert plan["matrix"]["include"][0]["ecosystems"] == "node uv"
+def test_ecosystem_comes_from_the_owning_project() -> None:
+    assert ci_plan.ecosystem_of("//apps/ts-lambda:test", ROOTS) == "node"
+
+
+def test_one_job_per_project_with_its_closure_ecosystems() -> None:
+    closures = {
+        "//infra/pulumi-py:test": ci_plan.closure_from_dry_run(DRY_RUN),
+        "//apps/go-cli:test": ["//apps/go-cli:lint", "//apps/go-cli:test"],
+    }
+    assert ci_plan.plan(closures, ROOTS) == {
+        "include": [
+            {"project": "apps/go-cli", "task": "//apps/go-cli:test", "ecosystems": "go"},
+            {
+                "project": "infra/pulumi-py",
+                "task": "//infra/pulumi-py:test",
+                "ecosystems": "node-uv",
+            },
+        ]
+    }
+
+
+def test_nothing_selected_means_an_empty_matrix() -> None:
+    assert ci_plan.plan({}, ROOTS) == {"include": []}

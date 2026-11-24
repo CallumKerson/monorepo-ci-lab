@@ -1,16 +1,15 @@
 # Recommended PR pipeline. See docs/REPORT.md for the measurements behind it.
 #
-# - plan: finds the merge base and asks mise which tasks a change affects.
-# - tier1: file-local checks (hk) on the changed files only; no toolchains.
-# - tier2: type checks, type-aware lint and tests for the affected projects
-#   and their dependents (`mise run --affected`), one job per ecosystem group.
-# - ci-ok: the single required check; it passes only if every needed job did.
+# - plan: finds the merge base and asks mise which projects a change affects.
+# - lint: file-local checks on the changed files (`mise run lint`, hk.pkl's
+#   "ci" hook); no language toolchains.
+# - test: one job per affected project and dependent, named after its
+#   directory. Each runs the project's `test` task, which depends on its type
+#   checks and lint, and `mise run` installs only that project's tools.
+# - ci-ok: the single required check; on main it also saves the task cache.
 #
-# Pushes to main (and merge queue runs) check everything and are the only runs
-# that save caches. Pull requests restore caches but never write them.
-#
-# workflow_dispatch inputs switch the variants compared in the report; pull
-# requests always use the defaults.
+# Pushes to main check everything and are the only runs that save caches.
+# Pull requests restore caches but never write them.
 name: CI
 
 on:
@@ -20,26 +19,6 @@ on:
   merge_group:
   workflow_dispatch:
     inputs:
-      topology:
-        description: Tier-2 job shape
-        type: choice
-        options: [auto, matrix, single]
-        default: auto
-      selection:
-        description: Tier-2 project selection
-        type: choice
-        options: [affected, wsi]
-        default: affected
-      rust_cache:
-        description: Rust build cache
-        type: choice
-        options: [rust-cache, mbx]
-        default: rust-cache
-      ts_checker:
-        description: TypeScript type checker
-        type: choice
-        options: [tsrs, tsc]
-        default: tsrs
       full:
         description: Check everything, as on main
         type: boolean
@@ -47,12 +26,9 @@ on:
       task_cache:
         description: mise task cache (off forces every check to run, for build benchmarks)
         type: choice
+        # Quoted: GitHub reads YAML 1.1, where bare on/off are booleans.
         options: ["on", "off"]
         default: "on"
-      rust_cold:
-        description: Ignore existing Rust build caches (a fresh key per run)
-        type: boolean
-        default: false
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -64,11 +40,10 @@ permissions:
 env:
   # Only pushes to main write caches; everything else restores.
   SAVE_CACHE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-  TS_CHECKER: ${{ inputs.ts_checker || 'tsrs' }}
   MISE_VERSION: "2026.11.13"
-  # No tool lists here: `mise run` installs the tools of the projects whose
-  # tasks it runs (toolsets/, included per project), and the root's linters
-  # are lazy, installed the first time a task calls one.
+  # Inside the workspace: actions/cache rejects paths containing `..`, and
+  # only warns, so a cache outside it is silently never saved.
+  MISE_TASK_CACHE_DIR: ${{ github.workspace }}/.cache/mise-tasks
   CLICOLOR_FORCE: "1"
 
 jobs:
@@ -77,8 +52,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       base: ${{ steps.base.outputs.base }}
-      full: ${{ steps.base.outputs.full }}
-      tier2: ${{ steps.plan.outputs.tier2 }}
+      any: ${{ steps.plan.outputs.any }}
       matrix: ${{ steps.plan.outputs.matrix }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -88,6 +62,9 @@ jobs:
         with:
           version: ${{ env.MISE_VERSION }}
           install: false # the plan task installs Python and uv itself
+          cache_key_prefix: mise-v3-plan
+          cache_save: ${{ env.SAVE_CACHE }}
+          cache_save_post: true
       - name: Find the base revision
         id: base
         env:
@@ -95,6 +72,8 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
           MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
           FORCE_FULL: ${{ inputs.full || false }}
+        # No base (push to main, manual full run, or a failure below): check
+        # everything.
         run: |
           base=""
           case "$EVENT" in
@@ -103,33 +82,19 @@ jobs:
           esac
           if [ -n "$base" ] && [ "$FORCE_FULL" != "true" ] && git cat-file -e "$base^{commit}"; then
             echo "base=$base" >> "$GITHUB_OUTPUT"
-            echo "full=false" >> "$GITHUB_OUTPUT"
             echo "Comparing $base...HEAD"
+            mise run --affected --affected-base "$base" --affected-head HEAD \
+              --affected-explain --dry-run --no-deps test
           else
-            # No base (push to main, merge queue without one, manual full run):
-            # check everything.
-            echo "full=true" >> "$GITHUB_OUTPUT"
             echo "Full run"
           fi
-      - name: Explain the selection
-        if: steps.base.outputs.full == 'false'
-        env:
-          BASE: ${{ steps.base.outputs.base }}
-        run: >-
-          mise run --affected --affected-base "$BASE" --affected-head HEAD
-          --affected-explain --dry-run --no-deps test
-      - name: Plan tier-2 jobs
+      - name: Plan one job per affected project
         id: plan
         env:
-          TOPOLOGY: ${{ inputs.topology || 'auto' }}
-        run: |
-          if [ "${{ steps.base.outputs.full }}" = "true" ]; then
-            mise run //scripts:plan -- --full --topology "$TOPOLOGY"
-          else
-            mise run //scripts:plan -- --base "${{ steps.base.outputs.base }}" --topology "$TOPOLOGY"
-          fi
+          BASE: ${{ steps.base.outputs.base }}
+        run: mise run //scripts:plan -- ${BASE:+--base "$BASE"}
 
-  tier1:
+  lint:
     needs: plan
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -140,205 +105,84 @@ jobs:
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
           version: ${{ env.MISE_VERSION }}
-          # The root's tools only (hk and the linters, which are lazy): no
-          # language toolchain for tier 1.
-          install_args: --include-lazy
+          # Not `mise install`: mise-action adds --monorepo, which installs
+          # every project's tools. `mise run lint` installs the root's, and
+          # hk and the linters install on first use (they are lazy).
+          install: false
+          cache_key_prefix: mise-v3-lint
           cache_save: ${{ env.SAVE_CACHE }}
+          cache_save_post: true
       - name: File-local checks
         env:
           BASE: ${{ needs.plan.outputs.base }}
-        # hk.pkl's "ci" hook lists the steps; with no base, every file.
         run: mise run lint ${BASE:+--base "$BASE"}
 
-  tier2:
+  test:
     needs: plan
-    if: needs.plan.outputs.tier2 == 'true' && (inputs.selection || 'affected') == 'affected'
-    name: tier2 (${{ matrix.group }})
+    if: needs.plan.outputs.any == 'true'
+    name: ${{ matrix.project }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
-    env:
-      # Inside the workspace: actions/cache rejects paths containing `..`, and
-      # only warns, so a cache outside it is silently never saved.
-      MISE_TASK_CACHE_DIR: ${{ github.workspace }}/.cache/mise-tasks
-      USES_PY: ${{ contains(matrix.ecosystems, 'uv') }}
-      USES_TS: ${{ contains(matrix.ecosystems, 'node') }}
-      USES_GO: ${{ contains(matrix.ecosystems, 'go') }}
-      USES_RS: ${{ contains(matrix.ecosystems, 'cargo') }}
-      RUST_CACHE: ${{ inputs.rust_cache || 'rust-cache' }}
-      # A per-run key restores nothing, for cold-cache benchmarks.
-      # v2: v1 entries were saved from main runs that compiled nothing.
-      RUST_CACHE_GENERATION: ${{ inputs.rust_cold && format('cold-{0}', github.run_id) || 'v2' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
           version: ${{ env.MISE_VERSION }}
-          # `mise run` installs what the group's tasks need; save the tool
+          # `mise run` installs what the project's tasks need; save the tool
           # cache after the job so those installs are in it.
           install: false
-          cache_key_prefix: mise-v2-${{ matrix.group }}
+          cache_key_prefix: mise-v3-${{ matrix.ecosystems }}
           cache_save: ${{ env.SAVE_CACHE }}
           cache_save_post: true
-
-      # --- Restore caches (each saved only from main, at the end) -----------
-      # Main saves one task cache per ecosystem group. Entries are content
-      # addressed, so restoring several into one directory merges them: a job
-      # restores every ecosystem its closure touches, whatever its own group.
-      - name: Restore the mise task cache (uv)
-        if: contains(format(' {0} ', matrix.ecosystems), ' uv ')
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore caches
+        uses: ./.github/actions/restore-caches
         with:
-          path: ${{ env.MISE_TASK_CACHE_DIR }}
-          key: mise-tasks-uv-${{ github.sha }}
-          restore-keys: mise-tasks-uv-
-      - name: Restore the mise task cache (node)
-        if: contains(format(' {0} ', matrix.ecosystems), ' node ')
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ env.MISE_TASK_CACHE_DIR }}
-          key: mise-tasks-node-${{ github.sha }}
-          restore-keys: mise-tasks-node-
-      - name: Restore the mise task cache (go)
-        if: contains(format(' {0} ', matrix.ecosystems), ' go ')
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ env.MISE_TASK_CACHE_DIR }}
-          key: mise-tasks-go-${{ github.sha }}
-          restore-keys: mise-tasks-go-
-      - name: Restore the mise task cache (cargo)
-        if: contains(format(' {0} ', matrix.ecosystems), ' cargo ')
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ env.MISE_TASK_CACHE_DIR }}
-          key: mise-tasks-cargo-${{ github.sha }}
-          restore-keys: mise-tasks-cargo-
-      - name: Restore the mise task cache (custom)
-        if: contains(format(' {0} ', matrix.ecosystems), ' custom ')
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ env.MISE_TASK_CACHE_DIR }}
-          key: mise-tasks-custom-${{ github.sha }}
-          restore-keys: mise-tasks-custom-
-      - name: Restore the uv cache
-        if: env.USES_PY == 'true'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/uv
-          key: uv-${{ hashFiles('uv.lock') }}
-          restore-keys: uv-
-      - name: Restore the pnpm store
-        if: env.USES_TS == 'true'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.local/share/pnpm/store
-          key: pnpm-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: pnpm-
-      - name: Restore Go caches
-        if: env.USES_GO == 'true'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          # GOCACHE holds Go's test cache: unchanged packages are test hits.
-          path: |
-            ~/.cache/go-build
-            ~/go/pkg/mod
-            ~/.cache/golangci-lint
-          key: go-${{ hashFiles('**/go.sum', 'go.work.sum') }}-${{ github.sha }}
-          restore-keys: go-${{ hashFiles('**/go.sum', 'go.work.sum') }}-
-      - name: Rust cache (rust-cache)
-        if: env.USES_RS == 'true' && env.RUST_CACHE == 'rust-cache'
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          save-if: ${{ env.SAVE_CACHE }}
-          shared-key: tier2
-          prefix-key: ${{ env.RUST_CACHE_GENERATION }}-rust
-      - name: Rust cache (mbx)
-        if: env.USES_RS == 'true' && env.RUST_CACHE == 'mbx'
-        # Saves only for pushes to the default branch unless told otherwise.
-        uses: jdx/mr-boxington-action@b3ef673bd77c5426927fe8836c6185cdae04c2dd # v1.7.4
-        with:
-          backend: github
-          cache-generation: ${{ env.RUST_CACHE_GENERATION }}
-          # Manual runs are trusted, and the mbx benchmark needs a warm store.
-          save-on-workflow-dispatch: true
-
-      # --- Checks -----------------------------------------------------------
-      - name: Type checks, lint and tests
+          project: ${{ matrix.project }}
+          ecosystems: ${{ matrix.ecosystems }}
+          save: ${{ env.SAVE_CACHE }}
+      - name: ${{ matrix.task }}
         env:
-          TASKS: ${{ matrix.tasks }}
+          TASK: ${{ matrix.task }}
+          ECOSYSTEMS: ${{ matrix.ecosystems }}
           TASK_CACHE: ${{ inputs.task_cache || 'on' }}
         run: |
           mode=read-only
-          [ "$SAVE_CACHE" = "true" ] && mode=read-write
-          [ "$TASK_CACHE" = "off" ] && mode=off
-          # On main, Rust checks must compile even when the task cache could
-          # restore them: otherwise nothing lands in target/, and the Rust
-          # build cache saved below is empty, leaving PRs to compile cold.
-          if [ "$SAVE_CACHE" = "true" ] && [ "$USES_RS" = "true" ]; then
-            mode=write-only
+          if [ "$SAVE_CACHE" = "true" ]; then
+            mode=read-write
+            # Rust must compile on main even when the task cache could restore
+            # its checks: otherwise target/ stays empty and rust-cache saves
+            # nothing useful, leaving PRs to compile cold.
+            case "-$ECOSYSTEMS-" in *-cargo-*) mode=write-only ;; esac
           fi
-          # shellcheck disable=SC2086 # TASKS holds names separated by :::
-          mise run --task-cache "$mode" --task-cache-stats --continue-on-error $TASKS
+          [ "$TASK_CACHE" = "off" ] && mode=off
+          mise run --task-cache "$mode" --task-cache-stats "$TASK"
+      - name: Save caches
+        uses: ./.github/actions/save-caches
+        with:
+          project: ${{ matrix.project }}
+          ecosystems: ${{ matrix.ecosystems }}
+          save: ${{ env.SAVE_CACHE }}
 
-      # --- Save caches (main only) ------------------------------------------
-      - name: Save the mise task cache
-        if: env.SAVE_CACHE == 'true' && success()
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ env.MISE_TASK_CACHE_DIR }}
-          key: mise-tasks-${{ matrix.group }}-${{ github.sha }}
-      - name: Save the uv cache
-        if: env.SAVE_CACHE == 'true' && success() && env.USES_PY == 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/uv
-          key: uv-${{ hashFiles('uv.lock') }}
-      - name: Save the pnpm store
-        if: env.SAVE_CACHE == 'true' && success() && env.USES_TS == 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.local/share/pnpm/store
-          key: pnpm-${{ hashFiles('pnpm-lock.yaml') }}
-      - name: Save Go caches
-        if: env.SAVE_CACHE == 'true' && success() && env.USES_GO == 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cache/go-build
-            ~/go/pkg/mod
-            ~/.cache/golangci-lint
-          key: go-${{ hashFiles('**/go.sum', 'go.work.sum') }}-${{ github.sha }}
-
-  # Variant B for the report: hk's workspace_indicator picks the projects that
-  # own changed files. It misses dependents, so it never gates merges.
-  tier2-wsi:
-    needs: plan
-    if: inputs.selection == 'wsi' && needs.plan.outputs.full == 'false'
+  ci-ok:
+    # The one required status check. It always runs, so a skipped test job (a
+    # docs-only change selects no project) still produces a result.
+    if: always()
+    needs: [plan, lint, test]
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
-      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+          sparse-checkout: .github/actions
+      # Before the check, so main saves the passing projects' results even if
+      # another project failed.
+      - name: Save the task cache
+        uses: ./.github/actions/save-task-cache
         with:
-          version: ${{ env.MISE_VERSION }}
-      - run: mise deps --monorepo
-      - run: mise x -- hk run tier2-wsi --from-ref "${{ needs.plan.outputs.base }}" --to-ref HEAD
-
-  ci-ok:
-    # The one required status check. It always runs, so skipped jobs (a
-    # docs-only change skips tier 2) still produce a result for branch
-    # protection.
-    if: always()
-    needs: [plan, tier1, tier2, tier2-wsi]
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    steps:
+          save: ${{ env.SAVE_CACHE == 'true' && needs.test.result != 'skipped' }}
       - name: Check that every needed job passed or was skipped
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
