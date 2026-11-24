@@ -76,7 +76,7 @@ gofmt and rustfmt need their toolchains, so they run in each project's lint
 task, not tier 1. Locally, hk's `pre-commit` and `fix` hooks still run them,
 through each project's `fmt` task; `mise run fmt` fixes everything.
 
-`.github/workflows/ci.yml` has four jobs:
+`.github/workflows/ci.yaml` has four jobs:
 
 1. **plan** finds the merge base (`git merge-base origin/$BASE_REF HEAD` for a
    PR, the merge group's base SHA in a merge queue, none on main, which means
@@ -119,7 +119,7 @@ selection; that variant has since been removed.
 | 7   | rs-core signature (breaks rs-cli)        | rs-core, rs-cli                          | exact                  | caught                | **not caught**                 |
 | 8   | rs-tool failing test                     | rs-tool                                  | exact                  | caught                | caught                         |
 | 9   | docs spelling                            | none (tier 1 only)                       | exact                  | caught                | caught                         |
-| 10  | root `mise.toml`                         | everything                               | exact                  | n/a                   | n/a                            |
+| 10  | root `.config/mise.toml`                 | everything                               | exact                  | n/a                   | n/a                            |
 | 11  | `pnpm-lock.yaml`, ts-cli dependency only | ts-cli; all TS acceptable                | acceptable (2)         | n/a                   | n/a                            |
 | 12a | `Cargo.lock`                             | everything                               | exact                  | n/a                   | n/a                            |
 | 12b | `uv.lock`                                | everything                               | exact                  | n/a                   | n/a                            |
@@ -154,7 +154,7 @@ cargo registry) are warm in both, as `actions/cache` restores them.
 | 7 | rs-core | 2.59 | 7.13 | 1.77 |
 | 8 | rs-tool | 2.13 | 5.41 | 1.65 |
 | 9 | docs | 0.90 | 0.89 | 0.93 |
-| 10 | root `mise.toml` | 6.21 | 16.52 | 0.95 (4) |
+| 10 | root `.config/mise.toml` | 6.21 | 16.52 | 0.95 (4) |
 | 11 | `pnpm-lock.yaml` | 2.90 | 4.93 | 0.89 (4) |
 | 12a | `Cargo.lock` | 3.44 | 16.28 | 0.88 (4) |
 | 12b | `uv.lock` | 3.44 | 16.67 | 0.90 (4) |
@@ -415,14 +415,14 @@ Three more details of mise worth knowing:
 - `mise run a b` passes `b` to `a` as an argument. Separate tasks with `:::`.
 - A file outside every project selects every project, and mise has no
   setting to exclude paths. `docs/` is a task-less project (`custom:docs`) so
-  a docs-only change selects nothing; a change to `.github/`, `hk.pkl` or the
+  a docs-only change selects nothing; a change to `.github/`, `.config/hk.pkl` or the
   root config still runs everything, which is the safe answer.
 - Projects see the root's input groups only with
   `[task_config] cascade = true`.
 
 ## Declared edges
 
-| Edge                             | Declared in the root `mise.toml`                  | Why mise cannot infer it                                |
+| Edge                             | Declared in the root `.config/mise.toml`          | Why mise cannot infer it                                |
 | -------------------------------- | ------------------------------------------------- | ------------------------------------------------------- |
 | go-cli → go-common               | `[monorepo.projects."go:…/go-cli"]` `depends_add` | mise does not read `require` in `go.mod`                |
 | pulumi-py → ts-lambda, py-lambda | `[monorepo.projects."uv:pulumi-py"]` `depends_add` | pulumi-py reads their source files; no manifest says so |

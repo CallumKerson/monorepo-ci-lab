@@ -2,7 +2,7 @@
 
 The Lambda definitions point into apps/ts-lambda and apps/py-lambda. No
 workspace manifest knows about those edges; the monorepo config declares them
-(see the root mise.toml, [monorepo.projects."uv:pulumi-py"]).
+(see the root .config/mise.toml, [monorepo.projects."uv:pulumi-py"]).
 """
 
 import re

@@ -31,7 +31,19 @@ local file_local = new Mapping<String, Step> {
   ["mixed_line_ending"] = Builtins.mixed_line_ending
   ["newlines"] = Builtins.newlines
   ["trailing_whitespace"] = Builtins.trailing_whitespace
-  ["typos"] = Builtins.typos
+  // typos, oxlint, golangci-lint and rustfmt do not look in .config/, so
+  // their steps and tasks pass the config path.
+  ["typos"] = (Builtins.typos) {
+    check_diff =
+      """
+      status=0
+      output=$(typos --config .config/typos.toml --force-exclude --diff {{files}}) || status=$?
+      [ -z "$output" ] && exit "$status"
+      printf "%s" "$output"
+      exit 1
+      """
+    fix = "typos --config .config/typos.toml --force-exclude --write-changes {{ files }}"
+  }
   // Config and docs
   ["jactionlint"] = Builtins.jactionlint
   ["pkl"] = Builtins.pkl
@@ -50,7 +62,10 @@ local file_local = new Mapping<String, Step> {
   ["oxfmt"] = (Builtins.oxfmt) {
     glob = List("**/*.ts", "**/*.tsx", "**/*.js", "**/*.mjs", "**/*.json", "**/*.jsonc")
   }
-  ["oxlint"] = Builtins.ox_lint
+  ["oxlint"] = (Builtins.ox_lint) {
+    check = "oxlint --config .config/oxlintrc.json --deny-warnings {{files}}"
+    fix = "oxlint --config .config/oxlintrc.json --deny-warnings --fix {{files}}"
+  }
 }
 
 // Formatters that need a project's toolchain: each runs the owning project's
@@ -78,7 +93,7 @@ local linters = (file_local) {
 local commit_message_check = new Mapping<String, Step> {
   ["check_conventional_commit"] = Builtins.check_conventional_commit
   ["typos"] {
-    check = "typos {{commit_msg_file}}"
+    check = "typos --config .config/typos.toml {{commit_msg_file}}"
   }
 }
 

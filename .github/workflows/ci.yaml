@@ -1,8 +1,8 @@
 # Recommended PR pipeline. See docs/REPORT.md for the measurements behind it.
 #
 # - plan: finds the merge base and asks mise which projects a change affects.
-# - lint: file-local checks on the changed files (`mise run lint`, hk.pkl's
-#   "ci" hook); no language toolchains.
+# - lint: file-local checks on the changed files (`mise run lint`,
+#   .config/hk.pkl's "ci" hook); no language toolchains.
 # - test: one job per affected project and dependent, named after its
 #   directory. Each runs the project's `test` task, which depends on its type
 #   checks and lint, and `mise run` installs only that project's tools.
