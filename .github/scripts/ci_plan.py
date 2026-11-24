@@ -39,7 +39,7 @@ import tomllib
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parent.parent
+REPO = Path(__file__).resolve().parents[2]  # .github/scripts/ci_plan.py
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 DRY_RUN_TASK = re.compile(r"^\[(//[^\]]*)\] \$ ", re.MULTILINE)
 
