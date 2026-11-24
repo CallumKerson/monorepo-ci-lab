@@ -101,7 +101,7 @@ depends_add = ["custom:toolset-python"]
 oxlint = { version = "1.94.0", lazy = true }
 
 [settings]
-experimental = true  # task artifact cache and global_inputs
+experimental = true  # task artifact cache, input groups and --affected
 
 [env]
 # ty and uv use the single workspace venv at the root.
@@ -145,22 +145,28 @@ run = "hk fix --all"
 [task_config]
 # Cascade to every project's config root, so templates can use the groups.
 cascade = true
-# Every task is invalidated by these. For `--affected`, any root-level file
-# (one that belongs to no project) already selects every project. Not
-# toolsets/: every resolved tool version is already in each task's cache key,
-# so a toolset bump misses only the tasks that use it.
-global_inputs = [".config/mise.toml"]
 
+# Each language's shared inputs, which the templates list in their sources.
+# Every group includes this file, whose [env] and templates every task uses,
+# so changing it invalidates every cached result. (For `--affected`, a file
+# in no project already selects every project.) Tool versions need no entry:
+# every resolved version is already in each task's cache key.
+#
+# Not `global_inputs`: a task with no sources of its own (lint, fmt, plan)
+# also gets those as sources, with automatic outputs, so mise skips it until
+# they change. Locally, a second `mise run lint` would pass without checking.
 [task_config.input_groups]
-py = ["pyproject.toml", "uv.lock"]
+py = [".config/mise.toml", "pyproject.toml", "uv.lock"]
 ts = [
+  ".config/mise.toml",
   "package.json",
   "pnpm-lock.yaml",
   "tsconfig.base.json",
   ".config/oxlintrc.json",
 ]
-go = ["go.work", "go.work.sum", ".config/golangci.yaml"]
+go = [".config/mise.toml", "go.work", "go.work.sum", ".config/golangci.yaml"]
 rs = [
+  ".config/mise.toml",
   "Cargo.toml",
   "Cargo.lock",
   "clippy.toml",
