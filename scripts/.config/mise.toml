@@ -2,10 +2,10 @@ include = ["../../toolsets/python.toml"]
 
 # CI glue scripts: a project of their own so their tests run under --affected.
 [tasks.test]
-run = "uv run --no-project --with pytest==9.* pytest -q tests"
+run = "uv run --no-project --with pytest==9.* pytest -q tests --junit-xml=reports/pytest.junit.xml"
 env = { PYTHONPATH = "." }
 sources = ["*.py", "tests/**/*.py"]
-outputs = []
+outputs = ["reports/pytest.junit.xml"]
 cache = { enabled = true }
 
 [tasks.plan]

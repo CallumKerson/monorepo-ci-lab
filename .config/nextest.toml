@@ -1,0 +1,11 @@
+# One profile per crate, each writing a JUnit report to
+# target/nextest/<crate directory>/junit.xml for CI's test reporter. Separate
+# profiles keep crates tested at the same time from writing the same file.
+[profile.rs-cli.junit]
+path = "junit.xml"
+
+[profile.rs-tool.junit]
+path = "junit.xml"
+
+[profile.rs-core.junit]
+path = "junit.xml"

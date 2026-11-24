@@ -66,6 +66,9 @@ CARGO_TERM_COLOR = "always"
 GOLANGCI_CONFIG = "{{ config_root }}/.config/golangci.yaml"
 OXLINT_CONFIG = "{{ config_root }}/.config/oxlintrc.json"
 RUSTFMT_CONFIG = "{{ config_root }}/.config/rustfmt.toml"
+# cargo's default for this workspace, set so rs:test can find nextest's
+# JUnit report.
+CARGO_TARGET_DIR = "{{ config_root }}/target"
 
 # --- Repository-wide tasks -----------------------------------------------------
 # hk decides which steps run (.config/hk.pkl); these tasks only choose the files.
@@ -74,9 +77,9 @@ description = "File-local checks (hk's ci hook): changed files since --base, or 
 usage = 'flag "--base <ref>" help="Check only files changed since this revision"'
 run = """
 if [ -n "${usage_base:-}" ]; then
-  exec hk run ci --from-ref "$usage_base" --to-ref HEAD
+  exec hk run ci --junit-xml reports/hk.junit.xml --from-ref "$usage_base" --to-ref HEAD
 fi
-exec hk run ci --all
+exec hk run ci --junit-xml reports/hk.junit.xml --all
 """
 
 [tasks.fmt]
@@ -100,7 +103,13 @@ ts = [
   ".config/oxlintrc.json",
 ]
 go = ["go.work", "go.work.sum", ".config/golangci.yaml"]
-rs = ["Cargo.toml", "Cargo.lock", "clippy.toml", ".config/rustfmt.toml"]
+rs = [
+  "Cargo.toml",
+  "Cargo.lock",
+  "clippy.toml",
+  ".config/rustfmt.toml",
+  ".config/nextest.toml",
+]
 
 # --- Templates: each project extends these ----------------------------------
 # Package installs are [deps] providers in each project, not task
@@ -109,6 +118,10 @@ rs = ["Cargo.toml", "Cargo.lock", "clippy.toml", ".config/rustfmt.toml"]
 #
 # Upstream projects' sources reach the cache key through `^typecheck` /
 # `^build`, whose cache keys propagate to dependents.
+#
+# Every test task writes a report to reports/ in its project for CI's test
+# reporter (`*.junit.xml`, or `*.gotest.json` for Go). Each report is the
+# task's output, so a cached result restores its report too.
 [task_templates."py:typecheck"]
 run = "ty check src tests"
 depends = ["^typecheck"]
@@ -117,10 +130,10 @@ outputs = []
 cache = { enabled = true }
 
 [task_templates."py:test"]
-run = "uv run --frozen --no-sync pytest"
+run = "uv run --frozen --no-sync pytest --junit-xml=reports/pytest.junit.xml"
 depends = [":typecheck"]
 sources = ["src/**/*.py", "tests/**/*.py", "pyproject.toml", "@group:py"]
-outputs = []
+outputs = ["reports/pytest.junit.xml"]
 cache = { enabled = true }
 
 [task_templates."ts:typecheck"]
@@ -141,10 +154,10 @@ outputs = []
 cache = { enabled = true }
 
 [task_templates."ts:test"]
-run = "vitest run"
+run = "vitest run --reporter=default --reporter=junit --outputFile.junit=reports/vitest.junit.xml"
 depends = [":typecheck", ":lint"]
 sources = ["src/**", "*.ts", "package.json", "tsconfig.json", "@group:ts"]
-outputs = []
+outputs = ["reports/vitest.junit.xml"]
 cache = { enabled = true }
 
 [task_templates."go:fmt"]
@@ -164,10 +177,11 @@ cache = { enabled = true }
 
 [task_templates."go:test"]
 # Go's own test cache narrows within the module (tier 3); persist GOCACHE.
-run = "go test ./..."
+# gotestsum runs `go test -json`, prints readable results and keeps the JSON.
+run = "mkdir -p reports && gotestsum --format pkgname --jsonfile reports/go.gotest.json -- ./..."
 depends = [":lint"]
 sources = ["**/*.go", "go.mod", "go.sum", "@group:go"]
-outputs = []
+outputs = ["reports/go.gotest.json"]
 cache = { enabled = true }
 
 [task_templates."rs:fmt"]
@@ -187,8 +201,18 @@ outputs = []
 cache = { enabled = true }
 
 [task_templates."rs:test"]
-run = "cargo nextest run --locked --no-tests=fail"
+# nextest writes JUnit only to target/nextest/<profile>/junit.xml, so each
+# crate has a profile named after its directory (.config/nextest.toml), and
+# crates tested at once don't overwrite each other's report.
+run = """
+profile=$(basename "$PWD")
+status=0
+cargo nextest run --locked --no-tests=fail --profile "$profile" || status=$?
+mkdir -p reports
+cp "$CARGO_TARGET_DIR/nextest/$profile/junit.xml" reports/nextest.junit.xml || true
+exit "$status"
+"""
 depends = [":lint"]
 sources = ["src/**", "Cargo.toml", "@group:rs"]
-outputs = []
+outputs = ["reports/nextest.junit.xml"]
 cache = { enabled = true }

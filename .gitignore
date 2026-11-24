@@ -8,3 +8,5 @@ __pycache__/
 *.local.*
 docs/results/*.log
 .cache/
+# Test reports (mise.toml's test tasks, hk)
+reports/
