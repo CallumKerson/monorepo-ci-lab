@@ -10,3 +10,6 @@ path = "../../../apps/rs-tool/reports/nextest.junit.xml"
 
 [profile.rs-core.junit]
 path = "../../../libs/rs-core/reports/nextest.junit.xml"
+
+[profile.shop-api.junit]
+path = "../../../apps/shop/api/reports/nextest.junit.xml"

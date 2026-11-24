@@ -1,0 +1,17 @@
+include = ["../../../../toolsets/node.toml"]
+
+[tasks.typecheck]
+extends = "ts:typecheck"
+
+[tasks.lint]
+extends = "ts:lint"
+
+[tasks.test]
+extends = "ts:test"
+
+# Installs the whole pnpm workspace before this project's tasks run.
+[deps.pnpm]
+auto = true
+dir = "../../.."
+run = "sh scripts/pnpm-install.sh"  # one install at a time; see the script
+timeout = "5m"

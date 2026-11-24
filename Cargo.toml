@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["apps/rs-cli", "apps/rs-tool", "libs/rs-core"]
+members = ["apps/rs-cli", "apps/rs-tool", "apps/shop/api", "libs/rs-core"]
 
 [workspace.package]
 version = "0.1.0"

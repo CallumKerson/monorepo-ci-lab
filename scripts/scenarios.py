@@ -82,6 +82,13 @@ GO_SERVICE_TEST = "apps/go-service/main_test.go"
 RS_CORE = "libs/rs-core/src/lib.rs"
 RS_TOOL = "apps/rs-tool/src/main.rs"
 
+SHOP_ROUTES_JSON = "apps/shop/api/routes.json"
+SHOP_ROUTES_RS = "apps/shop/api/src/routes.rs"
+SHOP_TS = frozenset({"node:@mono/shop-client", "node:@mono/shop-web", "custom:shop"})
+SHOP_ALL = frozenset(
+    {"custom:shop", "cargo:shop-api", "node:@mono/shop-client", "node:@mono/shop-web"}
+)
+
 TS_ALL = frozenset(
     f"node:@mono/{p}" for p in ("ts-core", "ts-ui-kit", "web-ui", "ts-lambda", "ts-cli")
 )
@@ -122,7 +129,7 @@ SCENARIOS = (
     Scenario(
         "3",
         "ts-core export",
-        TS_ALL | {"uv:pulumi-py"},  # through ts-lambda
+        TS_ALL | SHOP_TS | {"uv:pulumi-py"},  # through ts-lambda
         harmless=(
             append(
                 TS_CORE,
@@ -140,7 +147,9 @@ SCENARIOS = (
     Scenario(
         "4",
         "ts-ui-kit component",
-        frozenset({"node:@mono/ts-ui-kit", "node:@mono/web-ui"}),
+        frozenset(
+            {"node:@mono/ts-ui-kit", "node:@mono/web-ui", "node:@mono/shop-web", "custom:shop"}
+        ),
         harmless=(append(TS_UI, '\nexport const VERSION = "0.1.0";\n'),),
         # Prop rename that web-ui still uses; the kit's own code and tests follow.
         breaking=(
@@ -190,7 +199,8 @@ SCENARIOS = (
     Scenario(
         "7",
         "rs-core pub fn",
-        frozenset({"cargo:rs-core", "cargo:rs-cli"}),
+        # shop-client and shop-web through the client's edge to shop-api.
+        frozenset({"cargo:rs-core", "cargo:rs-cli"}) | SHOP_ALL,
         harmless=(
             replace(
                 RS_CORE,
@@ -250,7 +260,7 @@ SCENARIOS = (
         "11",
         "pnpm-lock.yaml change for ts-cli's dependency only",
         frozenset({"node:@mono/ts-cli"}),
-        acceptable=TS_ALL | {"uv:pulumi-py"},
+        acceptable=TS_ALL | SHOP_TS | {"uv:pulumi-py"},
         # Base resolves kleur 4.1.4 under ts-cli's ^4 range; the change moves
         # the lockfile alone back to main's resolution.
         setup=(
@@ -304,6 +314,23 @@ SCENARIOS = (
         ),
     ),
     Scenario("15", "no-op re-push (same tree as base)", frozenset(), harmless=()),
+    Scenario(
+        "16",
+        "shop API contract (app group, declared edge to the client)",
+        SHOP_ALL,
+        harmless=(append(SHOP_ROUTES_RS, "\n// Served by the shop API.\n"),),
+        # A new route in the API and its contract, but not in the client.
+        breaking=(
+            replace(SHOP_ROUTES_JSON, '"GET /stats"]', '"GET /stats", "GET /basket"]'),
+            replace(SHOP_ROUTES_RS, '"GET /stats"]', '"GET /stats", "GET /basket"]'),
+        ),
+    ),
+    Scenario(
+        "17",
+        "shop group config",
+        frozenset({"custom:shop"}),
+        harmless=(replace("apps/shop/.config/mise.toml", "localhost:8080", "localhost:8081"),),
+    ),
 )
 
 # --- Git and process helpers --------------------------------------------------

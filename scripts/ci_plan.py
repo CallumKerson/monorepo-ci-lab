@@ -13,6 +13,9 @@ Inputs come from mise, so no project list is maintained here:
   `mise run --dry-run`;
 - each project's root and ecosystem, from `mise tasks graph --json`.
 
+A task in another selected task's closure gets no job of its own (an app
+group's components, see plan()).
+
 Outputs (written to $GITHUB_OUTPUT when set; the matrix is also printed as
 JSON): `any`, "true" when a project is selected, and `matrix`,
 {"include": [{"project", "task", "ecosystems"}]}. `project` is the project's
@@ -63,10 +66,17 @@ def ecosystems_of(tasks: Iterable[str], roots: Mapping[str, str]) -> str:
 
 
 def plan(closures: Mapping[str, list[str]], roots: Mapping[str, str]) -> dict:
-    """One matrix entry per selected task, keyed by its closure."""
+    """One matrix entry per selected task, keyed by its closure.
+
+    A task that another selected task runs gets no job of its own: an app
+    group's `test` depends on its components' tests, so when a component
+    changes, the group's job tests it with the rest of the app.
+    """
+    run_by_others = {dep for task, closure in closures.items() for dep in closure if dep != task}
     include = [
         {"project": task_dir(task), "task": task, "ecosystems": ecosystems_of(closure, roots)}
         for task, closure in sorted(closures.items())
+        if task not in run_by_others
     ]
     return {"include": include}
 

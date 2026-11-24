@@ -2,6 +2,8 @@ packages:
   - libs/ts-*
   - apps/ts-*
   - apps/web-ui
+  - apps/shop/client
+  - apps/shop/web
 minimumReleaseAgeExclude:
   - '@tsrs/darwin-arm64@7.1.0-beta.tsrs5'
   - '@tsrs/darwin-x64@7.1.0-beta.tsrs5'

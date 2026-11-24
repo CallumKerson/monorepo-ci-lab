@@ -5,6 +5,12 @@
 - `mise run '//...:test'` runs every project's type checks, lint and tests.
 - `mise run --affected test` runs them only for the projects your branch
   changes, plus every project that depends on them.
+- `mise run '//apps/shop:test'` runs a whole app group (see
+  [App groups](#app-groups)).
+- To run several tasks at once, separate them with `:::`:
+  `mise run //apps/rs-cli:test ::: //libs/rs-core:test`. Without `:::`, mise
+  passes the second name to the first task as an argument; nextest then
+  treats it as a test filter and runs nothing.
 - `mise run lint --base main` runs the file-local checks (formatters,
   spelling, Markdown and TOML lint) on the files you changed, as CI does;
   without `--base`, on every file. `mise run fmt` fixes what it can.
@@ -78,3 +84,64 @@ Nothing else is needed for these.
   top-level directory, selects every project. That is deliberate for shared
   configuration. For a directory of files that no task reads, add a task-less
   project as `docs/` does (`[monorepo.projects."custom:docs"]`).
+
+## App groups
+
+An app group is one app made of several projects, such as a backend, a UI and
+a library only that app uses, in any mix of languages. `apps/shop` is one: a
+Rust API (`api`), a TypeScript client library (`client`) and a TypeScript UI
+(`web`). Each component is an ordinary project with its own
+`.config/mise.toml`, tools and tasks, and can use the repository-wide
+libraries in `libs/` like any other project. The group adds:
+
+- **One CI job for the whole app.** `apps/shop/.config/mise.toml` has a
+  `test` task that depends on every component's `test`. A change to any
+  component, or to a library one of them uses, selects the group, and CI's
+  planner runs the group's job instead of a job per component.
+- **Settings the whole app shares.** Components inherit the group config's
+  `[env]` and `[tools]`. Keep language toolchains in the components (through
+  `toolsets/`), or every component's job installs them all.
+
+### Adding one
+
+1. Make `apps/<app>/` with a `.config/mise.toml` holding the group's `test`
+   task (copy `apps/shop`'s), and one directory per component, each set up as
+   in [New projects](#new-projects). Includes and `[deps]` provider `dir`s are
+   one level deeper: `../../../../toolsets/rust.toml` and `dir = "../../.."`.
+2. Add each component to its language's workspace: `members` in `Cargo.toml`
+   or `pyproject.toml`, `packages` in `pnpm-workspace.yaml`, `use` in
+   `go.work`. mise finds projects and their dependencies from these.
+3. In the root `.config/mise.toml`, add the components' directory to
+   `config_roots` as `"apps/<app>/[!.]*"`. With `*`, the group's own
+   `.config` directory matches too and becomes a bogus project.
+4. In the same file, declare the group as a project that depends on its
+   components:
+
+   ```toml
+   [monorepo.projects."custom:<app>"]
+   root = "apps/<app>"
+   depends_add = ["cargo:<app>-api", "node:@mono/<app>-web"]
+   ```
+
+   Without this, the group's config belongs to no project, so a change to it
+   selects every project in the repository, and a change to a component never
+   selects the group's `test` task.
+5. Give each Rust component a nextest profile named after its crate in
+   `.config/nextest.toml`, as the existing ones are.
+6. Check it: `mise run --affected --affected-uncommitted --affected-explain
+   --dry-run test` after touching a component should list the component and
+   `custom:<app>`, and `mise run //scripts:plan` should give the group one
+   job and its components none.
+
+### Inside a group
+
+- Components depend on each other through their manifests, like any other
+  projects. When one reads another's files instead, as `client`'s tests read
+  `api/routes.json`, declare the edge (see above) **and** add the file to the
+  reader's test `sources`. The edge selects the reader; `^typecheck` would
+  carry the upstream files into its cache key only if the upstream project
+  had a `typecheck` task, and a Rust project has none.
+- The task templates list `../.config/mise.toml` as a source, so a change to
+  the group's config reruns its components. mise's cache key includes only
+  the config file that defines a task, so without it a component would
+  restore results from before a change to the group's `[env]`.

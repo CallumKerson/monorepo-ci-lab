@@ -3,7 +3,8 @@
 ## Summary
 
 - **Use `mise run --affected` for tier 2.** It selected exactly the expected
-  projects in all 15 scenarios and caught every breaking mutation. hk's
+  projects in all 17 scenarios (or, for one lockfile change, a wider set
+  that is still safe) and caught every breaking mutation. hk's
   `workspace_indicator` missed 6 of 11 mutations: every break that only a
   dependent project can see.
 - **One CI job per affected project**, named after its directory
@@ -431,6 +432,10 @@ And one locally, from the rerun of the scenarios:
 Three more details of mise worth knowing:
 
 - `mise run a b` passes `b` to `a` as an argument. Separate tasks with `:::`.
+  A task without a `usage` spec appends it to its command, and nothing warns:
+  `mise run //apps/rs-cli:test //libs/rs-core:test` gave nextest a test
+  filter that matched nothing (issue #43). Only `--no-tests=fail` made it an
+  error rather than a pass.
 - A file outside every project selects every project, and mise has no
   setting to exclude paths. `docs/` is a task-less project (`custom:docs`) so
   a docs-only change selects nothing; a change to `.github/`, `.config/hk.pkl` or the
@@ -444,6 +449,8 @@ Three more details of mise worth knowing:
 | -------------------------------- | ------------------------------------------------- | ------------------------------------------------------- |
 | go-cli → go-common               | `[monorepo.projects."go:…/go-cli"]` `depends_add` | mise does not read `require` in `go.mod`                |
 | pulumi-py → ts-lambda, py-lambda | `[monorepo.projects."uv:pulumi-py"]` `depends_add` | pulumi-py reads their source files; no manifest says so |
+| shop → its components            | `[monorepo.projects."custom:shop"]` `depends_add` | the group is a directory, not a package                 |
+| shop-client → shop-api           | `[monorepo.projects."node:@mono/shop-client"]` `depends_add` | the client's tests read the API's `routes.json` |
 
 `docs/CONTRIBUTING.md` explains how to declare one and prove it with a
 scenario.
@@ -512,6 +519,59 @@ to come from the server. Results are in `docs/results/scenarios-remote.*`.
   merge and the `mise-tasks-*` cache go away, as does the unbounded
   growth of that cache. The cost is running the server (`mbx-cache` on S3,
   with OIDC so CI holds no token).
+
+## App groups
+
+`apps/shop` is one app made of three projects in two languages: a Rust API on
+the repository-wide `rs-core`, a TypeScript client library only the app uses,
+and a TypeScript UI on that client and the repository-wide `ts-ui-kit`. Each
+has its own `.config/mise.toml`. The group's own config holds shared `[env]`
+and a `test` task that depends on every component's, and CI gives the whole
+app one job (`apps/shop`, 10 tests). `docs/CONTRIBUTING.md` has the steps for
+adding one; scenarios 16 and 17 check its selection.
+
+mise has no notion of a group, so a group is a task-less directory declared
+as a `custom:` project that depends on its components. Seven things needed
+handling, none of them visible until tried:
+
+1. **`config_roots` globs match hidden directories.** `apps/shop/*` also
+   matched `apps/shop/.config`, which became a project with a copy of the
+   group's tasks (`//apps/shop/.config:test`). The glob is
+   `apps/shop/[!.]*`.
+2. **A directory that is not a project owns nothing.** Before the group was
+   declared as `custom:shop`, its `.config/mise.toml` belonged to no project,
+   so `--affected` treated it as repository-wide and an edit selected all 20
+   projects. `//apps/shop:test` also belonged to no project, so no change
+   ever selected it.
+3. **The cache key ignores `[env]` from any config but the task's own.** A
+   component inherits its group's `[env]`, but changing it gave a cache hit
+   with the old value's result (`port=8080` restored after the value became
+   9090). The same holds for `[env]` in an `include`d file. Tool versions are
+   in the key, so `[tools]` changes are safe; the root's `[env]` is safe only
+   because the root config is in `global_inputs`. Every task template now
+   lists `../.config/mise.toml` as a source, which is the group's config for
+   a component and matches nothing elsewhere.
+4. **`^typecheck` carries nothing from a project without `typecheck`.** The
+   client's tests read the API's `routes.json`, and a declared edge selects
+   the client when it changes. But the cache key gets upstream sources only
+   through `^typecheck`, and a Rust project has no such task, so the client
+   would restore a pass for a contract it no longer matches. The client's
+   test lists `../api/routes.json` in its sources; scenario 16 shows the
+   break caught. The edge is to the whole API project, not the file, so a
+   change to `rs-core` now selects the client and UI too (scenario 7).
+5. **A component change selected two jobs.** `--affected` selects both the
+   component's `test` and the group's, which runs it again. The planner now
+   drops any selected task that another selected task's closure contains, so
+   the group's job is the only one.
+6. **nextest profiles named after the directory collide across groups.** Two
+   groups that each have an `api` would share one profile and one report
+   path. Profiles are now named after the crate, which a Cargo workspace
+   keeps unique, read from `Cargo.toml`: `cargo pkgid` leaves the name out
+   when it matches the directory (`…/libs/rs-core#0.1.0`).
+7. **Components inherit the group's `[tools]`.** A toolchain in the group's
+   config is installed for every component and is in every component's cache
+   key, so a Node bump would rerun the Rust API's tests. Toolchains stay in
+   the components.
 
 ## Known gaps and risks
 

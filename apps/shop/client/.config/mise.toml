@@ -1,0 +1,30 @@
+include = ["../../../../toolsets/node.toml"]
+
+[tasks.typecheck]
+extends = "ts:typecheck"
+
+[tasks.lint]
+extends = "ts:lint"
+
+[tasks.test]
+extends = "ts:test"
+# The template's sources plus the API's contract, which the tests read. The
+# declared edge to shop-api selects this project when the contract changes,
+# but the API has no `typecheck` task for `^typecheck` to carry its files
+# into this cache key, so it is listed here.
+sources = [
+  "src/**",
+  "*.ts",
+  "package.json",
+  "tsconfig.json",
+  "@group:ts",
+  "../.config/mise.toml",
+  "../api/routes.json",
+]
+
+# Installs the whole pnpm workspace before this project's tasks run.
+[deps.pnpm]
+auto = true
+dir = "../../.."
+run = "sh scripts/pnpm-install.sh"  # one install at a time; see the script
+timeout = "5m"

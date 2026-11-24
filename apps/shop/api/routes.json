@@ -1,0 +1,1 @@
+["GET /products", "GET /products/{sku}", "GET /stats"]

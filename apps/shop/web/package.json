@@ -1,0 +1,17 @@
+{
+  "name": "@mono/shop-web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "scripts": {
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@mono/shop-client": "workspace:*",
+    "@mono/ts-ui-kit": "workspace:*"
+  },
+  "devDependencies": {
+    "happy-dom": "^20"
+  }
+}
