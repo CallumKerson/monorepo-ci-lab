@@ -356,7 +356,7 @@ Six more came out of running on GitHub:
    per ecosystem job, but a small PR ran a single job named `all`, which
    looked for an `all` cache that never existed. Now each main job uploads
    its task cache as an artifact and `ci-ok` merges them into one
-   `mise-tasks-<sha>` entry (entries are content addressed, so merging the
+   `mise-tasks-<sha>-<run>` entry (entries are content addressed, so merging the
    directories merges the caches). Every job restores that one entry.
 8. **Keep the task cache inside the workspace.** `actions/cache` rejects
    paths containing `..` and only logs a warning, so the cache at
@@ -435,7 +435,7 @@ scenario.
 | Cache                                     | Key                                         | Saved by       |
 | ----------------------------------------- | ------------------------------------------- | -------------- |
 | mise tools                                | mise-action, per closure ecosystems (`cargo`, `node-uv`) | main |
-| mise task cache                           | `mise-tasks-<sha>`, prefix restore; merged from every job and pruned by `ci-ok` | main, weekly refresh |
+| mise task cache                           | `mise-tasks-<sha>-<run>`, prefix restore; merged from every job and pruned by `ci-ok` | main, weekly refresh |
 | uv cache                                  | `uv.lock` hash; the first job to save wins  | main           |
 | pnpm store                                | `pnpm-lock.yaml` hash; the first job to save wins | main     |
 | Go build and test cache, modules, golangci-lint | project + `go.sum` hashes + SHA, prefix restore | main |
@@ -491,7 +491,7 @@ to come from the server. Results are in `docs/results/scenarios-remote.*`.
   works.
 - **On GitHub it would replace the artifact merge.** Jobs would read and write
   the server directly, so the per-job `mise-tasks-*` artifacts, the `ci-ok`
-  merge and the `mise-tasks-<sha>` cache go away, as does the unbounded
+  merge and the `mise-tasks-*` cache go away, as does the unbounded
   growth of that cache. The cost is running the server (`mbx-cache` on S3,
   with OIDC so CI holds no token).
 

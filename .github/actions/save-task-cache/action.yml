@@ -24,7 +24,10 @@ runs:
       with:
         path: ${{ env.MISE_TASK_CACHE_DIR }}
         key: mise-tasks-${{ github.sha }}
-        restore-keys: mise-tasks-
+        # The newest save for this commit, else the newest at all.
+        restore-keys: |
+          mise-tasks-${{ github.sha }}-
+          mise-tasks-
     - name: Add every project's new entries
       if: inputs.save == 'true'
       uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -43,4 +46,6 @@ runs:
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ env.MISE_TASK_CACHE_DIR }}
-        key: mise-tasks-${{ github.sha }}
+        # Per run, not per commit: cache keys are immutable, and the weekly
+        # refresh usually runs on a commit whose push already saved.
+        key: mise-tasks-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
