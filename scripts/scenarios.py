@@ -314,7 +314,7 @@ SCENARIOS = (
         "16",
         "shop API contract (app group, declared edge to the client)",
         SHOP_ALL,
-        harmless=(replace(SHOP_ROUTES_JSON, '", "', '",\n  "'),),
+        harmless=(append(SHOP_ROUTES_RS, "\n// Served by the shop API.\n"),),
         # A new route in the API and its contract, but not in the client.
         breaking=(
             replace(SHOP_ROUTES_JSON, '"GET /stats"]', '"GET /stats", "GET /basket"]'),
