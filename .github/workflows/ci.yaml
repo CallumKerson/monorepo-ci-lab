@@ -6,7 +6,8 @@
 # - test: one job per affected project and dependent, named after its
 #   directory. Each runs the project's `test` task, which depends on its type
 #   checks and lint, and `mise run` installs only that project's tools.
-# - ci-ok: the single required check; on main it also saves the task cache.
+# - ci-ok: the single required check, failing closed (see its last step); on
+#   main it also saves the task cache.
 #
 # Pushes to main check everything and are the only runs that save caches,
 # with the weekly refresh: a full run on main that uses every current task
@@ -228,14 +229,21 @@ jobs:
         uses: ./.github/actions/save-task-cache
         with:
           save: ${{ env.SAVE_CACHE == 'true' && needs.test.result != 'skipped' }}
-      - name: Check that every needed job passed or was skipped
+      # Fail closed: plan and lint must pass, and the test jobs may be
+      # skipped only when the plan selected nothing. Before, any job could be
+      # skipped, so a broken `if:` or plan output that skipped every test job
+      # still passed.
+      - name: Check that every needed job passed
         env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
+          PLAN: ${{ needs.plan.result }}
+          LINT: ${{ needs.lint.result }}
+          TEST: ${{ needs.test.result }}
+          SELECTED: ${{ needs.plan.outputs.any }}
         run: |
-          echo "Job results: $RESULTS"
-          for result in $RESULTS; do
-            case "$result" in
-              success|skipped) ;;
-              *) echo "A needed job ended with: $result"; exit 1 ;;
-            esac
-          done
+          echo "plan: $PLAN, lint: $LINT, test: $TEST (projects selected: ${SELECTED:-unknown})"
+          [ "$PLAN" = success ] || { echo "The plan job did not pass"; exit 1; }
+          [ "$LINT" = success ] || { echo "The lint job did not pass"; exit 1; }
+          case "$SELECTED/$TEST" in
+            true/success | false/skipped) ;;
+            *) echo "The test jobs ended with '$TEST', but the plan selected projects: '$SELECTED'"; exit 1 ;;
+          esac
