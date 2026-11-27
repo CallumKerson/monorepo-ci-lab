@@ -177,19 +177,21 @@ libraries in `libs/` like any other project. The group adds:
 
 ## Releases
 
-The apps (and `infra/pulumi-py`) are released through a release pull request,
-as with release-please, by `.github/workflows/release.yaml` and
-`release/release.py`:
+Each app (and `infra/pulumi-py`) has its own release pull request, as with
+release-please's separate pull requests, from
+`.github/workflows/release.yaml` and `release/release.py`. Release an app by
+merging its pull request, whenever suits it: the others wait.
 
-- Each push to `main` refreshes the `chore(release): release packages` pull
-  request with the next versions, the changelogs (`<app>/CHANGELOG.md`) and
-  `release/manifest.json`. Merge it with squash to tag the new versions
-  (`<app>-<version>`).
-- `feat`, `fix`, `perf` and `revert` commits release a package; other types
-  don't. A package's release covers its own directory and every project it
+- Each push to `main` opens or updates `chore(release): <app> <version>` on
+  branch `release/<app>` for every app with unreleased changes. It updates the
+  app's `CHANGELOG.md` and `.release-version`. Merge it with squash, and the
+  next run tags `<app>-<version>`.
+- `feat`, `fix`, `perf` and `revert` commits release an app; other types
+  don't. An app's release covers its own directory and every project it
   depends on in mise's project graph, so the edges in
   [Keep `--affected` correct](#keep---affected-correct) also decide releases:
-  a fix in `libs/ts-core` releases every app that uses it.
+  a fix in `libs/ts-core` updates the release pull request of every app that
+  uses it.
 - To release a new app, add it to `release/packages.toml`. Its libraries need
   no entry.
-- `mise run //release:plan` shows what the next release would bump.
+- `mise run //release:plan` lists the apps with changes to release.

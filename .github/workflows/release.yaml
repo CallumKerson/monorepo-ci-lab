@@ -1,12 +1,15 @@
-# Releases through a release pull request, as release-please does, with
-# git-cliff (release/release.py) so a library change releases the apps that
-# depend on it.
+# Releases through one release pull request per package, as release-please
+# does with separate pull requests, using git-cliff (release/release.py) so a
+# library change releases the apps that depend on it. Each package is
+# released when its own pull request is merged, at whatever pace suits it.
 #
-# - Any push to main: refresh the release pull request (branch release/next)
-#   with the next versions, changelogs and release/manifest.json, or leave it
-#   alone when nothing would be released.
-# - Merging that pull request (squash, so its title starts the commit
-#   message): tag each new version in the manifest and push the tags.
+# On every push to main:
+# - plan: tag each version a merged release pull request recorded (the
+#   package's .release-version) and push the tags, then list the packages with
+#   unreleased changes.
+# - pull-request: per package, open or update `chore(release): <name>` on
+#   branch release/<name>, with its changelog and .release-version. Merge it
+#   with squash, and the next run tags it.
 #
 # Tags pushed with GITHUB_TOKEN start no other workflows, so a publish job
 # would follow the tag step here, or the push would need an app token.
@@ -18,7 +21,7 @@ on:
 
 permissions: {}
 
-# One run at a time, so a slow run can't overwrite a newer release pull request.
+# One run at a time, so a slow run can't overwrite newer release pull requests.
 concurrency:
   group: release
   cancel-in-progress: false
@@ -28,12 +31,13 @@ env:
   CLICOLOR_FORCE: "1"
 
 jobs:
-  release:
+  plan:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      contents: write # push the release branch and tags
-      pull-requests: write # open the release pull request
+      contents: write # push tags
+    outputs:
+      releases: ${{ steps.plan.outputs.releases }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -44,28 +48,44 @@ jobs:
           monorepo: false # `mise run //release:...` installs git-cliff and Python
           cache_key_prefix: mise-v6-release
           cache_save_post: true
-
-      - name: Tag the merged release
-        if: startsWith(github.event.head_commit.message, 'chore(release)')
+      - name: Tag merged releases
         run: |
           mise run -q //release:tag
           git push --tags
+      - name: List packages with changes to release
+        id: plan
+        run: echo "releases=$(mise run -q //release:plan)" >> "$GITHUB_OUTPUT"
 
-      - name: Prepare the release
-        id: prepare
-        if: ${{ !startsWith(github.event.head_commit.message, 'chore(release)') }}
-        run: |
-          mise run -q //release:prepare > "$RUNNER_TEMP/release-notes.md"
-          if [ -s "$RUNNER_TEMP/release-notes.md" ]; then
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Open or update the release pull request
-        if: steps.prepare.outputs.changed == 'true'
-        uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
+  pull-request:
+    needs: plan
+    if: needs.plan.outputs.releases != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # push the release branch
+      pull-requests: write # open the release pull request
+    strategy:
+      fail-fast: false # one package's failure shouldn't hold back the others
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.releases) }}
+    name: ${{ matrix.package }} ${{ matrix.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          branch: release/next
-          title: "chore(release): release packages"
-          commit-message: "chore(release): release packages"
+          fetch-depth: 0
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        with:
+          version: ${{ env.MISE_VERSION }}
+          monorepo: false
+          cache_key_prefix: mise-v6-release
+      - name: Prepare the release
+        env:
+          PACKAGE: ${{ matrix.package }}
+        run: mise run -q //release:prepare "$PACKAGE" > "$RUNNER_TEMP/release-notes.md"
+      - uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
+        with:
+          branch: release/${{ matrix.package }}
+          title: "chore(release): ${{ matrix.package }} ${{ matrix.version }}"
+          commit-message: "chore(release): ${{ matrix.package }} ${{ matrix.version }}"
           body-path: ${{ runner.temp }}/release-notes.md
           delete-branch: true

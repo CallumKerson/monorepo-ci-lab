@@ -1,17 +1,19 @@
-"""Release the monorepo's apps with git-cliff, through a release pull request.
+"""Release the monorepo's apps with git-cliff, one release pull request each.
 
-    release.py plan      print the packages the next release would bump, as JSON
-    release.py prepare   write their changelogs and the manifest, print the notes
-    release.py tag       tag every manifest version that has no tag yet
+    release.py plan          print the packages with changes to release, as JSON
+    release.py prepare NAME  write NAME's changelog and version, print the notes
+    release.py tag           tag every recorded version that has no tag yet
 
 packages.toml names the projects released on their own. A package's release
 covers commits under its root and under the roots of every project it depends
 on in mise's project graph (`mise tasks graph --json`), so a library change
 releases the apps that use it. Tags are `<name>-<version>`.
 
-manifest.json records each package's latest version. `prepare` writes it in
-the release pull request and `tag` reads it after the merge, so the tags are
-the versions the pull request showed, not versions worked out again.
+Each package's latest version is in `.release-version` in its root. `prepare`
+writes it in the package's release pull request and `tag` reads it after the
+merge, so the tag is the version the pull request showed, not one worked out
+again. One file per package keeps the release pull requests from conflicting,
+so each package is released whenever its pull request is merged.
 """
 
 import json
@@ -25,8 +27,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 PACKAGES = HERE / "packages.toml"
-MANIFEST = HERE / "manifest.json"
 CLIFF_CONFIG = HERE / "cliff.toml"
+VERSION_FILE = ".release-version"
 
 
 def run(*args: str, env: Mapping[str, str] | None = None) -> str:
@@ -40,8 +42,10 @@ def load_packages() -> dict[str, str]:
     return tomllib.loads(PACKAGES.read_text())["packages"]
 
 
-def load_manifest() -> dict[str, str]:
-    return json.loads(MANIFEST.read_text()) if MANIFEST.exists() else {}
+def released_versions(packages: Mapping[str, str]) -> dict[str, str]:
+    """Each package's latest released version, for those released before."""
+    files = {name: Path(root) / VERSION_FILE for name, root in packages.items()}
+    return {name: file.read_text().strip() for name, file in files.items() if file.exists()}
 
 
 def project_graph() -> Mapping:
@@ -104,29 +108,26 @@ def plan(roots: Mapping[str, list[str]]) -> dict[str, str]:
     }
 
 
-def prepare(roots: Mapping[str, list[str]], packages: Mapping[str, str]) -> str:
-    releases = plan(roots)
-    manifest = load_manifest()
-    notes = []
-    for name, version in releases.items():
-        tag = f"{name}-{version}"
-        changelog = Path(packages[name]) / "CHANGELOG.md"
-        write = "--prepend" if changelog.exists() else "--output"
-        cliff(name, roots[name], "--unreleased", "--tag", tag, write, str(changelog))
-        notes.append(cliff(name, roots[name], "--unreleased", "--tag", tag, "--strip", "all"))
-        manifest[name] = version
-    if releases:
-        MANIFEST.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
-    return "\n".join(notes)
+def prepare(name: str, roots: list[str], root: str) -> str:
+    """Write one package's next changelog section and version; return the notes."""
+    if not has_unreleased_commits(name, roots):
+        return ""
+    version = next_version(name, roots)
+    tag = f"{name}-{version}"
+    changelog = Path(root) / "CHANGELOG.md"
+    write = "--prepend" if changelog.exists() else "--output"
+    cliff(name, roots, "--unreleased", "--tag", tag, write, str(changelog))
+    (Path(root) / VERSION_FILE).write_text(f"{version}\n")
+    return cliff(name, roots, "--unreleased", "--tag", tag, "--strip", "all")
 
 
-def missing_tags(manifest: Mapping[str, str], existing: Iterable[str]) -> list[str]:
-    tags = {f"{name}-{version}" for name, version in manifest.items()}
+def missing_tags(versions: Mapping[str, str], existing: Iterable[str]) -> list[str]:
+    tags = {f"{name}-{version}" for name, version in versions.items()}
     return sorted(tags - set(existing))
 
 
-def tag() -> list[str]:
-    created = missing_tags(load_manifest(), run("git", "tag", "--list").split())
+def tag(packages: Mapping[str, str]) -> list[str]:
+    created = missing_tags(released_versions(packages), run("git", "tag", "--list").split())
     for tag_name in created:
         run("git", "tag", tag_name)
     return created
@@ -134,18 +135,20 @@ def tag() -> list[str]:
 
 def main() -> None:
     os.chdir(run("git", "rev-parse", "--show-toplevel").strip())
-    command = sys.argv[1] if len(sys.argv) > 1 else ""
-    if command == "tag":
-        print("\n".join(tag()))
-        return
-    if command not in ("plan", "prepare"):
-        sys.exit(__doc__)
+    command, *args = sys.argv[1:] or [""]
     packages = load_packages()
-    roots = package_roots(project_graph(), packages)
-    if command == "plan":
-        print(json.dumps(plan(roots), indent=2))
-    elif notes := prepare(roots, packages):
-        print(notes)
+    if command == "tag" and not args:
+        print("\n".join(tag(packages)))
+    elif command == "plan" and not args:
+        releases = plan(package_roots(project_graph(), packages))
+        print(json.dumps([{"package": n, "version": v} for n, v in releases.items()]))
+    elif command == "prepare" and len(args) == 1 and args[0] in packages:
+        name = args[0]
+        roots = package_roots(project_graph(), {name: packages[name]})[name]
+        if notes := prepare(name, roots, packages[name]):
+            print(notes)
+    else:
+        sys.exit(__doc__)
 
 
 if __name__ == "__main__":
