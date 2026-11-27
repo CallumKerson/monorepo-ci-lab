@@ -1,0 +1,71 @@
+# Releases through a release pull request, as release-please does, with
+# git-cliff (release/release.py) so a library change releases the apps that
+# depend on it.
+#
+# - Any push to main: refresh the release pull request (branch release/next)
+#   with the next versions, changelogs and release/manifest.json, or leave it
+#   alone when nothing would be released.
+# - Merging that pull request (squash, so its title starts the commit
+#   message): tag each new version in the manifest and push the tags.
+#
+# Tags pushed with GITHUB_TOKEN start no other workflows, so a publish job
+# would follow the tag step here, or the push would need an app token.
+name: Release
+
+on:
+  push:
+    branches: [main]
+
+permissions: {}
+
+# One run at a time, so a slow run can't overwrite a newer release pull request.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  MISE_VERSION: "2026.11.13"
+  CLICOLOR_FORCE: "1"
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # push the release branch and tags
+      pull-requests: write # open the release pull request
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # git-cliff reads the whole history and every tag
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        with:
+          version: ${{ env.MISE_VERSION }}
+          monorepo: false # `mise run //release:...` installs git-cliff and Python
+          cache_key_prefix: mise-v6-release
+          cache_save_post: true
+
+      - name: Tag the merged release
+        if: startsWith(github.event.head_commit.message, 'chore(release)')
+        run: |
+          mise run -q //release:tag
+          git push --tags
+
+      - name: Prepare the release
+        id: prepare
+        if: ${{ !startsWith(github.event.head_commit.message, 'chore(release)') }}
+        run: |
+          mise run -q //release:prepare > "$RUNNER_TEMP/release-notes.md"
+          if [ -s "$RUNNER_TEMP/release-notes.md" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Open or update the release pull request
+        if: steps.prepare.outputs.changed == 'true'
+        uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
+        with:
+          branch: release/next
+          title: "chore(release): release packages"
+          commit-message: "chore(release): release packages"
+          body-path: ${{ runner.temp }}/release-notes.md
+          delete-branch: true

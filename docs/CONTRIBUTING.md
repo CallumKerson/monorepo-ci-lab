@@ -174,3 +174,22 @@ libraries in `libs/` like any other project. The group adds:
   the group's config reruns its components. mise's cache key includes only
   the config file that defines a task, so without it a component would
   restore results from before a change to the group's `[env]`.
+
+## Releases
+
+The apps (and `infra/pulumi-py`) are released through a release pull request,
+as with release-please, by `.github/workflows/release.yaml` and
+`release/release.py`:
+
+- Each push to `main` refreshes the `chore(release): release packages` pull
+  request with the next versions, the changelogs (`<app>/CHANGELOG.md`) and
+  `release/manifest.json`. Merge it with squash to tag the new versions
+  (`<app>-<version>`).
+- `feat`, `fix`, `perf` and `revert` commits release a package; other types
+  don't. A package's release covers its own directory and every project it
+  depends on in mise's project graph, so the edges in
+  [Keep `--affected` correct](#keep---affected-correct) also decide releases:
+  a fix in `libs/ts-core` releases every app that uses it.
+- To release a new app, add it to `release/packages.toml`. Its libraries need
+  no entry.
+- `mise run //release:plan` shows what the next release would bump.

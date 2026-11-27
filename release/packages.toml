@@ -1,0 +1,16 @@
+# The projects released on their own: tag name = project root. Each release
+# also covers the projects the package depends on in mise's project graph, so
+# list only the packages, not their libraries (see release.py).
+[packages]
+go-cli = "apps/go-cli"
+go-service = "apps/go-service"
+py-agent = "apps/py-agent"
+py-cli = "apps/py-cli"
+py-lambda = "apps/py-lambda"
+rs-cli = "apps/rs-cli"
+rs-tool = "apps/rs-tool"
+shop = "apps/shop"
+ts-cli = "apps/ts-cli"
+ts-lambda = "apps/ts-lambda"
+web-ui = "apps/web-ui"
+pulumi-py = "infra/pulumi-py"
