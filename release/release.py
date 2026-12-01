@@ -12,7 +12,9 @@
 packages.toml names the projects released on their own. A package's release
 covers commits under its root and under the roots of every project it depends
 on in mise's project graph (`mise tasks graph --json`), so a library change
-releases the apps that use it. Tags are `<name>-<version>`.
+releases the apps that use it. Tags are `<name>-v<version>`, and each release
+is titled `<name> v<version>`, with its notes under a `` # `<name>` v<version> ``
+heading. Tags from before the `v` (`<name>-<version>`) still count as releases.
 
 Each package records its version in its manifest's own version field
 (pyproject.toml, Cargo.toml or package.json), also updating the version that
@@ -165,6 +167,15 @@ def dependency_roots(graph: Mapping, root: str) -> list[str]:
     return sorted(projects[p]["root"] for p in seen)
 
 
+def tag(name: str, version: str) -> str:
+    return f"{name}-v{version}"
+
+
+def legacy_tag(name: str, version: str) -> str:
+    """The tag releases had before tags took a `v`."""
+    return f"{name}-{version}"
+
+
 def include_args(roots: Iterable[str]) -> list[str]:
     # A root is a directory or, for toolsets and the README, a single file.
     paths = [path for root in roots for path in (root, f"{root}/**")]
@@ -177,11 +188,11 @@ def cliff(name: str, roots: list[str], *args: str) -> str:
         "--config",
         str(CLIFF_CONFIG),
         "--tag-pattern",
-        f"^{re.escape(name)}-[0-9]",
+        f"^{re.escape(name)}-v?[0-9]",
         *include_args(roots),
         *args,
         # A package's first version must match its tag pattern too.
-        env={"GIT_CLIFF__BUMP__INITIAL_TAG": f"{name}-0.1.0"},
+        env={"GIT_CLIFF__BUMP__INITIAL_TAG": tag(name, "0.1.0")},
     )
 
 
@@ -192,7 +203,7 @@ def has_unreleased_commits(name: str, roots: list[str]) -> bool:
 
 def next_version(name: str, roots: list[str]) -> str:
     bumped = cliff(name, roots, "--bumped-version").strip().splitlines()[-1]
-    return bumped.removeprefix(f"{name}-")
+    return bumped.removeprefix(f"{name}-").removeprefix("v")
 
 
 def package_roots(graph: Mapping, packages: Mapping[str, str]) -> dict[str, list[str]]:
@@ -212,14 +223,14 @@ def prepare(name: str, roots: list[str], root: str) -> str:
     if not has_unreleased_commits(name, roots):
         return ""
     version = next_version(name, roots)
-    tag = f"{name}-{version}"
+    tag_name = tag(name, version)
     changelog = Path(root) / "CHANGELOG.md"
     write = "--prepend" if changelog.exists() else "--output"
-    cliff(name, roots, "--unreleased", "--tag", tag, write, str(changelog))
+    cliff(name, roots, "--unreleased", "--tag", tag_name, write, str(changelog))
     # git-cliff ends the file with a blank line, which hk's end-of-file check fails.
     changelog.write_text(changelog.read_text().rstrip("\n") + "\n")
     write_version(root, version)
-    return cliff(name, roots, "--unreleased", "--tag", tag, "--strip", "all")
+    return cliff(name, roots, "--unreleased", "--tag", tag_name, "--strip", "all")
 
 
 def release_commit(name: str, version: str) -> str:
@@ -239,9 +250,16 @@ def releases(packages: Mapping[str, str]) -> list[dict[str, str]]:
     found = []
     for name, version in released_versions(packages).items():
         if target := release_commit(name, version):
-            tag_name = f"{name}-{version}"
-            notes = release_notes(packages, tag_name)
-            found.append({"tag": tag_name, "target": target, "notes": notes})
+            found.append(
+                {
+                    "tag": tag(name, version),
+                    "legacy_tag": legacy_tag(name, version),
+                    "target": target,
+                    "title": f"{name} v{version}",
+                    "notes": f"# `{name}` v{version}\n\n"
+                    + release_notes(packages[name], name, version),
+                }
+            )
     return found
 
 
@@ -254,11 +272,12 @@ def publish(packages: Mapping[str, str]) -> list[str]:
     repo = os.environ["GITHUB_REPOSITORY"]
     created = []
     for release in releases(packages):
-        if github(f"/repos/{repo}/releases/tags/{release['tag']}") is None:
+        tags = (release["tag"], release["legacy_tag"])
+        if all(github(f"/repos/{repo}/releases/tags/{t}") is None for t in tags):
             body = {
                 "tag_name": release["tag"],
                 "target_commitish": release["target"],
-                "name": release["tag"],
+                "name": release["title"],
                 "body": release["notes"],
             }
             github(f"/repos/{repo}/releases", body)
@@ -281,15 +300,15 @@ def queued_branches() -> set[str]:
     return {node["headRefName"] for node in nodes if node["isInMergeQueue"]}
 
 
-def release_notes(packages: Mapping[str, str], tag_name: str) -> str:
-    """The body of `tag_name`'s section in its package's changelog."""
-    name = max((n for n in packages if tag_name.startswith(f"{n}-")), key=len)
-    changelog = (Path(packages[name]) / "CHANGELOG.md").read_text()
+def release_notes(root: str, name: str, version: str) -> str:
+    """The body of `version`'s section in the package's changelog."""
+    headings = (tag(name, version), legacy_tag(name, version))
+    changelog = (Path(root) / "CHANGELOG.md").read_text()
     for section in re.split(r"^## ", changelog, flags=re.MULTILINE)[1:]:
         heading, _, body = section.partition("\n")
-        if heading.split(" ")[0] == tag_name:
+        if heading.split(" ")[0] in headings:
             return body.strip() + "\n"
-    sys.exit(f"{tag_name} has no section in {name}'s changelog")
+    sys.exit(f"{name} {version} has no section in {name}'s changelog")
 
 
 def changelog_commits(changelog: Path) -> set[str]:

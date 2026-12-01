@@ -128,7 +128,7 @@ def test_changelogs_end_with_one_newline(repo: dict[str, list[str]]) -> None:
     changelog = Path("apps/app/CHANGELOG.md").read_text()
     assert changelog.endswith(")\n") and not changelog.endswith("\n\n")
     # The new section stays apart from the one before it.
-    assert "\n\n## app-0.1.0" in changelog
+    assert "\n\n## app-v0.1.0" in changelog
 
 
 def test_a_library_change_releases_only_its_dependents(repo: dict[str, list[str]]) -> None:
@@ -142,9 +142,9 @@ def test_a_library_change_releases_only_its_dependents(repo: dict[str, list[str]
     assert release.plan(repo) == {"app": "0.2.0"}
     notes = release_and_merge(repo, "app")
     assert "Shared helper" in notes
-    assert "## app-0.2.0" in Path("apps/app/CHANGELOG.md").read_text()
+    assert "## app-v0.2.0" in Path("apps/app/CHANGELOG.md").read_text()
     assert release.released_versions(PACKAGES) == {"app": "0.2.0", "other": "0.1.0"}
-    assert "app-0.2.0" in git("tag", "--list").split()
+    assert "app-v0.2.0" in git("tag", "--list").split()
 
 
 def test_each_package_is_released_when_its_pull_request_merges(
@@ -156,7 +156,7 @@ def test_each_package_is_released_when_its_pull_request_merges(
     release_and_merge(repo, "app")
 
     assert release.plan(repo) == {"other": "0.1.0"}
-    assert git("tag", "--list").split() == ["app-0.1.0"]
+    assert git("tag", "--list").split() == ["app-v0.1.0"]
 
 
 def test_release_pull_requests_do_not_conflict(repo: dict[str, list[str]]) -> None:
@@ -168,7 +168,7 @@ def test_release_pull_requests_do_not_conflict(repo: dict[str, list[str]]) -> No
     merge("app")
     merge("other")
 
-    assert git("tag", "--list").split() == ["app-0.1.0", "other-0.1.0"]
+    assert git("tag", "--list").split() == ["app-v0.1.0", "other-v0.1.0"]
     assert release.plan(repo) == {}
 
 
@@ -236,11 +236,13 @@ def test_publish_creates_each_missing_release_once(
     merged = head()
     commit("apps/app/file", "fix: landed before the release run")
 
-    assert release.publish(PACKAGES) == ["app-0.1.0"]
+    assert release.publish(PACKAGES) == ["app-v0.1.0"]
     assert release.publish(PACKAGES) == []  # already released
 
     [created] = fake_github
-    assert created["name"] == created["tag_name"] == "app-0.1.0"
+    assert created["tag_name"] == "app-v0.1.0"
+    assert created["name"] == "app v0.1.0"
+    assert created["body"].startswith("# `app` v0.1.0\n\n### Features")
     # At the commit the release pull request merged as, not HEAD.
     assert created["target_commitish"] == merged
     assert "First feature" in created["body"]
@@ -349,7 +351,7 @@ def test_a_package_with_a_manifest_records_its_version_there(
     git("switch", "-q", "main")
 
     squash_merge("pkg")
-    assert tag_releases(packages) == ["pkg-0.1.0"]
+    assert tag_releases(packages) == ["pkg-v0.1.0"]
     assert release.plan({"pkg": ["apps/pkg"]}) == {}
 
 
@@ -367,10 +369,10 @@ def test_release_notes_are_the_changelog_section(repo: dict[str, list[str]]) -> 
     commit("apps/app/file", "fix: second fix")
     release_and_merge(repo, "app")
 
-    notes = release.release_notes(PACKAGES, "app-0.1.0")
+    notes = release.release_notes("apps/app", "app", "0.1.0")
     assert "First feature" in notes and "Second fix" not in notes
-    assert notes.startswith("### Features")  # the body, without the "## app-0.1.0" heading
-    assert "Second fix" in release.release_notes(PACKAGES, "app-0.1.1")
+    assert notes.startswith("### Features")  # the body, without the "## app-v0.1.0" heading
+    assert "Second fix" in release.release_notes("apps/app", "app", "0.1.1")
 
 
 def test_releases_are_the_versions_release_pull_requests_merged(
@@ -383,5 +385,24 @@ def test_releases_are_the_versions_release_pull_requests_merged(
     squash_merge("other")
 
     found = release.releases(PACKAGES)
-    assert [(r["tag"], r["target"]) for r in found] == [("other-0.1.0", head())]
+    assert [(r["tag"], r["target"]) for r in found] == [("other-v0.1.0", head())]
     assert "First fix" in found[0]["notes"]
+
+
+def test_a_release_tagged_before_tags_took_a_v_is_not_published_again(
+    repo: dict[str, list[str]], fake_github: list[dict[str, Any]]
+) -> None:
+    commit("apps/app/file", "feat: first feature")
+    prepare_on_branch(repo, "app")
+    squash_merge("app")
+    # As released before: an old-style tag and changelog heading.
+    changelog = Path("apps/app/CHANGELOG.md")
+    changelog.write_text(changelog.read_text().replace("## app-v0.1.0", "## app-0.1.0"))
+    fake_github.append({"tag_name": "app-0.1.0"})
+    git("tag", "app-0.1.0")
+
+    assert release.publish(PACKAGES) == []
+    assert "First feature" in release.release_notes("apps/app", "app", "0.1.0")
+
+    commit("apps/app/file", "fix: after the old tag")
+    assert release.plan(repo) == {"app": "0.1.1"}
