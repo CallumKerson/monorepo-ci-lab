@@ -4,10 +4,14 @@ import base64
 import binascii
 from typing import Any
 
+from aws_lambda_powertools import Logger
+from aws_lambda_powertools.utilities.typing import LambdaContext
 from py_common.ledger import by_category, by_month, parse_csv, savings_rate
 from py_common.money import MINOR_UNITS, format_money
 
 MAX_BYTES = 1_000_000
+
+logger = Logger(service="ledger-import")
 
 
 def _body(event: dict[str, Any]) -> str:
@@ -21,7 +25,7 @@ def response(status: int, body: dict[str, Any]) -> dict[str, Any]:
     return {"statusCode": status, "body": body}
 
 
-def handler(event: dict[str, Any], context: object) -> dict[str, Any]:
+def handler(event: dict[str, Any], context: LambdaContext | None) -> dict[str, Any]:
     try:
         text = _body(event)
     except binascii.Error, UnicodeDecodeError:
@@ -32,6 +36,10 @@ def handler(event: dict[str, Any], context: object) -> dict[str, Any]:
     if currency not in MINOR_UNITS:
         return response(400, {"error": f"unknown currency: {currency}"})
     transactions, errors = parse_csv(text, currency)
+    logger.info(
+        "Imported a ledger",
+        extra={"currency": currency, "transactions": len(transactions), "errors": len(errors)},
+    )
     if errors and not transactions:
         return response(422, {"errors": [{"line": e.line, "message": e.message} for e in errors]})
     return response(

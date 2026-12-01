@@ -1,7 +1,6 @@
 """Command-line greeter built on py-common."""
 
-import sys
-
+import click
 from py_common import Person, greeting
 
 
@@ -10,5 +9,8 @@ def run(argv: list[str]) -> str:
     return greeting(Person(first, last))
 
 
-def main() -> None:
-    print(run(sys.argv[1:]))
+@click.command()
+@click.argument("names", nargs=-1)
+def main(names: tuple[str, ...]) -> None:
+    """Greet someone by their first and last NAMES."""
+    click.echo(run(list(names)))
