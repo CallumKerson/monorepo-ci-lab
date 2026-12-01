@@ -185,8 +185,17 @@ merging its pull request, whenever suits it: the others wait.
 
 - Each push to `main` opens or updates `chore(release): <app> <version>` on
   branch `release/<app>` for every app with unreleased changes. It updates the
-  app's `CHANGELOG.md` and `.release-version`. Merge it with squash, and the
-  next run tags `<app>-<version>`.
+  app's `CHANGELOG.md` and its version. Merge it with squash, and the next run
+  (`mise run //release:publish`) creates a GitHub release `<app>-<version>`,
+  and so its tag, with the changelog section as its notes. It calls GitHub's
+  API itself, and creates any release a failed run missed.
+- An app's version is its manifest's own version field: `version` in
+  `pyproject.toml`'s `[project]` or `Cargo.toml`'s `[package]` (not
+  `version.workspace`), or `package.json`'s `version`. The release pull
+  request also updates the app's entry in `uv.lock` or `Cargo.lock`. An app
+  with no manifest (Go modules, app groups) records it in `.release-version`.
+  Only a version a merged release pull request set is released, matched by
+  its title, so a manifest's version before the first release isn't one.
 - `feat`, `fix`, `perf` and `revert` commits release an app; other types
   don't. An app's release covers its own directory and every project it
   depends on in mise's project graph, so the edges in
@@ -203,9 +212,10 @@ merging its pull request, whenever suits it: the others wait.
   `RELEASE_APP_CLIENT_ID` variable and `RELEASE_APP_PRIVATE_KEY` secret). Only
   `main` may use that environment, and each job revokes its token when done.
 - A release pull request in the merge queue is left alone until it merges:
-  updating its branch would take it out of the queue. Tags go on the commit
-  that recorded the version, so later commits in the same merge group stay
-  out of the release.
+  updating its branch would take it out of the queue
+  (`mise run //release:plan --skip-queued`). Releases go on the commit that
+  recorded the version, so later commits in the same merge group stay out of
+  the release.
 - In the merge queue, CI's `release` job fails a group whose release pull
   request missed a change merged ahead of it (`mise run //release:check`), so
   a release never ships code its changelog doesn't list. The queue drops the

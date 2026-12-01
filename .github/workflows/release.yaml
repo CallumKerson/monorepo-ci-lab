@@ -4,12 +4,15 @@
 # released when its own pull request is merged, at whatever pace suits it.
 #
 # On every push to main:
-# - plan: tag each version a merged release pull request recorded (the
-#   package's .release-version), at the commit that recorded it, and push the
-#   tags; then list the packages with unreleased changes.
-# - pull-request: per package, open or update `chore(release): <name>` on
-#   branch release/<name>, with its changelog and .release-version. Merge it
-#   (through the merge queue, if there is one), and the next run tags it.
+# - plan: publish each version a merged release pull request recorded (in
+#   the package's manifest, or .release-version without one) as a GitHub
+#   release, which creates its tag, at the commit that merged it, with its
+#   changelog section as the notes; then list the packages with unreleased
+#   changes. release.py does both through GitHub's API.
+# - pull-request: per package, open or update `chore(release): <name>
+#   <version>` on branch release/<name>, with its changelog and version. Merge
+#   it (through the merge queue, if there is one), and the next run publishes
+#   it.
 #
 # Also when the merge queue drops a release pull request: CI's release check
 # fails a group whose release pull request missed a change merged ahead of
@@ -79,13 +82,13 @@ jobs:
         with:
           ref: ${{ github.event.repository.default_branch }} # main, also on workflow_dispatch
           fetch-depth: 0 # git-cliff reads the whole history and every tag
-          persist-credentials: false # pushes use the app's token
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
           version: ${{ env.MISE_VERSION }}
           monorepo: false # `mise run //release:...` installs git-cliff and Python
-          cache_key_prefix: mise-v6-release
-          cache_save_post: true
+          # This job publishes tags and GitHub releases, so it installs its
+          # tools fresh rather than trust a cache another run wrote.
+          cache: false
       - name: Get a token for the release app
         id: app
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
@@ -94,42 +97,17 @@ jobs:
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
           permission-contents: write
           permission-pull-requests: write
-      - name: Tag merged releases
+      # Creates a GitHub release, and so its tag, for every merged release
+      # that has none, at the commit its pull request merged as.
+      - name: Publish merged releases
         env:
-          TOKEN: ${{ steps.app.outputs.token }}
-          REPO: ${{ github.repository }}
-        run: |
-          mise run -q //release:tag
-          git push --tags "https://x-access-token:$TOKEN@github.com/$REPO.git"
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: mise run -q //release:publish
       - name: List packages with changes to release
         id: plan
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
-          OWNER: ${{ github.repository_owner }}
-          NAME: ${{ github.event.repository.name }}
-          # Forced colour makes `gh --jq` wrap its JSON in escape codes,
-          # which jq --argjson rejects.
-          CLICOLOR_FORCE: "0"
-        # A release pull request in the merge queue is left alone: pushing to
-        # its branch would take it out of the queue. Changes after it go into
-        # the package's next release pull request, once it merges.
-        run: |
-          releases=$(mise run -q //release:plan)
-          # $owner and $name are GraphQL variables, not shell ones.
-          # shellcheck disable=SC2016
-          queued=$(gh api graphql -F owner="$OWNER" -F name="$NAME" -f query='
-            query($owner: String!, $name: String!) {
-              repository(owner: $owner, name: $name) {
-                pullRequests(states: OPEN, first: 100) {
-                  nodes { headRefName isInMergeQueue }
-                }
-              }
-            }' --jq '[.data.repository.pullRequests.nodes[] | select(.isInMergeQueue) | .headRefName]')
-          echo "In the merge queue: $queued"
-          releases=$(jq -c --argjson queued "$queued" \
-            'map(select(("release/" + .package) as $branch | $queued | index($branch) | not))' \
-            <<< "$releases")
-          echo "releases=$releases" >> "$GITHUB_OUTPUT"
+        run: echo "releases=$(mise run -q //release:plan --skip-queued)" >> "$GITHUB_OUTPUT"
 
   pull-request:
     needs: plan
