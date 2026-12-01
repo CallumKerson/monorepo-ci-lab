@@ -195,12 +195,14 @@ release-please's separate pull requests, from
 `.github/workflows/release.yaml` and `release/release.py`. Release an app by
 merging its pull request, whenever suits it: the others wait.
 
-- Each push to `main` opens or updates `chore(release): <app> <version>` on
+- Each push to `main` opens or updates `chore(release): <app> v<version>` on
   branch `release/<app>` for every app with unreleased changes. It updates the
-  app's `CHANGELOG.md` and its version. Merge it with squash, and the next run
+  app's `CHANGELOG.md`, in a section headed `<app> v<version>` with the
+  version linked to its release, and its version; the pull request's
+  description is that section's body. Merge it with squash, and the next run
   (`mise run //release:publish`) creates a GitHub release titled
-  `<app> v<version>`, and so its tag `<app>-v<version>`, with the changelog
-  section as its notes under a `` # `<app>` v<version> `` heading. It calls GitHub's
+  `<app> v<version>`, and so its tag `<app>-v<version>`, with the same body as
+  its notes. The link works once the release exists. It calls GitHub's
   API itself, and creates any release a failed run missed.
 - An app's version is its manifest's own version field: `version` in
   `pyproject.toml`'s `[project]` or `Cargo.toml`'s `[package]` (not

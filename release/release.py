@@ -14,15 +14,17 @@ packages.toml names the projects released on their own. A package's release
 covers commits under its root and under the roots of every project it depends
 on in mise's project graph (`mise tasks graph --json`), so a library change
 releases the apps that use it. Tags are `<name>-v<version>`, and each release
-is titled `<name> v<version>`, with its notes under a `` # `<name>` v<version> ``
-heading. Tags from before the `v` (`<name>-<version>`) still count as releases.
+is titled `<name> v<version>`; its notes are its changelog section's body, as
+is its release pull request's description. Each changelog section is headed
+`## <name> [v<version>](<release URL>) (<date>)`. Tags and pull request titles
+from before the `v` (`<name>-<version>`) still count as releases.
 
 Each package records its version in its manifest's own version field
 (pyproject.toml, Cargo.toml or package.json), also updating the version that
 uv.lock or Cargo.lock records for it. A package with no manifest (Go modules,
 app groups) uses a `.release-version` file in its root instead. `prepare`
 writes the version in the package's release pull request, titled
-`chore(release): <name> <version>`. After the merge, `publish` creates a
+`chore(release): <name> v<version>`. After the merge, `publish` creates a
 GitHub release for the commit that pull request merged as, and GitHub creates
 its tag, so the release is the version the pull request showed, not one
 worked out again. A manifest's version from before any release has no such
@@ -37,7 +39,8 @@ the pull request and the release workflow refreshes it.
 
 `publish` and `plan --skip-queued` call GitHub's API with the token in
 GH_TOKEN, for the repository in GITHUB_REPOSITORY (`owner/name`, as Actions
-sets it).
+sets it). `prepare` links the release from the changelog with it too, or with
+the `origin` remote's repository when it isn't set.
 """
 
 import json
@@ -183,7 +186,8 @@ def include_args(roots: Iterable[str]) -> list[str]:
     return [arg for path in paths for arg in ("--include-path", path)]
 
 
-def cliff(name: str, roots: list[str], *args: str) -> str:
+def cliff(name: str, roots: list[str], *args: str, heading: str = "") -> str:
+    """Run git-cliff on the package; `heading` heads the section it writes."""
     return run(
         "git-cliff",
         "--config",
@@ -192,9 +196,25 @@ def cliff(name: str, roots: list[str], *args: str) -> str:
         f"^{re.escape(name)}-v?[0-9]",
         *include_args(roots),
         *args,
-        # A package's first version must match its tag pattern too.
-        env={"GIT_CLIFF__BUMP__INITIAL_TAG": tag(name, "0.1.0")},
+        env={
+            # A package's first version must match its tag pattern too.
+            "GIT_CLIFF__BUMP__INITIAL_TAG": tag(name, "0.1.0"),
+            "RELEASE_HEADING": heading,
+        },
     )
+
+
+def repository() -> str:
+    """`owner/name` on GitHub: GITHUB_REPOSITORY, or the `origin` remote's."""
+    if repo := os.environ.get("GITHUB_REPOSITORY"):
+        return repo
+    url = run("git", "remote", "get-url", "origin").strip()
+    return re.sub(r"^.*github\.com[:/]|\.git$", "", url)
+
+
+def release_heading(name: str, version: str) -> str:
+    url = f"https://github.com/{repository()}/releases/tag/{tag(name, version)}"
+    return f"{name} [v{version}]({url})"
 
 
 def has_unreleased_commits(name: str, roots: list[str]) -> bool:
@@ -220,23 +240,39 @@ def plan(roots: Mapping[str, list[str]]) -> dict[str, str]:
 
 
 def prepare(name: str, roots: list[str], root: str) -> str:
-    """Write one package's next changelog section and version; return the notes."""
+    """Write one package's next changelog section and version; return the notes.
+
+    The notes are the section's body: the release pull request's title names
+    the package and version already.
+    """
     if not has_unreleased_commits(name, roots):
         return ""
     version = next_version(name, roots)
-    tag_name = tag(name, version)
     changelog = Path(root) / "CHANGELOG.md"
     write = "--prepend" if changelog.exists() else "--output"
-    cliff(name, roots, "--unreleased", "--tag", tag_name, write, str(changelog))
+    cliff(
+        name,
+        roots,
+        "--unreleased",
+        "--tag",
+        tag(name, version),
+        write,
+        str(changelog),
+        heading=release_heading(name, version),
+    )
     # git-cliff ends the file with a blank line, which hk's end-of-file check fails.
     changelog.write_text(changelog.read_text().rstrip("\n") + "\n")
     write_version(root, version)
-    return cliff(name, roots, "--unreleased", "--tag", tag_name, "--strip", "all")
+    return release_notes(root, name, version)
 
 
 def release_commit(name: str, version: str) -> str:
-    """The commit that released `version`, from its release pull request's title."""
-    title = re.sub(r"([.^$*+?()\[\]{}|\\])", r"\\\1", f"chore(release): {name} {version}")
+    """The commit that released `version`, from its release pull request's title.
+
+    Titles took a `v` (`<name> v<version>`) after the first releases.
+    """
+    escaped = (re.escape(part) for part in (name, version))
+    title = r"chore\(release\): {} v?{}".format(*escaped)
     return run("git", "log", "-1", "--format=%H", "-E", f"--grep=^{title}( |$)").strip()
 
 
@@ -258,8 +294,7 @@ def releases(packages: Mapping[str, str]) -> list[dict[str, str]]:
                     "legacy_tag": legacy_tag(name, version),
                     "target": target,
                     "title": f"{name} v{version}",
-                    "notes": f"# `{name}` v{version}\n\n"
-                    + release_notes(packages[name], name, version),
+                    "notes": release_notes(packages[name], name, version),
                 }
             )
     return found
@@ -324,12 +359,16 @@ def queued_branches() -> set[str]:
 
 
 def release_notes(root: str, name: str, version: str) -> str:
-    """The body of `version`'s section in the package's changelog."""
-    headings = (tag(name, version), legacy_tag(name, version))
+    """The body of `version`'s section in the package's changelog.
+
+    Sections are headed `<name> [v<version>](...)`, or by the tag before
+    headings linked the release.
+    """
+    tags = (tag(name, version), legacy_tag(name, version))
     changelog = (Path(root) / "CHANGELOG.md").read_text()
     for section in re.split(r"^## ", changelog, flags=re.MULTILINE)[1:]:
         heading, _, body = section.partition("\n")
-        if heading.split(" ")[0] in headings:
+        if heading.startswith(f"{name} [v{version}]") or heading.split(" ")[0] in tags:
             return body.strip() + "\n"
     sys.exit(f"{name} {version} has no section in {name}'s changelog")
 
