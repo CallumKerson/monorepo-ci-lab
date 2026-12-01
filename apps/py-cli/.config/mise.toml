@@ -6,6 +6,9 @@ extends = "py:typecheck"
 [tasks.test]
 extends = "py:test"
 
+[tasks.build]
+extends = "py:build"
+
 # Installs the whole uv workspace before this project's tasks run. Defined per
 # project (not at the root) so only runs that touch Python install it.
 [deps.uv]

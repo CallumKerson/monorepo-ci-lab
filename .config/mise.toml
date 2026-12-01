@@ -298,3 +298,27 @@ depends = [":lint"]
 sources = ["src/**", "Cargo.toml", "@group:rs", "../.config/mise.toml"]
 outputs = ["reports/nextest.junit.xml"]
 cache = { enabled = true }
+
+# --- Release builds -----------------------------------------------------------
+# An app with a `build` task gets its artefacts attached to its GitHub
+# releases: the release workflow checks out the release's tag, runs the task
+# and uploads every file it leaves in the app's dist/ (gitignored). Binaries
+# are named after the platform they run on. Not cached: a release builds
+# from a clean checkout, at a commit CI has already tested.
+[task_templates."go:build"]
+run = """
+rm -rf dist
+go build -trimpath -o "dist/$(basename "$PWD")-$(go env GOOS)-$(go env GOARCH)" .
+"""
+
+[task_templates."rs:build"]
+run = """
+crate=$(sed -n 's/^name = "\\(.*\\)"$/\\1/p' Cargo.toml | head -n 1)
+rm -rf dist && mkdir dist
+cargo build --release --locked
+cp "$CARGO_TARGET_DIR/release/$crate" "dist/$crate-$(rustc -vV | sed -n 's/^host: //p')"
+"""
+
+[task_templates."py:build"]
+# A wheel and a source distribution of this project alone.
+run = "rm -rf dist && uv build --out-dir dist"
