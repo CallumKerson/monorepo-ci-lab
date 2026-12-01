@@ -1,5 +1,12 @@
 # Changelog
 
+## py-lambda [v0.2.0](https://github.com/CallumKerson/monorepo-ci-lab/releases/tag/py-lambda-v0.2.0) (2026-12-01)
+
+### Features
+
+- Use real production dependencies in the Go and Python apps (#131) (d7bbf6d)
+
+
 ## py-lambda-0.1.0 (2026-12-01)
 
 ### Features

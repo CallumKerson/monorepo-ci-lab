@@ -353,7 +353,7 @@ source = { editable = "libs/py-common" }
 
 [[package]]
 name = "py-lambda"
-version = "0.1.0"
+version = "0.2.0"
 source = { editable = "apps/py-lambda" }
 dependencies = [
     { name = "aws-lambda-powertools" },

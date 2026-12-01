@@ -1,6 +1,6 @@
 [project]
 name = "py-lambda"
-version = "0.1.0"
+version = "0.2.0"
 requires-python = ">=3.14"
 dependencies = ["aws-lambda-powertools==3.41.0", "py-common"]
 
