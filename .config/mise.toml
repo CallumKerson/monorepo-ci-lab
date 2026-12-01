@@ -33,6 +33,11 @@ root = "README.md"
 [monorepo.projects."custom:license"]
 root = "LICENSE"
 
+# Renovate's config: no task reads it, and .github/ belongs to no project, so
+# without this a change to it would select every project.
+[monorepo.projects."custom:renovate"]
+root = ".github/renovate.json"
+
 # An app group: one app made of several projects (apps/shop/*), see
 # docs/CONTRIBUTING.md. Declared as a project so its own files (its
 # .config/mise.toml) select only it, not every project, and depending on its
