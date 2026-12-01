@@ -239,7 +239,7 @@ importers:
         specifier: workspace:*
         version: link:../../libs/ts-core
       kleur:
-        specifier: ^4
+        specifier: 4.1.5
         version: 4.1.5
 
   apps/ts-lambda:
@@ -248,7 +248,7 @@ importers:
         specifier: workspace:*
         version: link:../../libs/ts-core
       zod:
-        specifier: ^4.6.7
+        specifier: 4.6.7
         version: 4.6.7
 
   apps/web-ui:

@@ -2,13 +2,13 @@
 name = "py-cli"
 version = "0.1.0"
 requires-python = ">=3.14"
-dependencies = ["click>=8.5", "py-common"]
+dependencies = ["click==8.5.1", "py-common"]
 
 [project.scripts]
 py-cli = "py_cli:main"
 
 [build-system]
-requires = ["uv_build>=0.9,<1"]
+requires = ["uv_build==0.13.9"]
 build-backend = "uv_build"
 
 [tool.uv.sources]

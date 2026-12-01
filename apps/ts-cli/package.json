@@ -9,6 +9,6 @@
   },
   "dependencies": {
     "@mono/ts-core": "workspace:*",
-    "kleur": "^4"
+    "kleur": "4.1.5"
   }
 }
