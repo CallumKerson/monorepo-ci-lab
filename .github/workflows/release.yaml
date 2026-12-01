@@ -10,7 +10,7 @@
 #   changelog section as the notes; then list the packages with unreleased
 #   changes. release.py does both through GitHub's API.
 # - pull-request: per package, open or update `chore(release): <name>
-#   <version>` on branch release/<name>, with its changelog and version. Merge
+#   v<version>` on branch release/<name>, with its changelog and version. Merge
 #   it (through the merge queue, if there is one), and the next run publishes
 #   it.
 # - assets: per release the plan job just published, if its package has a
@@ -162,8 +162,8 @@ jobs:
           token: ${{ steps.app.outputs.token }}
           sign-commits: true # as the app, for "require signed commits" rules
           branch: release/${{ matrix.package }}
-          title: "chore(release): ${{ matrix.package }} ${{ matrix.version }}"
-          commit-message: "chore(release): ${{ matrix.package }} ${{ matrix.version }}"
+          title: "chore(release): ${{ matrix.package }} v${{ matrix.version }}"
+          commit-message: "chore(release): ${{ matrix.package }} v${{ matrix.version }}"
           body-path: ${{ runner.temp }}/release-notes.md
           delete-branch: true
 

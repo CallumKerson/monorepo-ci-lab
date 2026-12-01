@@ -3,7 +3,7 @@
 [changelog]
 header = "# Changelog\n"
 body = """
-{% if version %}## {{ version }} ({{ timestamp | date(format="%Y-%m-%d") }}){% else %}## Unreleased{% endif %}
+{% if version %}{% set heading = get_env(name="RELEASE_HEADING", default="") %}## {% if heading %}{{ heading }}{% else %}{{ version }}{% endif %} ({{ timestamp | date(format="%Y-%m-%d") }}){% else %}## Unreleased{% endif %}
 {% for group, commits in commits | group_by(attribute="group") %}
 ### {{ group | striptags | trim }}
 {% for commit in commits %}

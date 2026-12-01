@@ -1,3 +1,4 @@
+import re
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -56,6 +57,8 @@ def commit(path: str, message: str) -> None:
 def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, list[str]]:
     """A repository with GRAPH's projects; returns each package's roots."""
     monkeypatch.chdir(tmp_path)
+    # The repository the changelog links releases in.
+    monkeypatch.setenv("GITHUB_REPOSITORY", "owner/repo")
     git("init", "-q", "-b", "main")
     git("config", "user.name", "test")
     git("config", "user.email", "test@example.com")
@@ -76,7 +79,7 @@ def prepare_package_on_branch(name: str, roots: list[str], root: str) -> str:
     version = release.recorded_version(root)
     git("add", "-A")
     # The title the release workflow gives the pull request and its commit.
-    git("commit", "-q", "-m", f"chore(release): {name} {version}")
+    git("commit", "-q", "-m", f"chore(release): {name} v{version}")
     git("switch", "-q", "main")
     return notes
 
@@ -128,7 +131,7 @@ def test_changelogs_end_with_one_newline(repo: dict[str, list[str]]) -> None:
     changelog = Path("apps/app/CHANGELOG.md").read_text()
     assert changelog.endswith(")\n") and not changelog.endswith("\n\n")
     # The new section stays apart from the one before it.
-    assert "\n\n## app-v0.1.0" in changelog
+    assert "\n\n## app [v0.1.0]" in changelog
 
 
 def test_a_library_change_releases_only_its_dependents(repo: dict[str, list[str]]) -> None:
@@ -142,7 +145,9 @@ def test_a_library_change_releases_only_its_dependents(repo: dict[str, list[str]
     assert release.plan(repo) == {"app": "0.2.0"}
     notes = release_and_merge(repo, "app")
     assert "Shared helper" in notes
-    assert "## app-v0.2.0" in Path("apps/app/CHANGELOG.md").read_text()
+    url = "https://github.com/owner/repo/releases/tag/app-v0.2.0"
+    assert f"## app [v0.2.0]({url}) (" in Path("apps/app/CHANGELOG.md").read_text()
+    assert notes.startswith("### Features")  # the pull request names the version
     assert release.released_versions(PACKAGES) == {"app": "0.2.0", "other": "0.1.0"}
     assert "app-v0.2.0" in git("tag", "--list").split()
 
@@ -242,7 +247,7 @@ def test_publish_creates_each_missing_release_once(
     [created] = fake_github
     assert created["tag_name"] == "app-v0.1.0"
     assert created["name"] == "app v0.1.0"
-    assert created["body"].startswith("# `app` v0.1.0\n\n### Features")
+    assert created["body"].startswith("### Features")  # the title names the version
     # At the commit the release pull request merged as, not HEAD.
     assert created["target_commitish"] == merged
     assert "First feature" in created["body"]
@@ -371,7 +376,7 @@ def test_release_notes_are_the_changelog_section(repo: dict[str, list[str]]) -> 
 
     notes = release.release_notes("apps/app", "app", "0.1.0")
     assert "First feature" in notes and "Second fix" not in notes
-    assert notes.startswith("### Features")  # the body, without the "## app-v0.1.0" heading
+    assert notes.startswith("### Features")  # the body, without the heading
     assert "Second fix" in release.release_notes("apps/app", "app", "0.1.1")
 
 
@@ -395,9 +400,12 @@ def test_a_release_tagged_before_tags_took_a_v_is_not_published_again(
     commit("apps/app/file", "feat: first feature")
     prepare_on_branch(repo, "app")
     squash_merge("app")
-    # As released before: an old-style tag and changelog heading.
+    # As released before: an old-style title, tag and changelog heading.
+    git("commit", "-q", "--amend", "-m", "chore(release): app 0.1.0 (#1)")
     changelog = Path("apps/app/CHANGELOG.md")
-    changelog.write_text(changelog.read_text().replace("## app-v0.1.0", "## app-0.1.0"))
+    old = re.sub(r"^## app \[v0\.1\.0\]\(\S+\)", "## app-0.1.0", changelog.read_text(), flags=re.M)
+    changelog.write_text(old)
+    assert [r["tag"] for r in release.releases(PACKAGES)] == ["app-v0.1.0"]
     fake_github.append({"tag_name": "app-0.1.0"})
     git("tag", "app-0.1.0")
 
