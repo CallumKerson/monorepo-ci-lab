@@ -1,0 +1,35 @@
+# git-cliff's changelog and version rules for release.py, which adds each
+# package's paths and tag pattern on the command line.
+[changelog]
+header = "# Changelog\n"
+body = """
+{% if version %}## {{ version }} ({{ timestamp | date(format="%Y-%m-%d") }}){% else %}## Unreleased{% endif %}
+{% for group, commits in commits | group_by(attribute="group") %}
+### {{ group | striptags | trim }}
+{% for commit in commits %}
+- {% if commit.scope %}**{{ commit.scope }}:** {% endif %}{% if commit.breaking %}[**breaking**] {% endif %}{{ commit.message | upper_first }} ({{ commit.id | truncate(length=7, end="") }})\
+{% endfor %}
+{% endfor %}
+"""
+trim = false
+
+[git]
+conventional_commits = true
+filter_unconventional = true
+# Only these types release a package; the rest (chore, build, ci, docs, test,
+# refactor, style) don't.
+filter_commits = true
+commit_parsers = [
+  { message = "^chore\\(release\\)", skip = true },
+  { message = "^feat", group = "<!-- 0 -->Features" },
+  { message = "^fix", group = "<!-- 1 -->Bug Fixes" },
+  { message = "^perf", group = "<!-- 2 -->Performance" },
+  { message = "^revert", group = "<!-- 3 -->Reverts" },
+]
+sort_commits = "oldest"
+
+[bump]
+features_always_bump_minor = true
+# On 0.x a breaking change bumps the minor version, as release-please does.
+breaking_always_bump_major = false
+initial_tag = "0.1.0"

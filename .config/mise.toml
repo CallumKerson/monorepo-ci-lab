@@ -6,7 +6,7 @@ monorepo_root = true
 # Every directory that has its own .config/mise.toml. Globs are one level deep.
 # An app group's components are one level further down. `[!.]*`, not `*`:
 # `*` also matches the group's own .config directory and makes it a project.
-config_roots = ["libs/*", "apps/*", "apps/shop/[!.]*", "infra/*", "scripts"]
+config_roots = ["libs/*", "apps/*", "apps/shop/[!.]*", "infra/*", "scripts", "release"]
 
 # --- Edges the workspace manifests cannot see -------------------------------
 # Go: mise does not read go.mod `require`, so declare Go edges here.
@@ -91,6 +91,11 @@ depends_add = ["custom:toolset-rust"]
 # CI glue (scenario harness, CI planner) with its own unit tests.
 [monorepo.projects."custom:scripts"]
 root = "scripts"
+depends_add = ["custom:toolset-python"]
+
+# Release tooling (release/release.py), tested with the Python toolset.
+[monorepo.projects."custom:release"]
+root = "release"
 depends_add = ["custom:toolset-python"]
 
 # Language toolchains live in toolsets/, included by each project, so

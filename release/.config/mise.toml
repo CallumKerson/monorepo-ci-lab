@@ -1,0 +1,31 @@
+include = ["../../toolsets/python.toml"]
+
+# Releases through a release pull request per package; see release.py and
+# .github/workflows/release.yaml.
+
+[tools]
+git-cliff = "2.14.2"
+
+[tasks.plan]
+description = "Show the packages the next release would bump"
+run = "uv run --no-project release.py plan"
+
+[tasks.prepare]
+description = "Write one package's next changelog section and version"
+run = "uv run --no-project release.py prepare"
+
+[tasks.tag]
+description = "Tag recorded versions that have no tag yet, at their release commits"
+run = "uv run --no-project release.py tag"
+
+[tasks.check]
+description = "Fail if a release since the given base missed changes (the merge queue's check)"
+run = "uv run --no-project release.py check"
+
+[tasks.test]
+description = "Tests for release.py, against git-cliff in throwaway repositories"
+run = "uv run --no-project --with pytest==9.* pytest -q --junit-xml=reports/pytest.junit.xml tests"
+env = { PYTHONPATH = "." }
+sources = ["*.py", "tests/**/*.py", "cliff.toml", ".config/mise.toml", "../toolsets/python.toml"]
+outputs = ["reports/pytest.junit.xml"]
+cache = { enabled = true }

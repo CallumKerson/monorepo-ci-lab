@@ -175,3 +175,38 @@ libraries in `libs/` like any other project. The group adds:
   the group's config reruns its components. mise's cache key includes only
   the config file that defines a task, so without it a component would
   restore results from before a change to the group's `[env]`.
+
+## Releases
+
+Each app (and `infra/pulumi-py`) has its own release pull request, as with
+release-please's separate pull requests, from
+`.github/workflows/release.yaml` and `release/release.py`. Release an app by
+merging its pull request, whenever suits it: the others wait.
+
+- Each push to `main` opens or updates `chore(release): <app> <version>` on
+  branch `release/<app>` for every app with unreleased changes. It updates the
+  app's `CHANGELOG.md` and `.release-version`. Merge it with squash, and the
+  next run tags `<app>-<version>`.
+- `feat`, `fix`, `perf` and `revert` commits release an app; other types
+  don't. An app's release covers its own directory and every project it
+  depends on in mise's project graph, so the edges in
+  [Keep `--affected` correct](#keep---affected-correct) also decide releases:
+  a fix in `libs/ts-core` updates the release pull request of every app that
+  uses it.
+- To release a new app, add it to `release/packages.toml`. Its libraries need
+  no entry.
+- `mise run //release:plan` lists the apps with changes to release.
+- The workflow acts as a GitHub App, so release pull requests start CI and
+  can pass required checks, and its commits are signed.
+  `actions/create-github-app-token` mints a token from the app's client ID and
+  private key, which live in the `release` environment (the
+  `RELEASE_APP_CLIENT_ID` variable and `RELEASE_APP_PRIVATE_KEY` secret). Only
+  `main` may use that environment, and each job revokes its token when done.
+- A release pull request in the merge queue is left alone until it merges:
+  updating its branch would take it out of the queue. Tags go on the commit
+  that recorded the version, so later commits in the same merge group stay
+  out of the release.
+- In the merge queue, CI's `release` job fails a group whose release pull
+  request missed a change merged ahead of it (`mise run //release:check`), so
+  a release never ships code its changelog doesn't list. The queue drops the
+  pull request, the release workflow refreshes it, and it can be queued again.
