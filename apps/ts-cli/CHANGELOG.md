@@ -1,5 +1,12 @@
 # Changelog
 
+## ts-cli [v0.2.0](https://github.com/CallumKerson/monorepo-ci-lab/releases/tag/ts-cli-v0.2.0) (2026-12-01)
+
+### Features
+
+- **pages-site:** Add a GitHub Pages site, deployed on release (#129) (35ce140)
+
+
 ## ts-cli-0.1.0 (2026-12-01)
 
 ### Features
