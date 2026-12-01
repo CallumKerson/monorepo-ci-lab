@@ -1,5 +1,12 @@
 # Changelog
 
+## ts-lambda [v0.2.0](https://github.com/CallumKerson/monorepo-ci-lab/releases/tag/ts-lambda-v0.2.0) (2026-12-01)
+
+### Features
+
+- **pages-site:** Add a GitHub Pages site, deployed on release (#129) (35ce140)
+
+
 ## ts-lambda-0.1.0 (2026-12-01)
 
 ### Features
