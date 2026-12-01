@@ -11,6 +11,11 @@
       "matchManagers": ["gomod"],
       "matchPackageNames": ["github.com/CallumKerson/monorepo-ci-lab/**"],
       "enabled": false
+    },
+    {
+      "description": "Language floors (go.mod's go directive, requires-python) are minimums, not dependencies: toolsets/ pins the toolchains, and a go directive above go.work's breaks the workspace",
+      "matchDepTypes": ["golang", "requires-python"],
+      "enabled": false
     }
   ]
 }
