@@ -1,11 +1,13 @@
 """Release the monorepo's apps with git-cliff, one release pull request each.
 
-    release.py plan          print the packages with changes to release, as JSON
-    release.py prepare NAME  write NAME's changelog and version, print the notes
-    release.py tag           tag every recorded version that has no tag yet
-    release.py releases      print the tags of each package's current release
-    release.py notes TAG     print TAG's section of its package's changelog
-    release.py check BASE    fail if a release since BASE missed changes
+    release.py plan [--skip-queued]  print the packages with changes to release,
+                                     as JSON (skipping any whose release pull
+                                     request is in the merge queue)
+    release.py prepare NAME          write NAME's changelog and version, print
+                                     the notes
+    release.py publish               create a GitHub release for each merged
+                                     release that has none
+    release.py check BASE            fail if a release since BASE missed changes
 
 packages.toml names the projects released on their own. A package's release
 covers commits under its root and under the roots of every project it depends
@@ -17,17 +19,22 @@ Each package records its version in its manifest's own version field
 uv.lock or Cargo.lock records for it. A package with no manifest (Go modules,
 app groups) uses a `.release-version` file in its root instead. `prepare`
 writes the version in the package's release pull request, titled
-`chore(release): <name> <version>`, and `tag` tags the commit that pull request
-merged as, so the tag is the version the pull request showed, not one worked
-out again. A manifest's version from before any release has no such commit, so
-it isn't tagged. Each package's files are its own, so the release pull
-requests don't conflict and each package is released whenever its pull
-request is merged (the lockfile lines differ too).
+`chore(release): <name> <version>`. After the merge, `publish` creates a
+GitHub release for the commit that pull request merged as, and GitHub creates
+its tag, so the release is the version the pull request showed, not one
+worked out again. A manifest's version from before any release has no such
+commit, so it isn't released. Each package's files are its own, so the
+release pull requests don't conflict and each package is released whenever
+its pull request is merged (the lockfile lines differ too).
 
 A release pull request in the merge queue can go stale: a change that merges
 ahead of it would ship in its release without being in its changelog. `check`
 runs in the merge queue and fails the group in that case, so the queue drops
 the pull request and the release workflow refreshes it.
+
+`publish` and `plan --skip-queued` call GitHub's API with the token in
+GH_TOKEN, for the repository in GITHUB_REPOSITORY (`owner/name`, as Actions
+sets it).
 """
 
 import json
@@ -36,8 +43,11 @@ import re
 import subprocess
 import sys
 import tomllib
+import urllib.error
+import urllib.request
 from collections.abc import Iterable, Mapping
 from pathlib import Path
+from typing import Any
 
 HERE = Path(__file__).resolve().parent
 PACKAGES = HERE / "packages.toml"
@@ -53,6 +63,25 @@ def run(*args: str, env: Mapping[str, str] | None = None) -> str:
     return subprocess.run(
         args, check=True, capture_output=True, text=True, env={**os.environ, **(env or {})}
     ).stdout
+
+
+def github(path: str, body: Mapping[str, Any] | None = None) -> Any:
+    """Call GitHub's API: GET, or POST with `body`. None when it answers 404."""
+    request = urllib.request.Request(
+        os.environ.get("GITHUB_API_URL", "https://api.github.com") + path,
+        data=None if body is None else json.dumps(body).encode(),
+        headers={
+            "Authorization": f"Bearer {os.environ['GH_TOKEN']}",
+            "Accept": "application/vnd.github+json",
+        },
+    )
+    try:
+        with urllib.request.urlopen(request) as response:
+            return json.load(response)
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            return None
+        raise
 
 
 def load_packages() -> dict[str, str]:
@@ -193,39 +222,63 @@ def prepare(name: str, roots: list[str], root: str) -> str:
     return cliff(name, roots, "--unreleased", "--tag", tag, "--strip", "all")
 
 
-def missing_tags(versions: Mapping[str, str], existing: Iterable[str]) -> list[str]:
-    tags = {f"{name}-{version}" for name, version in versions.items()}
-    return sorted(tags - set(existing))
-
-
 def release_commit(name: str, version: str) -> str:
     """The commit that released `version`, from its release pull request's title."""
     title = re.sub(r"([.^$*+?()\[\]{}|\\])", r"\\\1", f"chore(release): {name} {version}")
     return run("git", "log", "-1", "--format=%H", "-E", f"--grep=^{title}( |$)").strip()
 
 
-def tag(packages: Mapping[str, str]) -> list[str]:
-    """Tag each recorded version that has no tag, at the commit that recorded it.
+def releases(packages: Mapping[str, str]) -> list[dict[str, str]]:
+    """Each package's recorded version that a release pull request merged.
 
-    Not at HEAD: a merge queue can land a release with later commits in one
-    push, and a run can start a few pushes late, so HEAD may hold changes
-    the release pull request didn't include.
+    Its target is the commit that pull request merged as, not HEAD: a merge
+    queue can land a release with later commits in one push, and a run can
+    start a few pushes late, so HEAD may hold changes the release didn't
+    include.
     """
-    versions = released_versions(packages)
-    names = {f"{name}-{version}": name for name, version in versions.items()}
+    found = []
+    for name, version in released_versions(packages).items():
+        if target := release_commit(name, version):
+            tag_name = f"{name}-{version}"
+            notes = release_notes(packages, tag_name)
+            found.append({"tag": tag_name, "target": target, "notes": notes})
+    return found
+
+
+def publish(packages: Mapping[str, str]) -> list[str]:
+    """Create a GitHub release, and so its tag, for each release that has none.
+
+    Every merged release, not only the latest, so one a failed run missed is
+    made by the next. Fetches the tags after, so git-cliff sees them.
+    """
+    repo = os.environ["GITHUB_REPOSITORY"]
     created = []
-    for tag_name in missing_tags(versions, run("git", "tag", "--list").split()):
-        name = names[tag_name]
-        if commit := release_commit(name, versions[name]):
-            run("git", "tag", tag_name, commit)
-            created.append(tag_name)
+    for release in releases(packages):
+        if github(f"/repos/{repo}/releases/tags/{release['tag']}") is None:
+            body = {
+                "tag_name": release["tag"],
+                "target_commitish": release["target"],
+                "name": release["tag"],
+                "body": release["notes"],
+            }
+            github(f"/repos/{repo}/releases", body)
+            created.append(release["tag"])
+    if created:
+        run("git", "fetch", "--quiet", "--tags")
     return created
 
 
-def current_releases(packages: Mapping[str, str]) -> list[str]:
-    """The tag of each package's recorded version, for those tagged."""
-    tags = {f"{name}-{version}" for name, version in released_versions(packages).items()}
-    return sorted(tags & set(run("git", "tag", "--list").split()))
+def queued_branches() -> set[str]:
+    """Branches of open pull requests that are in the merge queue."""
+    owner, name = os.environ["GITHUB_REPOSITORY"].split("/")
+    query = """query($owner: String!, $name: String!) {
+      repository(owner: $owner, name: $name) {
+        pullRequests(states: OPEN, first: 100) { nodes { headRefName isInMergeQueue } }
+      }
+    }"""
+    data = github("/graphql", {"query": query, "variables": {"owner": owner, "name": name}})
+    nodes = data["data"]["repository"]["pullRequests"]["nodes"]
+    return {node["headRefName"] for node in nodes if node["isInMergeQueue"]}
 
 
 def release_notes(packages: Mapping[str, str], tag_name: str) -> str:
@@ -290,15 +343,16 @@ def main() -> None:
     os.chdir(run("git", "rev-parse", "--show-toplevel").strip())
     command, *args = sys.argv[1:] or [""]
     packages = load_packages()
-    if command == "tag" and not args:
-        print("\n".join(tag(packages)))
-    elif command == "releases" and not args:
-        print("\n".join(current_releases(packages)))
-    elif command == "notes" and len(args) == 1:
-        print(release_notes(packages, args[0]), end="")
-    elif command == "plan" and not args:
-        releases = plan(package_roots(project_graph(), packages))
-        print(json.dumps([{"package": n, "version": v} for n, v in releases.items()]))
+    if command == "publish" and not args:
+        print("\n".join(publish(packages)))
+    elif command == "plan" and args in ([], ["--skip-queued"]):
+        # A release pull request in the merge queue is left alone: pushing to
+        # its branch would take it out of the queue. Changes after it go into
+        # the package's next release pull request, once it merges.
+        queued = queued_branches() if args else set()
+        roots = package_roots(project_graph(), packages)
+        pending = {n: roots[n] for n in roots if f"release/{n}" not in queued}
+        print(json.dumps([{"package": n, "version": v} for n, v in plan(pending).items()]))
     elif command == "prepare" and len(args) == 1 and args[0] in packages:
         name = args[0]
         roots = package_roots(project_graph(), {name: packages[name]})[name]

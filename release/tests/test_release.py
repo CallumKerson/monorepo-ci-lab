@@ -34,11 +34,6 @@ def test_include_args_match_a_root_file_and_a_root_directory() -> None:
     ]
 
 
-def test_missing_tags_skips_existing_ones() -> None:
-    versions = {"app": "0.2.0", "other": "0.1.0"}
-    assert release.missing_tags(versions, ["other-0.1.0", "app-0.1.0"]) == ["app-0.2.0"]
-
-
 def git(*args: str) -> str:
     return subprocess.run(
         ["git", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", *args],
@@ -95,9 +90,18 @@ def squash_merge(name: str) -> None:
     git("branch", "-q", "-D", f"release/{name}")  # as GitHub does on merge
 
 
+def tag_releases(packages: dict[str, str] = PACKAGES) -> list[str]:
+    """Tag each release that has no tag, as publishing it on GitHub does."""
+    existing = set(git("tag", "--list").split())
+    new = [r for r in release.releases(packages) if r["tag"] not in existing]
+    for r in new:
+        git("tag", r["tag"], r["target"])
+    return [r["tag"] for r in new]
+
+
 def merge(name: str) -> None:
     squash_merge(name)
-    release.tag(PACKAGES)
+    tag_releases()
 
 
 def release_and_merge(repo: dict[str, list[str]], name: str) -> str:
@@ -195,24 +199,51 @@ def test_a_breaking_change_on_0x_bumps_the_minor_version(repo: dict[str, list[st
     assert release.plan(repo) == {"app": "0.2.0"}
 
 
-def test_tag_is_idempotent(repo: dict[str, list[str]]) -> None:
-    commit("apps/app/file", "feat: first feature")
-    release_and_merge(repo, "app")
+@pytest.fixture
+def fake_github(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> list[dict[str, Any]]:
+    """Stand in for GitHub's API; returns the releases created.
 
-    assert release.tag(PACKAGES) == []
-    assert release.plan(repo) == {}
+    Creating a release tags its target, as GitHub does. The repository gets a
+    remote, so publish can fetch tags.
+    """
+    created: list[dict[str, Any]] = []
+
+    def github(path: str, body: dict[str, Any] | None = None) -> Any:
+        if body is None:  # GET /repos/owner/repo/releases/tags/TAG
+            tag_name = path.rsplit("/", 1)[1]
+            return next((r for r in created if r["tag_name"] == tag_name), None)
+        assert path == "/repos/owner/repo/releases"
+        created.append(body)
+        git("tag", body["tag_name"], body["target_commitish"])
+        return body
+
+    monkeypatch.setattr(release, "github", github)
+    monkeypatch.setenv("GITHUB_REPOSITORY", "owner/repo")
+    remote = tmp_path_factory.mktemp("remote")
+    git("init", "-q", "--bare", str(remote))
+    git("remote", "add", "origin", str(remote))
+    return created
 
 
-def test_a_late_tag_marks_the_release_commit_not_head(repo: dict[str, list[str]]) -> None:
+def test_publish_creates_each_missing_release_once(
+    repo: dict[str, list[str]], fake_github: list[dict[str, Any]]
+) -> None:
     commit("apps/app/file", "feat: first feature")
     prepare_on_branch(repo, "app")
     squash_merge("app")
-    released = git("log", "-1", "--format=%H", "--", "apps/app/.release-version").strip()
+    merged = head()
     commit("apps/app/file", "fix: landed before the release run")
 
-    release.tag(PACKAGES)
+    assert release.publish(PACKAGES) == ["app-0.1.0"]
+    assert release.publish(PACKAGES) == []  # already released
 
-    assert git("rev-list", "-n", "1", "app-0.1.0").strip() == released
+    [created] = fake_github
+    assert created["name"] == created["tag_name"] == "app-0.1.0"
+    # At the commit the release pull request merged as, not HEAD.
+    assert created["target_commitish"] == merged
+    assert "First feature" in created["body"]
     assert release.plan(repo) == {"app": "0.1.1"}
 
 
@@ -303,7 +334,7 @@ def test_a_package_with_a_manifest_records_its_version_there(
     packages = {"pkg": "apps/pkg"}
 
     # The manifest's version before any release is not a release to tag.
-    assert release.tag(packages) == []
+    assert release.releases(packages) == []
 
     prepare_package_on_branch("pkg", ["apps/pkg"], "apps/pkg")
     git("switch", "-q", "release/pkg")
@@ -318,7 +349,7 @@ def test_a_package_with_a_manifest_records_its_version_there(
     git("switch", "-q", "main")
 
     squash_merge("pkg")
-    assert release.tag(packages) == ["pkg-0.1.0"]
+    assert tag_releases(packages) == ["pkg-0.1.0"]
     assert release.plan({"pkg": ["apps/pkg"]}) == {}
 
 
@@ -342,11 +373,15 @@ def test_release_notes_are_the_changelog_section(repo: dict[str, list[str]]) -> 
     assert "Second fix" in release.release_notes(PACKAGES, "app-0.1.1")
 
 
-def test_current_releases_are_the_tagged_recorded_versions(repo: dict[str, list[str]]) -> None:
+def test_releases_are_the_versions_release_pull_requests_merged(
+    repo: dict[str, list[str]],
+) -> None:
     commit("apps/app/file", "feat: first feature")
     commit("apps/other/file", "fix: first fix")
-    release_and_merge(repo, "app")
+    prepare_on_branch(repo, "app")  # not merged yet
     prepare_on_branch(repo, "other")
-    squash_merge("other")  # merged, but the release run hasn't tagged it yet
+    squash_merge("other")
 
-    assert release.current_releases(PACKAGES) == ["app-0.1.0"]
+    found = release.releases(PACKAGES)
+    assert [(r["tag"], r["target"]) for r in found] == [("other-0.1.0", head())]
+    assert "First fix" in found[0]["notes"]

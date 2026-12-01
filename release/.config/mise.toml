@@ -14,17 +14,9 @@ run = "uv run --no-project release.py plan"
 description = "Write one package's next changelog section and version"
 run = "uv run --no-project release.py prepare"
 
-[tasks.tag]
-description = "Tag recorded versions that have no tag yet, at their release commits"
-run = "uv run --no-project release.py tag"
-
-[tasks.releases]
-description = "List the tag of each package's current release"
-run = "uv run --no-project release.py releases"
-
-[tasks.notes]
-description = "Print a release tag's changelog section, for its GitHub release"
-run = "uv run --no-project release.py notes"
+[tasks.publish]
+description = "Create a GitHub release for each merged release that has none (needs GH_TOKEN and GITHUB_REPOSITORY)"
+run = "uv run --no-project release.py publish"
 
 [tasks.check]
 description = "Fail if a release since the given base missed changes (the merge queue's check)"
