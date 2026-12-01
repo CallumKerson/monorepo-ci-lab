@@ -80,9 +80,15 @@ def prepare_on_branch(repo: dict[str, list[str]], name: str) -> str:
     return notes
 
 
-def merge(name: str) -> None:
-    git("merge", "-q", "--no-edit", f"release/{name}")
+def squash_merge(name: str) -> None:
+    """Merge a release branch as GitHub and the merge queue do: one new commit on main."""
+    git("merge", "-q", "--squash", f"release/{name}")
+    git("commit", "-q", "-m", f"chore(release): {name}")
     git("branch", "-q", "-D", f"release/{name}")  # as GitHub does on merge
+
+
+def merge(name: str) -> None:
+    squash_merge(name)
     release.tag(PACKAGES)
 
 
@@ -173,3 +179,62 @@ def test_tag_is_idempotent(repo: dict[str, list[str]]) -> None:
 
     assert release.tag(PACKAGES) == []
     assert release.plan(repo) == {}
+
+
+def test_a_late_tag_marks_the_release_commit_not_head(repo: dict[str, list[str]]) -> None:
+    commit("apps/app/file", "feat: first feature")
+    prepare_on_branch(repo, "app")
+    squash_merge("app")
+    released = git("log", "-1", "--format=%H", "--", "apps/app/.release-version").strip()
+    commit("apps/app/file", "fix: landed before the release run")
+
+    release.tag(PACKAGES)
+
+    assert git("rev-list", "-n", "1", "app-0.1.0").strip() == released
+    assert release.plan(repo) == {"app": "0.1.1"}
+
+
+def head() -> str:
+    return git("rev-parse", "HEAD").strip()
+
+
+def test_check_passes_a_current_release(repo: dict[str, list[str]]) -> None:
+    commit("apps/app/file", "feat: alpha")
+    prepare_on_branch(repo, "app")
+    base = head()
+
+    squash_merge("app")
+
+    assert release.stale_releases(base, repo, PACKAGES) == []
+    assert git("branch", "--show-current").strip() == "main"
+
+
+def test_check_with_no_release_leaves_head_alone(repo: dict[str, list[str]]) -> None:
+    commit("apps/app/file", "feat: not released yet")
+
+    assert release.stale_releases("HEAD~1", repo, PACKAGES) == []
+    assert git("branch", "--show-current").strip() == "main"
+
+
+def test_check_fails_a_release_a_change_merged_ahead_of(repo: dict[str, list[str]]) -> None:
+    commit("apps/app/file", "feat: alpha")
+    prepare_on_branch(repo, "app")
+    commit("libs/lib/file", "fix(lib): beta")  # merged while the release was queued
+    base = head()
+
+    squash_merge("app")  # the queue builds the release on top of beta
+
+    beta = git("log", "-1", "--format=%h", "--abbrev=7", "--grep=beta").strip()
+    assert release.stale_releases(base, repo, PACKAGES) == [f"app: its changelog misses {beta}"]
+    assert git("branch", "--show-current").strip() == "main"  # back on the branch
+
+
+def test_check_ignores_a_change_queued_behind_the_release(repo: dict[str, list[str]]) -> None:
+    commit("apps/app/file", "feat: alpha")
+    prepare_on_branch(repo, "app")
+    base = head()
+
+    squash_merge("app")
+    commit("apps/app/file", "fix: beta")  # later in the same merge group
+
+    assert release.stale_releases(base, repo, PACKAGES) == []

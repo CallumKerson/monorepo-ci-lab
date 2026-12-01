@@ -5,25 +5,40 @@
 #
 # On every push to main:
 # - plan: tag each version a merged release pull request recorded (the
-#   package's .release-version) and push the tags, then list the packages with
-#   unreleased changes.
+#   package's .release-version), at the commit that recorded it, and push the
+#   tags; then list the packages with unreleased changes.
 # - pull-request: per package, open or update `chore(release): <name>` on
 #   branch release/<name>, with its changelog and .release-version. Merge it
-#   with squash, and the next run tags it.
+#   (through the merge queue, if there is one), and the next run tags it.
 #
-# Tags pushed with GITHUB_TOKEN start no other workflows, so a publish job
-# would follow the tag step here, or the push would need an app token.
+# Also when the merge queue drops a release pull request: CI's release check
+# fails a group whose release pull request missed a change merged ahead of
+# it, and the refresh job starts this workflow on main at once instead of
+# waiting for the next push.
+#
+# Both release jobs act as a GitHub App, not GITHUB_TOKEN: a pull request
+# opened with GITHUB_TOKEN starts no workflows, so its required checks never
+# report and it can't merge; the app can also be allowed past tag and branch
+# rulesets, and signs its commits. actions/create-github-app-token mints the
+# token from the `release` environment, which only main may use, and revokes
+# it when the job ends. The environment has no deployments: it only holds the
+# app's client ID (RELEASE_APP_CLIENT_ID) and private key
+# (RELEASE_APP_PRIVATE_KEY).
 name: Release
 
 on:
   push:
     branches: [main]
+  pull_request:
+    types: [dequeued]
+  workflow_dispatch:
 
 permissions: {}
 
-# One run at a time, so a slow run can't overwrite newer release pull requests.
+# One release run at a time, so a slow run can't overwrite newer release pull
+# requests. The refresh job only starts a run, so it doesn't queue here.
 concurrency:
-  group: release
+  group: ${{ github.event_name == 'pull_request' && github.run_id || 'release' }}
   cancel-in-progress: false
 
 env:
@@ -31,39 +46,98 @@ env:
   CLICOLOR_FORCE: "1"
 
 jobs:
+  refresh:
+    # A pull_request run uses the pull request's merge ref, which the release
+    # environment refuses (and pull_request_target is blocked in public
+    # repositories), so start a run on main instead. Holds no secrets.
+    if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'release/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Start a release run on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          MAIN: ${{ github.event.repository.default_branch }}
+        run: gh workflow run release.yaml --repo "$REPO" --ref "$MAIN"
+
   plan:
+    if: github.event_name != 'pull_request'
+    environment:
+      name: release
+      deployment: false
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      contents: write # push tags
+      contents: read
     outputs:
       releases: ${{ steps.plan.outputs.releases }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.repository.default_branch }} # main, also on workflow_dispatch
           fetch-depth: 0 # git-cliff reads the whole history and every tag
+          persist-credentials: false # pushes use the app's token
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
           version: ${{ env.MISE_VERSION }}
           monorepo: false # `mise run //release:...` installs git-cliff and Python
           cache_key_prefix: mise-v6-release
           cache_save_post: true
+      - name: Get a token for the release app
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
       - name: Tag merged releases
+        env:
+          TOKEN: ${{ steps.app.outputs.token }}
+          REPO: ${{ github.repository }}
         run: |
           mise run -q //release:tag
-          git push --tags
+          git push --tags "https://x-access-token:$TOKEN@github.com/$REPO.git"
       - name: List packages with changes to release
         id: plan
-        run: echo "releases=$(mise run -q //release:plan)" >> "$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          OWNER: ${{ github.repository_owner }}
+          NAME: ${{ github.event.repository.name }}
+        # A release pull request in the merge queue is left alone: pushing to
+        # its branch would take it out of the queue. Changes after it go into
+        # the package's next release pull request, once it merges.
+        run: |
+          releases=$(mise run -q //release:plan)
+          # $owner and $name are GraphQL variables, not shell ones.
+          # shellcheck disable=SC2016
+          queued=$(gh api graphql -F owner="$OWNER" -F name="$NAME" -f query='
+            query($owner: String!, $name: String!) {
+              repository(owner: $owner, name: $name) {
+                pullRequests(states: OPEN, first: 100) {
+                  nodes { headRefName isInMergeQueue }
+                }
+              }
+            }' --jq '[.data.repository.pullRequests.nodes[] | select(.isInMergeQueue) | .headRefName]')
+          echo "In the merge queue: $queued"
+          releases=$(jq -c --argjson queued "$queued" \
+            'map(select(("release/" + .package) as $branch | $queued | index($branch) | not))' \
+            <<< "$releases")
+          echo "releases=$releases" >> "$GITHUB_OUTPUT"
 
   pull-request:
     needs: plan
+    environment:
+      name: release
+      deployment: false
     if: needs.plan.outputs.releases != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      contents: write # push the release branch
-      pull-requests: write # open the release pull request
+      contents: read
     strategy:
       fail-fast: false # one package's failure shouldn't hold back the others
       matrix:
@@ -72,18 +146,30 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.repository.default_branch }}
           fetch-depth: 0
+          persist-credentials: false
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
           version: ${{ env.MISE_VERSION }}
           monorepo: false
           cache_key_prefix: mise-v6-release
+      - name: Get a token for the release app
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
       - name: Prepare the release
         env:
           PACKAGE: ${{ matrix.package }}
         run: mise run -q //release:prepare "$PACKAGE" > "$RUNNER_TEMP/release-notes.md"
       - uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
         with:
+          token: ${{ steps.app.outputs.token }}
+          sign-commits: true # as the app, for "require signed commits" rules
           branch: release/${{ matrix.package }}
           title: "chore(release): ${{ matrix.package }} ${{ matrix.version }}"
           commit-message: "chore(release): ${{ matrix.package }} ${{ matrix.version }}"

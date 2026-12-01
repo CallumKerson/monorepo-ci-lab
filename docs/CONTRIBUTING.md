@@ -195,3 +195,17 @@ merging its pull request, whenever suits it: the others wait.
 - To release a new app, add it to `release/packages.toml`. Its libraries need
   no entry.
 - `mise run //release:plan` lists the apps with changes to release.
+- The workflow acts as a GitHub App, so release pull requests start CI and
+  can pass required checks, and its commits are signed.
+  `actions/create-github-app-token` mints a token from the app's client ID and
+  private key, which live in the `release` environment (the
+  `RELEASE_APP_CLIENT_ID` variable and `RELEASE_APP_PRIVATE_KEY` secret). Only
+  `main` may use that environment, and each job revokes its token when done.
+- A release pull request in the merge queue is left alone until it merges:
+  updating its branch would take it out of the queue. Tags go on the commit
+  that recorded the version, so later commits in the same merge group stay
+  out of the release.
+- In the merge queue, CI's `release` job fails a group whose release pull
+  request missed a change merged ahead of it (`mise run //release:check`), so
+  a release never ships code its changelog doesn't list. The queue drops the
+  pull request, the release workflow refreshes it, and it can be queued again.

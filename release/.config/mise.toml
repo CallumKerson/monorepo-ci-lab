@@ -1,6 +1,6 @@
 include = ["../../toolsets/python.toml"]
 
-# Releases through a release pull request; see release.py and
+# Releases through a release pull request per package; see release.py and
 # .github/workflows/release.yaml.
 
 [tools]
@@ -11,12 +11,16 @@ description = "Show the packages the next release would bump"
 run = "uv run --no-project release.py plan"
 
 [tasks.prepare]
-description = "Write the next release's changelogs and manifest"
+description = "Write one package's next changelog section and version"
 run = "uv run --no-project release.py prepare"
 
 [tasks.tag]
-description = "Tag the manifest's versions that have no tag yet"
+description = "Tag recorded versions that have no tag yet, at their release commits"
 run = "uv run --no-project release.py tag"
+
+[tasks.check]
+description = "Fail if a release since the given base missed changes (the merge queue's check)"
+run = "uv run --no-project release.py check"
 
 [tasks.test]
 description = "Tests for release.py, against git-cliff in throwaway repositories"
