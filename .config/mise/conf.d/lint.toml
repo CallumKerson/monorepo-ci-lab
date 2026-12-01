@@ -26,5 +26,5 @@ jactionlint = { version = "2.6.0", lazy = true }
 # jactionlint checks run: scripts with it
 shellcheck = { version = "0.11.0", lazy = true }
 "aqua:owenlamont/ryl" = { version = "0.30.0", lazy = true, lazy_bins = ["ryl"] }
-hk = { version = "2.13.0", lazy = true }
+hk = { version = "2.14.0", lazy = true }
 pkl = { version = "0.33.1", lazy = true }
