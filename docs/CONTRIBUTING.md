@@ -108,6 +108,12 @@ Nothing else is needed for these.
 - A language's tools go in its file in `toolsets/`, which the language's
   projects include. Each file is a task-less project (`custom:toolset-<name>`)
   that those projects depend on, so bumping a tool there selects only them.
+- The root workspace files (`package.json`, `pyproject.toml`, `go.work`,
+  `Cargo.toml`, their lockfiles and the like) are task-less projects too,
+  each a dependency of its language's toolset, so a change to one (a root
+  dev dependency bump) selects only that language's projects. A new root
+  file belongs to no project and selects every project: declare it the same
+  way in `.config/mise.toml`.
 - Tools that only hk runs (file-local linters, and hk itself) go in
   `.config/mise/conf.d/lint.toml`. Bumping one selects no projects, and
   `mise run lint --base` then checks every file, not just the changed ones.
