@@ -1,15 +1,17 @@
 // Package common holds helpers shared by the Go apps.
 package common
 
-import "strings"
+import (
+	"strings"
 
-// Title upper-cases the first letter of each word.
+	"golang.org/x/text/cases"
+	"golang.org/x/text/language"
+)
+
+// Title upper-cases the first letter of each word, by English rules, and
+// joins the words with single spaces.
 func Title(s string) string {
-	words := strings.Fields(s)
-	for i, w := range words {
-		words[i] = strings.ToUpper(w[:1]) + strings.ToLower(w[1:])
-	}
-	return strings.Join(words, " ")
+	return cases.Title(language.English).String(strings.Join(strings.Fields(s), " "))
 }
 
 // Sum adds the numbers.

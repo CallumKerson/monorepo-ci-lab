@@ -5,6 +5,9 @@ import (
 	"errors"
 	"net/http"
 	"sync"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
 )
 
 // store is an in-memory stock count, safe for concurrent requests.
@@ -46,12 +49,15 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-// routes serves GET /stock/{sku} and POST /stock with an adjustment.
-func (s *store) routes() *http.ServeMux {
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /health", health)
-	mux.HandleFunc("GET /stock/{sku}", func(w http.ResponseWriter, r *http.Request) {
-		sku := r.PathValue("sku")
+// routes serves GET /stock/{sku} and POST /stock with an adjustment. Each
+// request gets an ID, and a panic becomes a 500 rather than a dropped
+// connection.
+func (s *store) routes() http.Handler {
+	r := chi.NewRouter()
+	r.Use(middleware.RequestID, middleware.Recoverer)
+	r.Get("/health", health)
+	r.Get("/stock/{sku}", func(w http.ResponseWriter, r *http.Request) {
+		sku := chi.URLParam(r, "sku")
 		qty, ok := s.get(sku)
 		if !ok {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown SKU " + sku})
@@ -59,7 +65,7 @@ func (s *store) routes() *http.ServeMux {
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"sku": sku, "qty": qty})
 	})
-	mux.HandleFunc("POST /stock", func(w http.ResponseWriter, r *http.Request) {
+	r.Post("/stock", func(w http.ResponseWriter, r *http.Request) {
 		var a adjustment
 		if err := json.NewDecoder(r.Body).Decode(&a); err != nil || a.SKU == "" || a.Delta == 0 {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "want {sku, delta}"})
@@ -72,5 +78,5 @@ func (s *store) routes() *http.ServeMux {
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"sku": a.SKU, "qty": qty})
 	})
-	return mux
+	return r
 }

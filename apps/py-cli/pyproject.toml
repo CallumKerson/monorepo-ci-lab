@@ -2,7 +2,7 @@
 name = "py-cli"
 version = "0.1.0"
 requires-python = ">=3.14"
-dependencies = ["py-common"]
+dependencies = ["click>=8.5", "py-common"]
 
 [project.scripts]
 py-cli = "py_cli:main"
