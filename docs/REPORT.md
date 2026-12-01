@@ -290,6 +290,7 @@ Raw numbers: `docs/results/bench.json`, from `scripts/bench.py`.
 
 - **Project selection: `--affected` over `workspace_indicator`.** The latter
   missed 6 of 11 mutations (table above), so its variant was removed.
+
 - **Rust cache: keep rust-cache on hosted runners.** Measured on GitHub with
   the task cache off, so every Rust check compiled (three runs each, medians,
   in seconds; raw data in `docs/results/gh-rust-cache.json`):
@@ -308,26 +309,31 @@ Raw numbers: `docs/results/bench.json`, from `scripts/bench.py`.
   `target/`, from a store on disk) does not carry over. mbx belongs on
   self-hosted runners with a persistent `local` store or a `remote` one,
   where nothing is transported per job.
+
 - **cargo-hakari: adopt when the Rust workspace grows.** Building rs-tool and
   then rs-cli one at a time, as the per-crate tasks do, compiled `serde_core`
   twice with different features; with hakari, once. At this size the wall time
   is the same (4.4 s). Adopting it means a `workspace-hack` crate and
   `cargo hakari generate --diff` in CI to keep it current.
+
 - **Job topology: one job per project.** Grouping by ecosystem, with a
   single job for small PRs, was no faster at this size (34–45 s against
   33–43 s; see [One job per project](#one-job-per-project)), and a list of
   ecosystem groups says less about a PR than a list of projects. Per-project
   jobs get relatively cheaper as checks grow, since their start-up runs in
   parallel.
+
 - **TS type checker: keep tsrs.** It took 1.01 s against 1.09 s for
   TypeScript 7's `tsc` across the five projects, and both checked every
   project correctly. tsrs installed from npm without trouble. `TS_CHECKER=tsc`
   switches back.
+
 - **Vitest narrowing: keep whole projects.** Both modes caught both runtime
   breaks that only a dependent's test sees, and `--changed` was no faster
   (2.52 s against 2.45 s across the five projects). `--affected` already
   narrows, and `--changed` follows only imports, so it would miss fixtures and
   config files.
+
 - **Rust test selection: try nextest `rdeps()` inside the Rust job.**
   `-E 'rdeps(=rs-core)'` selected the same crates (rs-core, rs-cli) in 0.27 s
   against 0.55 s, because it is one cargo invocation instead of one per crate.

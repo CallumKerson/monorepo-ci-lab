@@ -83,6 +83,7 @@ Nothing else is needed for these.
   (`../../../toolsets/python.toml`), but every other relative path, such as a
   `[deps]` provider's `dir` or a task's `sources`, resolves from the project
   directory.
+
 - If the project depends on no library in its language, give it an edge to
   its toolset, so a tool bump selects it (`ci_plan.py` fails the plan and
   prints the edge to add if you forget):
@@ -144,12 +145,15 @@ libraries in `libs/` like any other project. The group adds:
    task (copy `apps/shop`'s), and one directory per component, each set up as
    in [New projects](#new-projects). Includes and `[deps]` provider `dir`s are
    one level deeper: `../../../../toolsets/rust.toml` and `dir = "../../.."`.
+
 2. Add each component to its language's workspace: `members` in `Cargo.toml`
    or `pyproject.toml`, `packages` in `pnpm-workspace.yaml`, `use` in
    `go.work`. mise finds projects and their dependencies from these.
+
 3. In the root `.config/mise.toml`, add the components' directory to
    `config_roots` as `"apps/<app>/[!.]*"`. With `*`, the group's own
    `.config` directory matches too and becomes a bogus project.
+
 4. In the same file, declare the group as a project that depends on its
    components:
 
@@ -162,8 +166,10 @@ libraries in `libs/` like any other project. The group adds:
    Without this, the group's config belongs to no project, so a change to it
    selects every project in the repository, and a change to a component never
    selects the group's `test` task.
+
 5. Give each Rust component a nextest profile named after its crate in
    `.config/nextest.toml`, as the existing ones are.
+
 6. Check it: `mise run --affected --affected-uncommitted --affected-explain
    --dry-run test` after touching a component should list the component and
    `custom:<app>`, and `mise run //scripts:plan` should give the group one
