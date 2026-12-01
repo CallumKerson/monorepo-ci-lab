@@ -343,6 +343,16 @@ SCENARIOS = (
         frozenset({"custom:license"}),  # a project of one file, with no tasks
         harmless=(append("LICENSE", "\nSee README.md for what this covers.\n"),),
     ),
+    Scenario(
+        "23",
+        "Renovate config only",
+        frozenset({"custom:renovate"}),  # a project of one file, with no tasks
+        harmless=(
+            replace(
+                ".github/renovate.json", '"extends"', '"timezone": "Europe/London",\n  "extends"'
+            ),
+        ),
+    ),
     # Tool bumps, as Renovate makes them: only the projects that use the tool.
     Scenario(
         "18",
