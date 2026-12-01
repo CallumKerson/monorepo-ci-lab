@@ -322,3 +322,9 @@ cp "$CARGO_TARGET_DIR/release/$crate" "dist/$crate-$(rustc -vV | sed -n 's/^host
 [task_templates."py:build"]
 # A wheel and a source distribution of this project alone.
 run = "rm -rf dist && uv build --out-dir dist"
+
+# A static site for GitHub Pages: the release workflow deploys an app's dist/
+# when it releases an app with a `pages` task. GitHub Pages serves one site
+# per repository, so only one app has one.
+[task_templates."ts:pages"]
+run = "rm -rf dist && vite build"

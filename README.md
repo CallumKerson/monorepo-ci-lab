@@ -7,7 +7,8 @@ not changed.
 
 - `libs/`: libraries shared across the repository.
 - `apps/`: apps, including `apps/shop`, one app made of a Rust API and two
-  TypeScript projects.
+  TypeScript projects, and `apps/pages-site`, the
+  [GitHub Pages site](https://callumkerson.github.io/monorepo-ci-lab/).
 - `infra/`: the Pulumi program that packages the Lambda apps.
 - `toolsets/`: each language's tool versions.
 

@@ -198,6 +198,22 @@ importers:
         specifier: 4.1.12
         version: 4.1.12(@types/node@26.6.11)(happy-dom@21.0.4)(vite@8.4.0(@types/node@26.6.11))
 
+  apps/pages-site:
+    dependencies:
+      '@mono/ts-core':
+        specifier: workspace:*
+        version: link:../../libs/ts-core
+      '@mono/ts-ui-kit':
+        specifier: workspace:*
+        version: link:../../libs/ts-ui-kit
+    devDependencies:
+      happy-dom:
+        specifier: 21.0.4
+        version: 21.0.4
+      vite:
+        specifier: 8.4.0
+        version: 8.4.0(@types/node@26.6.11)
+
   apps/shop/client:
     dependencies:
       '@mono/ts-core':

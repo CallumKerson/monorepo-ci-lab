@@ -7,7 +7,7 @@
                                      the notes
     release.py publish               create a GitHub release for each merged
                                      release that has none; print the new ones
-                                     with a build task to attach, as JSON
+                                     with a build or pages task, as JSON
     release.py check BASE            fail if a release since BASE missed changes
 
 packages.toml names the projects released on their own. A package's release
@@ -294,18 +294,19 @@ def task_names() -> set[str]:
     return {task["name"] for task in json.loads(run("mise", "tasks", "ls", "--all", "--json"))}
 
 
-def builds(
-    packages: Mapping[str, str], created: Iterable[Mapping[str, str]], tasks: set[str]
+def with_task(
+    packages: Mapping[str, str], created: Iterable[Mapping[str, str]], tasks: set[str], task: str
 ) -> list[dict[str, str]]:
-    """The created releases whose package has a `build` task, with its root.
+    """The created releases whose package has `task`, each with its root.
 
-    The release workflow builds each at its tag and attaches what the task
-    leaves in the package's dist/ to the release.
+    The release workflow runs the task at each one's tag: `build` leaves
+    artefacts in the package's dist/ to attach to the release, and `pages`
+    leaves the GitHub Pages site there to deploy.
     """
     return [
         {"tag": r["tag"], "root": packages[r["package"]]}
         for r in created
-        if f"//{packages[r['package']]}:build" in tasks
+        if f"//{packages[r['package']]}:{task}" in tasks
     ]
 
 
@@ -386,7 +387,12 @@ def main() -> None:
     packages = load_packages()
     if command == "publish" and not args:
         created = publish(packages)
-        print(json.dumps(builds(packages, created, task_names() if created else set())))
+        tasks = task_names() if created else set()
+        print(
+            json.dumps(
+                {task: with_task(packages, created, tasks, task) for task in ("build", "pages")}
+            )
+        )
     elif command == "plan" and args in ([], ["--skip-queued"]):
         # A release pull request in the merge queue is left alone: pushing to
         # its branch would take it out of the queue. Changes after it go into
