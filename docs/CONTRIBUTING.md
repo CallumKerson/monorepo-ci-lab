@@ -185,8 +185,16 @@ merging its pull request, whenever suits it: the others wait.
 
 - Each push to `main` opens or updates `chore(release): <app> <version>` on
   branch `release/<app>` for every app with unreleased changes. It updates the
-  app's `CHANGELOG.md` and `.release-version`. Merge it with squash, and the
-  next run tags `<app>-<version>`.
+  app's `CHANGELOG.md` and its version. Merge it with squash, and the next run
+  tags `<app>-<version>` and creates a GitHub release with the changelog
+  section as its notes.
+- An app's version is its manifest's own version field: `version` in
+  `pyproject.toml`'s `[project]` or `Cargo.toml`'s `[package]` (not
+  `version.workspace`), or `package.json`'s `version`. The release pull
+  request also updates the app's entry in `uv.lock` or `Cargo.lock`. An app
+  with no manifest (Go modules, app groups) records it in `.release-version`.
+  Only a version a merged release pull request set gets tagged, matched by its
+  title, so a manifest's version before the first release isn't one.
 - `feat`, `fix`, `perf` and `revert` commits release an app; other types
   don't. An app's release covers its own directory and every project it
   depends on in mise's project graph, so the edges in

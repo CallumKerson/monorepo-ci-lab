@@ -72,18 +72,26 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, list[str]
 
 def prepare_on_branch(repo: dict[str, list[str]], name: str) -> str:
     """Prepare `name`'s release on its own branch from main, as the workflow does."""
+    return prepare_package_on_branch(name, repo[name], PACKAGES[name])
+
+
+def prepare_package_on_branch(name: str, roots: list[str], root: str) -> str:
     git("switch", "-q", "-c", f"release/{name}", "main")
-    notes = release.prepare(name, repo[name], PACKAGES[name])
+    notes = release.prepare(name, roots, root)
+    version = release.recorded_version(root)
     git("add", "-A")
-    git("commit", "-q", "-m", f"chore(release): {name}")
+    # The title the release workflow gives the pull request and its commit.
+    git("commit", "-q", "-m", f"chore(release): {name} {version}")
     git("switch", "-q", "main")
     return notes
 
 
 def squash_merge(name: str) -> None:
     """Merge a release branch as GitHub and the merge queue do: one new commit on main."""
+    title = git("log", "-1", "--format=%s", f"release/{name}").strip()
     git("merge", "-q", "--squash", f"release/{name}")
-    git("commit", "-q", "-m", f"chore(release): {name}")
+    # GitHub adds the pull request number to the title.
+    git("commit", "-q", "-m", f"{title} (#1)")
     git("branch", "-q", "-D", f"release/{name}")  # as GitHub does on merge
 
 
@@ -252,3 +260,93 @@ def test_check_ignores_a_change_queued_behind_the_release(repo: dict[str, list[s
     commit("apps/app/file", "fix: beta")  # later in the same merge group
 
     assert release.stale_releases(base, repo, PACKAGES) == []
+
+
+# Each manifest before the first release, the version line the release writes,
+# and the lockfile that also records the version (if any) before the release.
+MANIFESTS = {
+    "pyproject.toml": (
+        '[project]\nname = "pkg"\nversion = "0.0.0"\n\n[tool.other]\nversion = "9"\n',
+        'version = "0.1.0"',
+        "uv.lock",
+        '[[package]]\nname = "dep"\nversion = "0.0.0"\n\n'
+        '[[package]]\nname = "pkg"\nversion = "0.0.0"\nsource = { editable = "apps/pkg" }\n',
+    ),
+    "Cargo.toml": (
+        '[package]\nname = "pkg"\nversion = "0.0.0"\n\n[dependencies]\nserde = "1"\n',
+        'version = "0.1.0"',
+        "Cargo.lock",
+        'version = 4\n\n[[package]]\nname = "pkg"\nversion = "0.0.0"\n\n'
+        '[[package]]\nname = "serde"\nversion = "1.0.0"\n',
+    ),
+    "package.json": (
+        '{\n  "name": "@mono/pkg",\n  "version": "0.0.0",\n  "dependencies": {"x": "1.0.0"}\n}\n',
+        '"version": "0.1.0"',
+        None,
+        "",
+    ),
+}
+
+
+@pytest.mark.parametrize("manifest", MANIFESTS)
+def test_a_package_with_a_manifest_records_its_version_there(
+    repo: dict[str, list[str]], manifest: str
+) -> None:
+    content, recorded, lockfile, lock = MANIFESTS[manifest]
+    Path("apps/pkg").mkdir(parents=True)
+    Path(f"apps/pkg/{manifest}").write_text(content)
+    if lockfile:
+        Path(lockfile).write_text(lock)
+    git("add", "-A")
+    git("commit", "-q", "-m", "chore: add pkg")
+    commit("apps/pkg/file", "feat: first feature")
+    packages = {"pkg": "apps/pkg"}
+
+    # The manifest's version before any release is not a release to tag.
+    assert release.tag(packages) == []
+
+    prepare_package_on_branch("pkg", ["apps/pkg"], "apps/pkg")
+    git("switch", "-q", "release/pkg")
+    text = Path(f"apps/pkg/{manifest}").read_text()
+    assert recorded in text and '"0.0.0"' not in text
+    assert content.replace("0.0.0", "0.1.0", 1) == text  # nothing else changes
+    assert not Path("apps/pkg/.release-version").exists()
+    if lockfile:
+        assert Path(lockfile).read_text() == lock.replace(
+            'name = "pkg"\nversion = "0.0.0"', 'name = "pkg"\nversion = "0.1.0"'
+        )
+    git("switch", "-q", "main")
+
+    squash_merge("pkg")
+    assert release.tag(packages) == ["pkg-0.1.0"]
+    assert release.plan({"pkg": ["apps/pkg"]}) == {}
+
+
+def test_a_cargo_workspace_version_is_refused(repo: dict[str, list[str]]) -> None:
+    Path("apps/pkg").mkdir(parents=True)
+    Path("apps/pkg/Cargo.toml").write_text('[package]\nname = "pkg"\nversion.workspace = true\n')
+
+    with pytest.raises(SystemExit, match="own version"):
+        release.recorded_version("apps/pkg")
+
+
+def test_release_notes_are_the_changelog_section(repo: dict[str, list[str]]) -> None:
+    commit("apps/app/file", "feat: first feature")
+    release_and_merge(repo, "app")
+    commit("apps/app/file", "fix: second fix")
+    release_and_merge(repo, "app")
+
+    notes = release.release_notes(PACKAGES, "app-0.1.0")
+    assert "First feature" in notes and "Second fix" not in notes
+    assert notes.startswith("### Features")  # the body, without the "## app-0.1.0" heading
+    assert "Second fix" in release.release_notes(PACKAGES, "app-0.1.1")
+
+
+def test_current_releases_are_the_tagged_recorded_versions(repo: dict[str, list[str]]) -> None:
+    commit("apps/app/file", "feat: first feature")
+    commit("apps/other/file", "fix: first fix")
+    release_and_merge(repo, "app")
+    prepare_on_branch(repo, "other")
+    squash_merge("other")  # merged, but the release run hasn't tagged it yet
+
+    assert release.current_releases(PACKAGES) == ["app-0.1.0"]

@@ -4,12 +4,14 @@
 # released when its own pull request is merged, at whatever pace suits it.
 #
 # On every push to main:
-# - plan: tag each version a merged release pull request recorded (the
-#   package's .release-version), at the commit that recorded it, and push the
-#   tags; then list the packages with unreleased changes.
-# - pull-request: per package, open or update `chore(release): <name>` on
-#   branch release/<name>, with its changelog and .release-version. Merge it
-#   (through the merge queue, if there is one), and the next run tags it.
+# - plan: tag each version a merged release pull request recorded (in the
+#   package's manifest, or .release-version without one), at the commit that
+#   merged it, push the tags and create a GitHub release for each, with its
+#   changelog section as the notes; then list the packages with unreleased
+#   changes.
+# - pull-request: per package, open or update `chore(release): <name>
+#   <version>` on branch release/<name>, with its changelog and version. Merge
+#   it (through the merge queue, if there is one), and the next run tags it.
 #
 # Also when the merge queue drops a release pull request: CI's release check
 # fails a group whose release pull request missed a change merged ahead of
@@ -84,8 +86,9 @@ jobs:
         with:
           version: ${{ env.MISE_VERSION }}
           monorepo: false # `mise run //release:...` installs git-cliff and Python
-          cache_key_prefix: mise-v6-release
-          cache_save_post: true
+          # This job publishes tags and GitHub releases, so it installs its
+          # tools fresh rather than trust a cache another run wrote.
+          cache: false
       - name: Get a token for the release app
         id: app
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
@@ -101,6 +104,20 @@ jobs:
         run: |
           mise run -q //release:tag
           git push --tags "https://x-access-token:$TOKEN@github.com/$REPO.git"
+      # Every current release, not only this run's tags, so a run that failed
+      # after pushing a tag gets its GitHub release made by the next one.
+      - name: Create missing GitHub releases
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          REPO: ${{ github.repository }}
+          CLICOLOR_FORCE: "0" # the notes become the release body
+        run: |
+          for tag in $(mise run -q //release:releases); do
+            gh release view "$tag" --repo "$REPO" > /dev/null 2>&1 && continue
+            mise run -q //release:notes "$tag" > "$RUNNER_TEMP/notes.md"
+            gh release create "$tag" --repo "$REPO" --verify-tag --title "$tag" \
+              --notes-file "$RUNNER_TEMP/notes.md"
+          done
       - name: List packages with changes to release
         id: plan
         env:

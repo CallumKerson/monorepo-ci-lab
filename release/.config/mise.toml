@@ -18,6 +18,14 @@ run = "uv run --no-project release.py prepare"
 description = "Tag recorded versions that have no tag yet, at their release commits"
 run = "uv run --no-project release.py tag"
 
+[tasks.releases]
+description = "List the tag of each package's current release"
+run = "uv run --no-project release.py releases"
+
+[tasks.notes]
+description = "Print a release tag's changelog section, for its GitHub release"
+run = "uv run --no-project release.py notes"
+
 [tasks.check]
 description = "Fail if a release since the given base missed changes (the merge queue's check)"
 run = "uv run --no-project release.py check"

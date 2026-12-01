@@ -3,6 +3,8 @@
     release.py plan          print the packages with changes to release, as JSON
     release.py prepare NAME  write NAME's changelog and version, print the notes
     release.py tag           tag every recorded version that has no tag yet
+    release.py releases      print the tags of each package's current release
+    release.py notes TAG     print TAG's section of its package's changelog
     release.py check BASE    fail if a release since BASE missed changes
 
 packages.toml names the projects released on their own. A package's release
@@ -10,11 +12,17 @@ covers commits under its root and under the roots of every project it depends
 on in mise's project graph (`mise tasks graph --json`), so a library change
 releases the apps that use it. Tags are `<name>-<version>`.
 
-Each package's latest version is in `.release-version` in its root. `prepare`
-writes it in the package's release pull request and `tag` reads it after the
-merge, so the tag is the version the pull request showed, not one worked out
-again. One file per package keeps the release pull requests from conflicting,
-so each package is released whenever its pull request is merged.
+Each package records its version in its manifest's own version field
+(pyproject.toml, Cargo.toml or package.json), also updating the version that
+uv.lock or Cargo.lock records for it. A package with no manifest (Go modules,
+app groups) uses a `.release-version` file in its root instead. `prepare`
+writes the version in the package's release pull request, titled
+`chore(release): <name> <version>`, and `tag` tags the commit that pull request
+merged as, so the tag is the version the pull request showed, not one worked
+out again. A manifest's version from before any release has no such commit, so
+it isn't tagged. Each package's files are its own, so the release pull
+requests don't conflict and each package is released whenever its pull
+request is merged (the lockfile lines differ too).
 
 A release pull request in the merge queue can go stale: a change that merges
 ahead of it would ship in its release without being in its changelog. `check`
@@ -35,6 +43,10 @@ HERE = Path(__file__).resolve().parent
 PACKAGES = HERE / "packages.toml"
 CLIFF_CONFIG = HERE / "cliff.toml"
 VERSION_FILE = ".release-version"
+# Manifests with a version field, in the order they're looked for, and the
+# lockfile at the repository root that records each package's version too.
+MANIFESTS = ("pyproject.toml", "Cargo.toml", "package.json")
+LOCKFILES = {"pyproject.toml": "uv.lock", "Cargo.toml": "Cargo.lock"}
 
 
 def run(*args: str, env: Mapping[str, str] | None = None) -> str:
@@ -48,10 +60,62 @@ def load_packages() -> dict[str, str]:
     return tomllib.loads(PACKAGES.read_text())["packages"]
 
 
-def released_versions(packages: Mapping[str, str]) -> dict[str, str]:
-    """Each package's latest released version, for those released before."""
-    files = {name: Path(root) / VERSION_FILE for name, root in packages.items()}
-    return {name: file.read_text().strip() for name, file in files.items() if file.exists()}
+def version_path(root: str) -> Path:
+    """The file that records the package's version."""
+    manifests = (Path(root) / name for name in MANIFESTS)
+    return next((path for path in manifests if path.exists()), Path(root) / VERSION_FILE)
+
+
+def field(path: Path, text: str, key: str) -> re.Match[str] | None:
+    """`key`'s string value in the manifest's own table ([project] or [package])."""
+    if path.name == "package.json":
+        return re.search(rf'^  "{key}": "([^"]*)"', text, re.MULTILINE)
+    name = "project" if path.name == "pyproject.toml" else "package"
+    table = re.search(rf"^\[{name}\]\n(.*?)(?=^\[|\Z)", text, re.MULTILINE | re.DOTALL)
+    pattern = re.compile(rf'^{key} = "([^"]*)"', re.MULTILINE)
+    return table and pattern.search(text, table.start(1), table.end(1))
+
+
+def version_match(path: Path, text: str) -> re.Match[str]:
+    """The version value in a manifest: its own, not a workspace's."""
+    match = field(path, text, "version")
+    if not match:
+        sys.exit(f"{path} needs its own version field (not version.workspace) to be released")
+    return match
+
+
+def recorded_version(root: str, rev: str | None = None) -> str | None:
+    """The package's version at `rev` (the working tree by default), if any."""
+    path = version_path(root)
+    try:
+        text = run("git", "show", f"{rev}:{path}") if rev else path.read_text()
+    except subprocess.CalledProcessError, FileNotFoundError:
+        return None
+    if path.name == VERSION_FILE:
+        return text.strip() or None
+    return version_match(path, text).group(1)
+
+
+def write_version(root: str, version: str) -> None:
+    path = version_path(root)
+    if path.name == VERSION_FILE:
+        path.write_text(f"{version}\n")
+        return
+    text = path.read_text()
+    match = version_match(path, text)
+    path.write_text(text[: match.start(1)] + version + text[match.end(1) :])
+    # The lockfile's entry for the package, which a version bump would leave stale.
+    lockfile = Path(LOCKFILES.get(path.name, ""))
+    package = field(path, text, "name")
+    if lockfile.name and lockfile.exists() and package:
+        entry = rf'(\[\[package\]\]\nname = "{re.escape(package.group(1))}"\nversion = ")[^"]*"'
+        lockfile.write_text(re.sub(entry, rf'\g<1>{version}"', lockfile.read_text(), count=1))
+
+
+def released_versions(packages: Mapping[str, str], rev: str | None = None) -> dict[str, str]:
+    """Each package's recorded version, for those that record one."""
+    versions = {name: recorded_version(root, rev) for name, root in packages.items()}
+    return {name: version for name, version in versions.items() if version}
 
 
 def project_graph() -> Mapping:
@@ -125,7 +189,7 @@ def prepare(name: str, roots: list[str], root: str) -> str:
     cliff(name, roots, "--unreleased", "--tag", tag, write, str(changelog))
     # git-cliff ends the file with a blank line, which hk's end-of-file check fails.
     changelog.write_text(changelog.read_text().rstrip("\n") + "\n")
-    (Path(root) / VERSION_FILE).write_text(f"{version}\n")
+    write_version(root, version)
     return cliff(name, roots, "--unreleased", "--tag", tag, "--strip", "all")
 
 
@@ -134,9 +198,10 @@ def missing_tags(versions: Mapping[str, str], existing: Iterable[str]) -> list[s
     return sorted(tags - set(existing))
 
 
-def release_commit(root: str) -> str:
-    """The last commit that changed the package's recorded version: its release."""
-    return run("git", "log", "-1", "--format=%H", "--", str(Path(root) / VERSION_FILE)).strip()
+def release_commit(name: str, version: str) -> str:
+    """The commit that released `version`, from its release pull request's title."""
+    title = re.sub(r"([.^$*+?()\[\]{}|\\])", r"\\\1", f"chore(release): {name} {version}")
+    return run("git", "log", "-1", "--format=%H", "-E", f"--grep=^{title}( |$)").strip()
 
 
 def tag(packages: Mapping[str, str]) -> list[str]:
@@ -148,10 +213,30 @@ def tag(packages: Mapping[str, str]) -> list[str]:
     """
     versions = released_versions(packages)
     names = {f"{name}-{version}": name for name, version in versions.items()}
-    created = missing_tags(versions, run("git", "tag", "--list").split())
-    for tag_name in created:
-        run("git", "tag", tag_name, release_commit(packages[names[tag_name]]))
+    created = []
+    for tag_name in missing_tags(versions, run("git", "tag", "--list").split()):
+        name = names[tag_name]
+        if commit := release_commit(name, versions[name]):
+            run("git", "tag", tag_name, commit)
+            created.append(tag_name)
     return created
+
+
+def current_releases(packages: Mapping[str, str]) -> list[str]:
+    """The tag of each package's recorded version, for those tagged."""
+    tags = {f"{name}-{version}" for name, version in released_versions(packages).items()}
+    return sorted(tags & set(run("git", "tag", "--list").split()))
+
+
+def release_notes(packages: Mapping[str, str], tag_name: str) -> str:
+    """The body of `tag_name`'s section in its package's changelog."""
+    name = max((n for n in packages if tag_name.startswith(f"{n}-")), key=len)
+    changelog = (Path(packages[name]) / "CHANGELOG.md").read_text()
+    for section in re.split(r"^## ", changelog, flags=re.MULTILINE)[1:]:
+        heading, _, body = section.partition("\n")
+        if heading.split(" ")[0] == tag_name:
+            return body.strip() + "\n"
+    sys.exit(f"{tag_name} has no section in {name}'s changelog")
 
 
 def changelog_commits(changelog: Path) -> set[str]:
@@ -174,8 +259,9 @@ def stale_releases(
     Each is checked at its own release commit, so a change merged after the
     release (later in the same merge group) doesn't count against it.
     """
-    changed = set(run("git", "diff", "--name-only", base, "HEAD").split())
-    released = [name for name, root in packages.items() if f"{root}/{VERSION_FILE}" in changed]
+    before = released_versions(packages, base)
+    after = released_versions(packages)
+    released = [name for name in after if before.get(name) != after[name]]
     if not released:
         return []
     # Back to the branch afterwards, or to the commit when HEAD is detached
@@ -186,7 +272,10 @@ def stale_releases(
     try:
         for name in released:
             root = packages[name]
-            run("git", "checkout", "-q", "--detach", release_commit(root))
+            commit = release_commit(name, after[name])
+            if not commit:  # a version changed by hand, not a release
+                continue
+            run("git", "checkout", "-q", "--detach", commit)
             missing = unreleased_commits(name, roots[name]) - changelog_commits(
                 Path(root) / "CHANGELOG.md"
             )
@@ -203,6 +292,10 @@ def main() -> None:
     packages = load_packages()
     if command == "tag" and not args:
         print("\n".join(tag(packages)))
+    elif command == "releases" and not args:
+        print("\n".join(current_releases(packages)))
+    elif command == "notes" and len(args) == 1:
+        print(release_notes(packages, args[0]), end="")
     elif command == "plan" and not args:
         releases = plan(package_roots(project_graph(), packages))
         print(json.dumps([{"package": n, "version": v} for n, v in releases.items()]))
