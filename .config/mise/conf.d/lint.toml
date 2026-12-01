@@ -19,7 +19,7 @@
 ruff = { version = "0.17.6", lazy = true }
 # The aqua binary, not the default npm package: tier 1 runs without Node.
 "aqua:oxc-project/oxc/oxfmt" = { version = "0.79.0", lazy = true, lazy_bins = ["oxfmt"] }
-typos = { version = "1.52.1", lazy = true }
+typos = { version = "1.52.2", lazy = true }
 rumdl = { version = "0.3.2", lazy = true }
 tombi = { version = "1.11.3", lazy = true }
 jactionlint = { version = "2.6.0", lazy = true }
