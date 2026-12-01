@@ -10,8 +10,8 @@ config_roots = ["libs/*", "apps/*", "apps/shop/[!.]*", "infra/*", "scripts", "re
 
 # --- Edges the workspace manifests cannot see -------------------------------
 # Go: mise does not read go.mod `require`, so declare Go edges here.
-[monorepo.projects."go:example.com/mono/apps/go-cli"]
-depends_add = ["go:example.com/mono/libs/go-common"]
+[monorepo.projects."go:github.com/CallumKerson/monorepo-ci-lab/apps/go-cli"]
+depends_add = ["go:github.com/CallumKerson/monorepo-ci-lab/libs/go-common"]
 
 # Cross-language: pulumi-py packages both Lambda apps and its tests read
 # their handler sources, so a change in either app must select pulumi-py.
@@ -81,10 +81,10 @@ depends_add = ["custom:toolset-python"]
 [monorepo.projects."node:@mono/ts-core"]
 depends_add = ["custom:toolset-node"]
 
-[monorepo.projects."go:example.com/mono/libs/go-common"]
+[monorepo.projects."go:github.com/CallumKerson/monorepo-ci-lab/libs/go-common"]
 depends_add = ["custom:toolset-go"]
 
-[monorepo.projects."go:example.com/mono/apps/go-service"]
+[monorepo.projects."go:github.com/CallumKerson/monorepo-ci-lab/apps/go-service"]
 depends_add = ["custom:toolset-go"]
 
 [monorepo.projects."cargo:rs-core"]

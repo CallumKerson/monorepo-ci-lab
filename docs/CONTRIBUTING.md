@@ -39,8 +39,8 @@ Nothing else is needed for these.
   another module in this repository, add an edge in the root `.config/mise.toml`:
 
   ```toml
-  [monorepo.projects."go:example.com/mono/apps/my-app"]
-  depends_add = ["go:example.com/mono/libs/my-lib"]
+  [monorepo.projects."go:github.com/CallumKerson/monorepo-ci-lab/apps/my-app"]
+  depends_add = ["go:github.com/CallumKerson/monorepo-ci-lab/libs/my-lib"]
   ```
 
 - **Across languages, or through files**: when a project reads, packages or

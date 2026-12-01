@@ -176,7 +176,12 @@ SCENARIOS = (
     Scenario(
         "6",
         "go-common function",
-        frozenset({"go:example.com/mono/libs/go-common", "go:example.com/mono/apps/go-cli"}),
+        frozenset(
+            {
+                "go:github.com/CallumKerson/monorepo-ci-lab/libs/go-common",
+                "go:github.com/CallumKerson/monorepo-ci-lab/apps/go-cli",
+            }
+        ),
         harmless=(
             append(
                 GO_COMMON,
@@ -300,7 +305,7 @@ SCENARIOS = (
     Scenario(
         "14",
         "two independent languages at once",
-        frozenset({"uv:py-agent", "go:example.com/mono/apps/go-service"}),
+        frozenset({"uv:py-agent", "go:github.com/CallumKerson/monorepo-ci-lab/apps/go-service"}),
         harmless=(
             append(PY_AGENT, "\n\ndef echo(text: str) -> str:\n    return text\n"),
             append(
@@ -388,9 +393,9 @@ SCENARIOS = (
         frozenset(
             {
                 "custom:toolset-go",
-                "go:example.com/mono/libs/go-common",
-                "go:example.com/mono/apps/go-cli",
-                "go:example.com/mono/apps/go-service",
+                "go:github.com/CallumKerson/monorepo-ci-lab/libs/go-common",
+                "go:github.com/CallumKerson/monorepo-ci-lab/apps/go-cli",
+                "go:github.com/CallumKerson/monorepo-ci-lab/apps/go-service",
             }
         ),
         harmless=(
