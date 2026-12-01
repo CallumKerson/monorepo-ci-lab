@@ -50,6 +50,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
+  # renovate: datasource=github-releases depName=jdx/mise extractVersion=^v(?<version>.+)$
   MISE_VERSION: "2026.12.0"
   CLICOLOR_FORCE: "1"
 
