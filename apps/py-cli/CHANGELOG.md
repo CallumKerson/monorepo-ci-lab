@@ -1,5 +1,13 @@
 # Changelog
 
+## py-cli [v0.2.0](https://github.com/CallumKerson/monorepo-ci-lab/releases/tag/py-cli-v0.2.0) (2026-12-01)
+
+### Features
+
+- **release:** Attach build artefacts to releases (#125) (879670d)
+- Use real production dependencies in the Go and Python apps (#131) (d7bbf6d)
+
+
 ## py-cli-0.1.0 (2026-12-01)
 
 ### Features
