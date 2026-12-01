@@ -1,5 +1,16 @@
 # Changelog
 
+## go-service [v0.2.0](https://github.com/CallumKerson/monorepo-ci-lab/releases/tag/go-service-v0.2.0) (2026-12-01)
+
+### Features
+
+- Use real production dependencies in the Go and Python apps (#131) (d7bbf6d)
+
+### Bug Fixes
+
+- Use the repository path for the Go modules (#122) (87eceb4)
+
+
 ## go-service-0.1.0 (2026-12-01)
 
 ### Features
