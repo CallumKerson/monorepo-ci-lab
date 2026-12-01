@@ -205,6 +205,13 @@ merging its pull request, whenever suits it: the others wait.
   uses it.
 - To release a new app, add it to `release/packages.toml`. Its libraries need
   no entry.
+- To attach build artefacts (binaries, wheels) to an app's releases, give it a
+  `build` task that writes them to its `dist/` directory, which is
+  gitignored. The shared templates cover Go, Rust and Python
+  (`extends = "go:build"`, `"rs:build"` or `"py:build"`); see `apps/go-cli`.
+  When the release workflow publishes a release, its `assets` job checks out
+  the release's tag, runs `build` and uploads every file in `dist/`.
+  Binaries are named after the platform they were built on, Linux x64.
 - `mise run //release:plan` lists the apps with changes to release.
 - The workflow acts as a GitHub App, so release pull requests start CI and
   can pass required checks, and its commits are signed.

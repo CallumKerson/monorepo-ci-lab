@@ -4,6 +4,9 @@ version = "0.1.0"
 requires-python = ">=3.14"
 dependencies = ["py-common"]
 
+[project.scripts]
+py-cli = "py_cli:main"
+
 [build-system]
 requires = ["uv_build>=0.9,<1"]
 build-backend = "uv_build"

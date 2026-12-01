@@ -236,7 +236,7 @@ def test_publish_creates_each_missing_release_once(
     merged = head()
     commit("apps/app/file", "fix: landed before the release run")
 
-    assert release.publish(PACKAGES) == ["app-v0.1.0"]
+    assert release.publish(PACKAGES) == [{"package": "app", "tag": "app-v0.1.0"}]
     assert release.publish(PACKAGES) == []  # already released
 
     [created] = fake_github
@@ -406,3 +406,11 @@ def test_a_release_tagged_before_tags_took_a_v_is_not_published_again(
 
     commit("apps/app/file", "fix: after the old tag")
     assert release.plan(repo) == {"app": "0.1.1"}
+
+
+def test_builds_are_the_created_releases_whose_package_has_a_build_task() -> None:
+    created = [{"package": "app", "tag": "app-v0.2.0"}, {"package": "other", "tag": "other-v0.1.0"}]
+    tasks = {"//apps/app:test", "//apps/app:build", "//apps/other:test"}
+
+    assert release.builds(PACKAGES, created, tasks) == [{"tag": "app-v0.2.0", "root": "apps/app"}]
+    assert release.builds(PACKAGES, [], tasks) == []

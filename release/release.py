@@ -6,7 +6,8 @@
     release.py prepare NAME          write NAME's changelog and version, print
                                      the notes
     release.py publish               create a GitHub release for each merged
-                                     release that has none
+                                     release that has none; print the new ones
+                                     with a build task to attach, as JSON
     release.py check BASE            fail if a release since BASE missed changes
 
 packages.toml names the projects released on their own. A package's release
@@ -252,6 +253,7 @@ def releases(packages: Mapping[str, str]) -> list[dict[str, str]]:
         if target := release_commit(name, version):
             found.append(
                 {
+                    "package": name,
                     "tag": tag(name, version),
                     "legacy_tag": legacy_tag(name, version),
                     "target": target,
@@ -263,11 +265,12 @@ def releases(packages: Mapping[str, str]) -> list[dict[str, str]]:
     return found
 
 
-def publish(packages: Mapping[str, str]) -> list[str]:
+def publish(packages: Mapping[str, str]) -> list[dict[str, str]]:
     """Create a GitHub release, and so its tag, for each release that has none.
 
     Every merged release, not only the latest, so one a failed run missed is
-    made by the next. Fetches the tags after, so git-cliff sees them.
+    made by the next. Fetches the tags after, so git-cliff sees them. Returns
+    the releases created, each as its package and tag.
     """
     repo = os.environ["GITHUB_REPOSITORY"]
     created = []
@@ -281,10 +284,29 @@ def publish(packages: Mapping[str, str]) -> list[str]:
                 "body": release["notes"],
             }
             github(f"/repos/{repo}/releases", body)
-            created.append(release["tag"])
+            created.append({"package": release["package"], "tag": release["tag"]})
     if created:
         run("git", "fetch", "--quiet", "--tags")
     return created
+
+
+def task_names() -> set[str]:
+    return {task["name"] for task in json.loads(run("mise", "tasks", "ls", "--all", "--json"))}
+
+
+def builds(
+    packages: Mapping[str, str], created: Iterable[Mapping[str, str]], tasks: set[str]
+) -> list[dict[str, str]]:
+    """The created releases whose package has a `build` task, with its root.
+
+    The release workflow builds each at its tag and attaches what the task
+    leaves in the package's dist/ to the release.
+    """
+    return [
+        {"tag": r["tag"], "root": packages[r["package"]]}
+        for r in created
+        if f"//{packages[r['package']]}:build" in tasks
+    ]
 
 
 def queued_branches() -> set[str]:
@@ -363,7 +385,8 @@ def main() -> None:
     command, *args = sys.argv[1:] or [""]
     packages = load_packages()
     if command == "publish" and not args:
-        print("\n".join(publish(packages)))
+        created = publish(packages)
+        print(json.dumps(builds(packages, created, task_names() if created else set())))
     elif command == "plan" and args in ([], ["--skip-queued"]):
         # A release pull request in the merge queue is left alone: pushing to
         # its branch would take it out of the queue. Changes after it go into
