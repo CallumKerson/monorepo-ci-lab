@@ -337,6 +337,12 @@ SCENARIOS = (
         frozenset({"custom:readme"}),  # a project of one file, with no tasks
         harmless=(append("README.md", "\nRun `mise run lint` before pushing.\n"),),
     ),
+    Scenario(
+        "22",
+        "root LICENSE only",
+        frozenset({"custom:license"}),  # a project of one file, with no tasks
+        harmless=(append("LICENSE", "\nSee README.md for what this covers.\n"),),
+    ),
     # Tool bumps, as Renovate makes them: only the projects that use the tool.
     Scenario(
         "18",
