@@ -96,9 +96,10 @@ Nothing else is needed for these.
   top-level directory, selects every project. That is deliberate for shared
   configuration. For a directory of files that no task reads, add a task-less
   project as `docs/` does (`[monorepo.projects."custom:docs"]`); for a single
-  file, give the file as its `root`, as the root `README.md` does. A README
-  inside a project belongs to that project: editing it starts CI jobs for the
-  project and its dependents, which restore every result from the task cache.
+  file, give the file as its `root`, as the root `README.md` and `LICENSE`
+  do. A README inside a project belongs to that project: editing it starts CI
+  jobs for the project and its dependents, which restore every result from
+  the task cache.
   If a task reads the README (doctests, `include_str!`, package metadata),
   list it in that task's `sources`.
 
