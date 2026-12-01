@@ -105,6 +105,20 @@ def test_first_release_of_each_package(repo: dict[str, list[str]]) -> None:
     assert release.plan(repo) == {"app": "0.1.0", "other": "0.1.0"}
 
 
+def test_changelogs_end_with_one_newline(repo: dict[str, list[str]]) -> None:
+    """hk's end-of-file check fails a changelog that ends with a blank line."""
+    commit("apps/app/file", "feat: first feature")
+    release_and_merge(repo, "app")
+    assert not Path("apps/app/CHANGELOG.md").read_text().endswith("\n\n")
+
+    commit("apps/app/file", "fix: second fix")
+    release_and_merge(repo, "app")
+    changelog = Path("apps/app/CHANGELOG.md").read_text()
+    assert changelog.endswith(")\n") and not changelog.endswith("\n\n")
+    # The new section stays apart from the one before it.
+    assert "\n\n## app-0.1.0" in changelog
+
+
 def test_a_library_change_releases_only_its_dependents(repo: dict[str, list[str]]) -> None:
     commit("apps/app/file", "feat: first feature")
     commit("apps/other/file", "fix: first fix")
