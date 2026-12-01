@@ -1,5 +1,12 @@
 # Changelog
 
+## go-cli [v0.3.0](https://github.com/CallumKerson/monorepo-ci-lab/releases/tag/go-cli-v0.3.0) (2026-12-01)
+
+### Features
+
+- Use real production dependencies in the Go and Python apps (#131) (d7bbf6d)
+
+
 ## go-cli-v0.2.0 (2026-12-01)
 
 ### Features
