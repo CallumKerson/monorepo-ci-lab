@@ -1,5 +1,16 @@
 # Changelog
 
+## go-cli-v0.2.0 (2026-12-01)
+
+### Features
+
+- **release:** Attach build artefacts to releases (#125) (879670d)
+
+### Bug Fixes
+
+- Use the repository path for the Go modules (#122) (87eceb4)
+
+
 ## go-cli-0.1.0 (2026-12-01)
 
 ### Features
