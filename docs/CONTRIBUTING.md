@@ -186,8 +186,9 @@ merging its pull request, whenever suits it: the others wait.
 - Each push to `main` opens or updates `chore(release): <app> <version>` on
   branch `release/<app>` for every app with unreleased changes. It updates the
   app's `CHANGELOG.md` and its version. Merge it with squash, and the next run
-  (`mise run //release:publish`) creates a GitHub release `<app>-<version>`,
-  and so its tag, with the changelog section as its notes. It calls GitHub's
+  (`mise run //release:publish`) creates a GitHub release titled
+  `<app> v<version>`, and so its tag `<app>-v<version>`, with the changelog
+  section as its notes under a `` # `<app>` v<version> `` heading. It calls GitHub's
   API itself, and creates any release a failed run missed.
 - An app's version is its manifest's own version field: `version` in
   `pyproject.toml`'s `[project]` or `Cargo.toml`'s `[package]` (not
