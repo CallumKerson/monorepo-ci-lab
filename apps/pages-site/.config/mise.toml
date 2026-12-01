@@ -1,0 +1,23 @@
+include = ["../../../toolsets/node.toml"]
+
+[tasks.typecheck]
+extends = "ts:typecheck"
+
+[tasks.lint]
+extends = "ts:lint"
+
+[tasks.test]
+extends = "ts:test"
+
+# The site GitHub Pages serves. The release workflow runs this at each
+# release's tag and deploys dist/ (see `ts:pages`).
+[tasks.pages]
+extends = "ts:pages"
+
+# Installs the whole pnpm workspace before this project's tasks run. Defined
+# per project (not at the root) so only runs that touch TypeScript install it.
+[deps.pnpm]
+auto = true
+dir = "../.."
+run = "sh scripts/pnpm-install.sh"  # one install at a time; see the script
+timeout = "5m"

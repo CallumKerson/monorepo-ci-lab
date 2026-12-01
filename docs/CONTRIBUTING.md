@@ -212,6 +212,11 @@ merging its pull request, whenever suits it: the others wait.
   When the release workflow publishes a release, its `assets` job checks out
   the release's tag, runs `build` and uploads every file in `dist/`.
   Binaries are named after the platform they were built on, Linux x64.
+- `apps/pages-site` is the repository's GitHub Pages site. Its `pages` task
+  (`extends = "ts:pages"`) builds it into `dist/`, and when the release
+  workflow publishes a `pages-site` release, its `pages` job builds the site
+  at the release's tag and deploys it to the `github-pages` environment.
+  Merge the site's release pull request to publish a change to it.
 - `mise run //release:plan` lists the apps with changes to release.
 - The workflow acts as a GitHub App, so release pull requests start CI and
   can pass required checks, and its commits are signed.
