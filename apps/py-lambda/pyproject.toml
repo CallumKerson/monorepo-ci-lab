@@ -2,10 +2,10 @@
 name = "py-lambda"
 version = "0.1.0"
 requires-python = ">=3.14"
-dependencies = ["aws-lambda-powertools>=3.41", "py-common"]
+dependencies = ["aws-lambda-powertools==3.41.0", "py-common"]
 
 [build-system]
-requires = ["uv_build>=0.9,<1"]
+requires = ["uv_build==0.13.9"]
 build-backend = "uv_build"
 
 [tool.uv.sources]

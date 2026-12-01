@@ -14,5 +14,5 @@ run = "uv run --no-project ../.github/scripts/ci_plan.py"
 [tasks.test-planner]
 description = "Unit tests for CI's planner"
 dir = "{{ config_root }}/../.github/scripts"
-run = "uv run --no-project --with pytest==9.* pytest -q tests"
+run = "uv run --no-project --with pytest==9.2.0 pytest -q tests"
 env = { PYTHONPATH = "." }

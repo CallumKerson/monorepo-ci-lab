@@ -24,7 +24,7 @@ run = "uv run --no-project release.py check"
 
 [tasks.test]
 description = "Tests for release.py, against git-cliff in throwaway repositories"
-run = "uv run --no-project --with pytest==9.* pytest -q --junit-xml=reports/pytest.junit.xml tests"
+run = "uv run --no-project --with pytest==9.2.0 pytest -q --junit-xml=reports/pytest.junit.xml tests"
 env = { PYTHONPATH = "." }
 sources = ["*.py", "tests/**/*.py", "cliff.toml", ".config/mise.toml", "../toolsets/python.toml"]
 outputs = ["reports/pytest.junit.xml"]

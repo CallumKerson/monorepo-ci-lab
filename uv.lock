@@ -12,7 +12,7 @@ members = [
 ]
 
 [manifest.dependency-groups]
-dev = [{ name = "pytest", specifier = ">=9" }]
+dev = [{ name = "pytest", specifier = "==9.2.0" }]
 
 [[package]]
 name = "aws-lambda-powertools"
@@ -322,7 +322,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "pulumi", specifier = ">=3.200" },
+    { name = "pulumi", specifier = "==3.278.0" },
     { name = "py-common", editable = "libs/py-common" },
 ]
 
@@ -342,7 +342,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "click", specifier = ">=8.5" },
+    { name = "click", specifier = "==8.5.1" },
     { name = "py-common", editable = "libs/py-common" },
 ]
 
@@ -362,7 +362,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "aws-lambda-powertools", specifier = ">=3.41" },
+    { name = "aws-lambda-powertools", specifier = "==3.41.0" },
     { name = "py-common", editable = "libs/py-common" },
 ]
 
