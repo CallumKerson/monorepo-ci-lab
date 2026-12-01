@@ -107,6 +107,9 @@ jobs:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           OWNER: ${{ github.repository_owner }}
           NAME: ${{ github.event.repository.name }}
+          # Forced colour makes `gh --jq` wrap its JSON in escape codes,
+          # which jq --argjson rejects.
+          CLICOLOR_FORCE: "0"
         # A release pull request in the merge queue is left alone: pushing to
         # its branch would take it out of the queue. Changes after it go into
         # the package's next release pull request, once it merges.
