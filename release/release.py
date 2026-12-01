@@ -123,6 +123,8 @@ def prepare(name: str, roots: list[str], root: str) -> str:
     changelog = Path(root) / "CHANGELOG.md"
     write = "--prepend" if changelog.exists() else "--output"
     cliff(name, roots, "--unreleased", "--tag", tag, write, str(changelog))
+    # git-cliff ends the file with a blank line, which hk's end-of-file check fails.
+    changelog.write_text(changelog.read_text().rstrip("\n") + "\n")
     (Path(root) / VERSION_FILE).write_text(f"{version}\n")
     return cliff(name, roots, "--unreleased", "--tag", tag, "--strip", "all")
 
