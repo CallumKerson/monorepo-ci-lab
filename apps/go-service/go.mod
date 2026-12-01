@@ -1,3 +1,3 @@
-module example.com/mono/apps/go-service
+module github.com/CallumKerson/monorepo-ci-lab/apps/go-service
 
 go 1.27

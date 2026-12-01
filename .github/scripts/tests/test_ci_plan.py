@@ -4,7 +4,7 @@ ROOTS = {
     "apps/py-cli": "uv:py-cli",
     "infra/pulumi-py": "uv:pulumi-py",
     "apps/ts-lambda": "node:@mono/ts-lambda",
-    "apps/go-cli": "go:example.com/mono/apps/go-cli",
+    "apps/go-cli": "go:github.com/CallumKerson/monorepo-ci-lab/apps/go-cli",
     "apps/rs-cli": "cargo:rs-cli",
 }
 

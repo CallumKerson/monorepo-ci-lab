@@ -6,7 +6,7 @@ import (
 	"os"
 	"strings"
 
-	common "example.com/mono/libs/go-common"
+	common "github.com/CallumKerson/monorepo-ci-lab/libs/go-common"
 )
 
 func render(args []string) string {

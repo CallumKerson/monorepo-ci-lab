@@ -3,5 +3,13 @@
   "extends": ["github>CallumKerson/renovate-config#v1.2.0"],
   "mise": {
     "managerFilePatterns": ["/^toolsets/[^/]+\\.toml$/"]
-  }
+  },
+  "packageRules": [
+    {
+      "description": "This repository's own Go modules, which go.work resolves locally",
+      "matchManagers": ["gomod"],
+      "matchPackageNames": ["github.com/CallumKerson/monorepo-ci-lab/**"],
+      "enabled": false
+    }
+  ]
 }
