@@ -145,7 +145,7 @@ selection; that variant has since been removed.
 | 11  | ts-cli dependency bump (with the lock)   | ts-cli; all TS acceptable                | acceptable (2)         | n/a                   | n/a                            |
 | 12a | `Cargo.lock` (itoa)                      | rs-cli, rs-tool, shop                    | exact                  | n/a                   | n/a                            |
 | 12b | `uv.lock` (jmespath)                     | py-lambda, pulumi-py                     | exact                  | n/a                   | n/a                            |
-| 12c | `uv.lock` (root dev group only)          | every Python project                     | **none** (4)           | n/a                   | n/a                            |
+| 12c | `uv.lock` (pygments, through pytest)     | every Python project                     | exact (4)              | n/a                   | n/a                            |
 | 13  | `apps/rs-tool/Cargo.toml`                | rs-tool                                  | exact                  | caught (3)            | caught                         |
 | 14  | py-agent and go-service                  | py-agent, go-service                     | exact                  | caught                | caught                         |
 | 15  | empty commit (no-op re-push)             | none                                     | exact                  | n/a                   | n/a                            |
@@ -159,7 +159,8 @@ selection; that variant has since been removed.
 3. An unparsable `Cargo.toml` stops mise from building the graph. The plan job
    fails, and so does `ci-ok`: the pipeline fails closed.
 4. mise attributes lockfile changes to workspace members, and the virtual
-   root is not one. See [Known gaps](#known-gaps-and-risks).
+   root is not one. With pytest in the root's dev group, this change selected
+   no project, so each Python project now declares pytest itself.
 
 ## Timings
 
@@ -670,12 +671,11 @@ input group, and still select every project.
   `--affected-json`, and its tests pin the format it expects.
 - **Edges no manifest shows.** A project that reads another project's files
   needs a declared edge, or CI silently skips it.
-- **A dev-only `uv.lock` change selects nothing.** mise attributes lockfile
-  changes to workspace members, and the virtual root is not one. A bump of a
-  package only the root `pyproject.toml`'s dev group pulls in (pygments,
-  through pytest) selects no project, though every Python project's tests
-  run it from the shared venv (scenario 12c). The next push to main is a
-  full run and catches a break there, after merging.
+- **Dependencies in the root `pyproject.toml` are invisible to lockfile
+  attribution.** mise attributes `uv.lock` changes to workspace members, and
+  the virtual root is not one, so a package only a root dependency group
+  pulls in selects no project when it changes. Dev dependencies live in each
+  member for this reason (scenario 12c).
 - **Cache poisoning.** PRs never write shared caches, so a bad entry can come
   only from main. The task cache assumes deterministic tasks; a test that
   reads the clock, the network or undeclared files must not be cached.

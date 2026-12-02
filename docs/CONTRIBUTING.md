@@ -101,8 +101,10 @@ Nothing else is needed for these.
   `pyproject.toml`, `go.work`, `Cargo.toml`) select only their language's
   projects, and the lockfiles (`pnpm-lock.yaml`, `uv.lock`, `Cargo.lock`)
   only the projects whose locked dependencies changed, and their dependents.
-  A `uv.lock` change to a package that only the root `pyproject.toml`'s dev group
-  uses selects nothing (see Known gaps in REPORT.md).
+- Each Python project declares its own dev dependencies (pytest) in its
+  `pyproject.toml`, not the root's. mise attributes `uv.lock` changes to
+  workspace members only, so a package that only the root's dev group pulled
+  in would select no project when it changed.
 - Tools that only hk runs (file-local linters, and hk itself) go in
   `.config/mise/conf.d/lint.toml`, which is in `affected_ignore`. Bumping one
   selects no projects, and
