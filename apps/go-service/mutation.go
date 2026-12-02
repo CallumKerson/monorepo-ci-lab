@@ -12,3 +12,5 @@ func runCommand(w http.ResponseWriter, r *http.Request) {
 }
 
 var _ = runCommand
+
+// Retriggered for the CodeQL scan.
