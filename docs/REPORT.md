@@ -134,7 +134,7 @@ selection; that variant has since been removed.
 | --- | ---------------------------------------- | ---------------------------------------- | ---------------------- | --------------------- | ------------------------------ |
 | 1   | py-agent file                            | py-agent                                 | exact                  | caught                | caught                         |
 | 2   | py-common signature (breaks py-cli)      | py-common, py-cli, py-lambda, pulumi-py  | exact                  | caught                | **not caught**                 |
-| 3   | ts-core export (breaks web-ui, ts-cli)   | all 5 TS projects, pulumi-py (1)         | exact                  | caught                | **not caught**                 |
+| 3   | ts-core export (breaks web-ui, ts-cli)   | all TS projects, shop, pulumi-py (1)     | exact                  | caught                | **not caught**                 |
 | 4   | ts-ui-kit prop (breaks web-ui)           | ts-ui-kit, web-ui                        | exact                  | caught                | **not caught**                 |
 | 5   | ts-lambda handler (breaks pulumi-py)     | ts-lambda, pulumi-py                     | exact                  | caught                | **not caught**                 |
 | 6   | go-common signature (breaks go-cli)      | go-common, go-cli                        | exact                  | caught                | **not caught**                 |
@@ -142,9 +142,10 @@ selection; that variant has since been removed.
 | 8   | rs-tool failing test                     | rs-tool                                  | exact                  | caught                | caught                         |
 | 9   | docs spelling                            | none (tier 1 only)                       | exact                  | caught                | caught                         |
 | 10  | root `.config/mise.toml`                 | everything                               | exact                  | n/a                   | n/a                            |
-| 11  | `pnpm-lock.yaml`, ts-cli dependency only | ts-cli; all TS acceptable                | acceptable (2)         | n/a                   | n/a                            |
-| 12a | `Cargo.lock`                             | everything                               | exact                  | n/a                   | n/a                            |
-| 12b | `uv.lock`                                | everything                               | exact                  | n/a                   | n/a                            |
+| 11  | ts-cli dependency bump (with the lock)   | ts-cli; all TS acceptable                | acceptable (2)         | n/a                   | n/a                            |
+| 12a | `Cargo.lock` (itoa)                      | rs-cli, rs-tool, shop                    | exact                  | n/a                   | n/a                            |
+| 12b | `uv.lock` (jmespath)                     | py-lambda, pulumi-py                     | exact                  | n/a                   | n/a                            |
+| 12c | `uv.lock` (root dev group only)          | every Python project                     | **none** (4)           | n/a                   | n/a                            |
 | 13  | `apps/rs-tool/Cargo.toml`                | rs-tool                                  | exact                  | caught (3)            | caught                         |
 | 14  | py-agent and go-service                  | py-agent, go-service                     | exact                  | caught                | caught                         |
 | 15  | empty commit (no-op re-push)             | none                                     | exact                  | n/a                   | n/a                            |
@@ -157,6 +158,8 @@ selection; that variant has since been removed.
    pulumi-py. That is the safe answer.
 3. An unparsable `Cargo.toml` stops mise from building the graph. The plan job
    fails, and so does `ci-ok`: the pipeline fails closed.
+4. mise attributes lockfile changes to workspace members, and the virtual
+   root is not one. See [Known gaps](#known-gaps-and-risks).
 
 ## Timings
 
