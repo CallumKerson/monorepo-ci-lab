@@ -663,6 +663,48 @@ The configs of the linters only hk runs (`hk.pkl`, `typos.toml`,
 `golangci.yaml`, `rustfmt.toml`, `nextest.toml`) are in their language's
 input group, and still select every project.
 
+## Security audits
+
+`.github/workflows/audit.yaml` runs one auditor per ecosystem and uploads
+each one's SARIF report to GitHub code scanning under its own category. The
+auditors are tasks of the `audit/` project, so `mise run //audit:<name>`
+runs one locally and writes `audit/reports/<name>.sarif`.
+
+| Category | Auditor                                   | Reads                     |
+| -------- | ----------------------------------------- | ------------------------- |
+| python   | `uv audit --output-format sarif`          | `uv.lock`                 |
+| rust     | `cargo-audit audit --format sarif`        | `Cargo.lock`              |
+| go       | `govulncheck -format sarif`, per module   | each `go.work` module     |
+| node     | `osv-scanner scan source --format sarif`  | `pnpm-lock.yaml`          |
+| actions  | `jactionlint --format sarif --online=strict` | the workflows and actions |
+
+What had to be worked out:
+
+- **Findings don't fail the jobs.** An advisory can appear with no code
+  change, so failing would block unrelated pull requests. Code scanning
+  reports new alerts on a pull request through its own check, and the jobs
+  are not part of `ci-ok`.
+- **govulncheck checks one module at a time** and writes paths relative to
+  it. `audit/govulncheck.py` runs it in each `go.work` module, prefixes the
+  paths with the module's directory and merges the results into one run,
+  since code scanning takes one run per tool and category.
+- **pnpm audit has no SARIF output**, so osv-scanner reads the pnpm lockfile.
+- **jactionlint's default profile already gates every pull request** through
+  hk. The audit adds its online checks (known-vulnerable actions, impostor
+  commits, lock drift, release cooldown), with `strict` so a skipped lookup
+  fails rather than passing unchecked. The pedantic profile adds only style
+  and policy findings here.
+- **The auditors live in `audit/`, not the toolsets**, so bumping one leaves
+  every other project's cache keys alone. cargo-audit comes from its GitHub
+  releases: the registry's aqua entry installs the x86_64 macOS binary on
+  Apple silicon.
+- **Most lockfile findings repeat Dependabot alerts**, which already cover
+  `uv.lock`, `pnpm-lock.yaml`, `Cargo.lock` and `go.mod`. What code scanning
+  adds is govulncheck's reachability, RustSec's unmaintained and unsound
+  warnings, jactionlint's workflow checks and per-pull-request results.
+- **The tools mise pins are not audited.** `mise audit` has JSON output but
+  no SARIF yet (jdx/mise#16393).
+
 ## Known gaps and risks
 
 - **Experimental mise features.** `--affected`, the artifact cache, input
