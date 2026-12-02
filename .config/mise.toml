@@ -13,9 +13,21 @@ config_roots = ["libs/*", "apps/*", "apps/shop/[!.]*", "infra/*", "scripts", "re
 # to that project, so editing one starts its and its dependents' CI jobs, which
 # restore every result from the task cache.
 #
-# .config/mise holds the lint-only tools (conf.d/lint.toml): CI's test jobs
-# disable them, and `mise run lint --base` checks every file when they change.
-affected_ignore = ["README.md", "LICENSE", "docs/**", ".github/renovate.json", ".config/mise/**"]
+# The lint-only tools (.config/mise/conf.d/lint.toml) and the configs of the
+# linters only hk runs: CI's test jobs disable those tools, and
+# `mise run lint --base` checks every file when any of these change.
+affected_ignore = [
+  "README.md",
+  "LICENSE",
+  "docs/**",
+  ".github/renovate.json",
+  ".config/mise/**",
+  ".config/hk.pkl",
+  ".config/typos.toml",
+  ".config/rumdl.toml",
+  ".config/ryl.toml",
+  ".config/tombi.toml",
+]
 
 # What mise selects on its own, so this file declares no edge for it:
 # - a toolset file (toolsets/*.toml) selects the projects that `include` it;
