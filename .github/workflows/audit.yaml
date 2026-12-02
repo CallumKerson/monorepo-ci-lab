@@ -1,0 +1,82 @@
+# Vulnerability and workflow audits, reported to GitHub code scanning.
+#
+# One job per auditor (audit/.config/mise.toml), each uploading one SARIF
+# file under its own category, so code scanning tracks each tool's alerts
+# separately and closes them when a later run no longer reports them:
+#
+# - python: uv audit on uv.lock
+# - rust: cargo-audit on Cargo.lock (RustSec, which also flags unmaintained
+#   and unsound crates)
+# - go: govulncheck on each go.work module, which reports only vulnerable
+#   code the module can reach
+# - node: osv-scanner on pnpm-lock.yaml (pnpm audit has no SARIF output)
+# - actions: jactionlint's online checks of the workflows (known-vulnerable
+#   actions, impostor commits and the like) on top of the default profile
+#
+# Findings never fail a job: advisories appear without any code changing, so
+# failing would block unrelated pull requests. Code scanning shows new alerts
+# on a pull request through its own check. A job fails only when its auditor
+# writes no report. Not part of CI's ci-ok.
+#
+# Runs on pull requests (alerts on the diff), pushes to main (the baseline
+# pull requests are compared with) and daily (new advisories for unchanged
+# code).
+name: Audit
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "41 5 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # renovate: datasource=github-releases depName=jdx/mise extractVersion=^v(?<version>.+)$
+  MISE_VERSION: "2026.12.1"
+  # Only main writes the tool cache, as in CI.
+  SAVE_CACHE: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+
+jobs:
+  audit:
+    name: audit (${{ matrix.audit }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      security-events: write # upload the SARIF report
+    strategy:
+      fail-fast: false
+      matrix:
+        audit: [python, rust, go, node, actions]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        with:
+          version: ${{ env.MISE_VERSION }}
+          monorepo: false # `mise run` installs the audit project's tools
+          cache_key_prefix: mise-v6-audit-${{ matrix.audit }}
+          cache_save: ${{ env.SAVE_CACHE }}
+          cache_save_post: true
+      # Exits non-zero when it finds anything; the upload still runs.
+      - name: Audit
+        continue-on-error: true
+        env:
+          AUDIT: ${{ matrix.audit }}
+          GITHUB_TOKEN: ${{ github.token }} # jactionlint's online checks
+        run: mise run "//audit:$AUDIT"
+      # A fork's pull request gets a read-only token, which cannot upload.
+      - name: Upload to code scanning
+        if: github.event.pull_request.head.repo.full_name == github.repository || github.event_name != 'pull_request'
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: audit/reports/${{ matrix.audit }}.sarif
+          category: ${{ matrix.audit }}
