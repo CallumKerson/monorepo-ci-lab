@@ -1,45 +1,36 @@
+import subprocess
+
 import ci_plan
 
-ROOTS = {
-    "apps/py-cli": "uv:py-cli",
-    "infra/pulumi-py": "uv:pulumi-py",
-    "apps/ts-lambda": "node:@mono/ts-lambda",
-    "apps/go-cli": "go:github.com/CallumKerson/monorepo-ci-lab/apps/go-cli",
-    "apps/rs-cli": "cargo:rs-cli",
-}
 
-DRY_RUN = """\
-mise [dry-run] Would install dependency: //infra/pulumi-py:uv (missing .venv)
-[//apps/ts-lambda:typecheck] $ tsrs -p tsconfig.json
-[//apps/ts-lambda:typecheck] Finished in 283µs
-[//infra/pulumi-py:typecheck] $ ty check src tests
-[//infra/pulumi-py:test] $ uv run --frozen --no-sync pytest
-"""
-
-
-def test_closure_from_dry_run_lists_each_task_once() -> None:
-    assert ci_plan.closure_from_dry_run(DRY_RUN) == [
-        "//apps/ts-lambda:typecheck",
-        "//infra/pulumi-py:test",
-        "//infra/pulumi-py:typecheck",
-    ]
-
-
-def test_closure_ignores_colour_codes() -> None:
-    coloured = "\x1b[36m[//apps/ts-lambda:typecheck]\x1b[0m $ tsrs -p tsconfig.json\n"
-    assert ci_plan.closure_from_dry_run(coloured) == ["//apps/ts-lambda:typecheck"]
-
-
-def test_ecosystem_comes_from_the_owning_project() -> None:
-    assert ci_plan.ecosystem_of("//apps/ts-lambda:test", ROOTS) == "node"
-
-
-def test_one_job_per_project_with_its_closure_ecosystems() -> None:
-    closures = {
-        "//infra/pulumi-py:test": ci_plan.closure_from_dry_run(DRY_RUN),
-        "//apps/go-cli:test": ["//apps/go-cli:lint", "//apps/go-cli:test"],
+def task(name: str, project: str, *dependencies: tuple[str, str]) -> dict:
+    """A task entry as `mise run --affected-json` prints it."""
+    return {
+        "name": name,
+        "projects": [project],
+        "dependencies": [{"name": n, "projects": [p]} for n, p in dependencies],
     }
-    assert ci_plan.plan(closures, ROOTS) == {
+
+
+PULUMI_TEST = task(
+    "//infra/pulumi-py:test",
+    "uv:pulumi-py",
+    ("//infra/pulumi-py:typecheck", "uv:pulumi-py"),
+    ("//apps/ts-lambda:typecheck", "node:@mono/ts-lambda"),
+)
+GO_CLI_TEST = task(
+    "//apps/go-cli:test",
+    "go:github.com/CallumKerson/monorepo-ci-lab/apps/go-cli",
+    ("//apps/go-cli:lint", "go:github.com/CallumKerson/monorepo-ci-lab/apps/go-cli"),
+)
+
+
+def test_ecosystems_come_from_every_project_the_job_runs_tasks_in() -> None:
+    assert ci_plan.ecosystems_of(PULUMI_TEST) == "node-uv"
+
+
+def test_one_job_per_project_with_its_ecosystems() -> None:
+    assert ci_plan.plan([PULUMI_TEST, GO_CLI_TEST]) == {
         "include": [
             {"project": "apps/go-cli", "task": "//apps/go-cli:test", "ecosystems": "go"},
             {
@@ -52,61 +43,29 @@ def test_one_job_per_project_with_its_closure_ecosystems() -> None:
 
 
 def test_nothing_selected_means_an_empty_matrix() -> None:
-    assert ci_plan.plan({}, ROOTS) == {"include": []}
+    assert ci_plan.plan([]) == {"include": []}
 
 
 def test_a_task_another_job_runs_gets_no_job_of_its_own() -> None:
     # An app group's test depends on its components' tests, so a change in
     # one component selects both; the group's job runs the component's test.
-    roots = {
-        **ROOTS,
-        "apps/shop": "custom:shop",
-        "apps/shop/api": "cargo:shop-api",
-        "apps/shop/web": "node:@mono/shop-web",
-    }
-    closures = {
-        "//apps/shop/api:test": ["//apps/shop/api:lint", "//apps/shop/api:test"],
-        "//apps/shop:test": [
-            "//apps/shop/api:lint",
-            "//apps/shop/api:test",
-            "//apps/shop/web:test",
+    tasks = [
+        task("//apps/shop/api:test", "cargo:shop-api", ("//apps/shop/api:lint", "cargo:shop-api")),
+        task(
             "//apps/shop:test",
-        ],
-        "//apps/rs-cli:test": ["//apps/rs-cli:lint", "//apps/rs-cli:test"],
-    }
-    assert ci_plan.plan(closures, roots) == {
+            "custom:shop",
+            ("//apps/shop/api:lint", "cargo:shop-api"),
+            ("//apps/shop/api:test", "cargo:shop-api"),
+            ("//apps/shop/web:test", "node:@mono/shop-web"),
+        ),
+        task("//apps/rs-cli:test", "cargo:rs-cli", ("//apps/rs-cli:lint", "cargo:rs-cli")),
+    ]
+    assert ci_plan.plan(tasks) == {
         "include": [
             {"project": "apps/rs-cli", "task": "//apps/rs-cli:test", "ecosystems": "cargo"},
             {"project": "apps/shop", "task": "//apps/shop:test", "ecosystems": "cargo-custom-node"},
         ]
     }
-
-
-GRAPH = {
-    "projects": [
-        {"id": "custom:toolset-python", "root": "toolsets/python.toml", "dependencies": []},
-        {"id": "uv:py-common", "root": "libs/py-common", "dependencies": ["custom:toolset-python"]},
-        {"id": "uv:py-cli", "root": "apps/py-cli", "dependencies": ["uv:py-common"]},
-        {"id": "uv:py-agent", "root": "apps/py-agent", "dependencies": []},
-    ]
-}
-
-
-def test_a_project_reaches_its_toolset_directly_or_through_a_library() -> None:
-    includes = {
-        "libs/py-common": ["../../../toolsets/python.toml"],
-        "apps/py-cli": ["../../../toolsets/python.toml"],
-    }
-    assert ci_plan.toolset_gaps(GRAPH, includes) == []
-
-
-def test_a_project_that_cannot_reach_its_toolset_is_reported() -> None:
-    includes = {"apps/py-agent": ["../../../toolsets/python.toml"]}
-    assert ci_plan.toolset_gaps(GRAPH, includes) == [("uv:py-agent", "custom:toolset-python")]
-
-
-def test_includes_that_are_not_toolset_projects_are_ignored() -> None:
-    assert ci_plan.toolset_gaps(GRAPH, {"apps/py-agent": ["../shared.toml"]}) == []
 
 
 def test_a_workspace_project_without_a_test_task_is_reported() -> None:
@@ -116,8 +75,25 @@ def test_a_workspace_project_without_a_test_task_is_reported() -> None:
         "projects": [
             {"id": "uv:py-common", "root": "libs/py-common"},
             {"id": "uv:py-billing", "root": "services/py-billing"},
-            {"id": "custom:docs", "root": "docs"},
+            {"id": "custom:root-tsconfig", "root": "tsconfig.base.json"},
         ]
     }
     tasks = ["//libs/py-common:test", "//libs/py-common:typecheck"]
     assert ci_plan.untested_projects(graph, tasks) == ["uv:py-billing"]
+
+
+def test_a_full_run_compares_revisions_that_add_every_file(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@invalid"]
+    subprocess.run([*git[:1], "init", "-q"], check=True)
+    for path in ("README.md", "apps/a/main.go"):
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text("x\n")
+    subprocess.run([*git, "add", "."], check=True)
+    subprocess.run([*git, "commit", "-q", "-m", "First"], check=True)
+
+    base, head = ci_plan.full_run_revisions("HEAD")
+
+    # The three-dot form `--affected` uses: from their merge base.
+    diff = ci_plan.run("git", "diff", "--name-only", f"{base}...{head}")
+    assert diff.split() == ["README.md", "apps/a/main.go"]

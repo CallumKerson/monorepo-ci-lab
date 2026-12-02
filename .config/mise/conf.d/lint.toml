@@ -1,8 +1,8 @@
 # The file-local linters hk runs (tier 1), and hk itself. Nothing in a
 # project's tasks uses them, so they live apart from the root .config/mise.toml:
 #
-# - Selection: this directory is the task-less `custom:lint-tools` project, so
-#   bumping one selects no tier-2 jobs. `mise run lint --base` checks every
+# - Selection: this directory is in `affected_ignore`, so bumping one
+#   selects no tier-2 jobs. `mise run lint --base` checks every
 #   file instead of only the changed ones when this file changes.
 # - Cache keys: root tools reach every task, and mise puts every resolved tool
 #   in a task's cache key. CI's test jobs disable these
