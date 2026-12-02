@@ -1,0 +1,65 @@
+# Vulnerability and workflow audits, uploaded to GitHub code scanning by
+# .github/workflows/audit.yaml. Each task writes one SARIF file to reports/
+# and exits non-zero when it finds anything.
+#
+# The scanners live here, not in the toolsets, so bumping one changes no other
+# project's cache keys. uv audit needs uv, and govulncheck needs Go; cargo-audit
+# and osv-scanner only read lockfiles, so Rust and Node are not included.
+include = ["../../toolsets/python.toml", "../../toolsets/go.toml"]
+
+[tools]
+osv-scanner = "2.7.1"
+# Not the registry's aqua:rustsec/rustsec/cargo-audit, which installs the
+# x86_64 macOS binary on Apple silicon, where it cannot run without Rosetta.
+"github:rustsec/rustsec" = { version = "0.23.0", version_prefix = "cargo-audit/v", bin = "cargo-audit" }
+"go:golang.org/x/vuln/cmd/govulncheck" = "1.10.0"
+
+# Never cached: advisories change while the code does not.
+
+[tasks.python]
+description = "Audit uv.lock (the whole uv workspace) with uv audit"
+dir = "{{ config_root }}/.."
+run = """
+mkdir -p audit/reports
+uv audit --frozen --preview-features audit-command --output-format sarif > audit/reports/python.sarif
+"""
+
+[tasks.rust]
+description = "Audit Cargo.lock (the whole Cargo workspace) against RustSec with cargo-audit"
+dir = "{{ config_root }}/.."
+run = """
+mkdir -p audit/reports
+cargo-audit audit --file Cargo.lock --format sarif > audit/reports/rust.sarif
+"""
+
+[tasks.go]
+description = "Audit every go.work module with govulncheck, which reports only reachable code"
+dir = "{{ config_root }}/.."
+run = "uv run --no-project audit/govulncheck.py audit/reports/go.sarif"
+
+[tasks.node]
+description = "Audit pnpm-lock.yaml with osv-scanner (pnpm audit has no SARIF output)"
+dir = "{{ config_root }}/.."
+run = """
+mkdir -p audit/reports
+osv-scanner scan source --lockfile pnpm-lock.yaml --format sarif > audit/reports/node.sarif
+"""
+
+[tasks.actions]
+description = "Check the workflows with jactionlint, online checks included (needs GITHUB_TOKEN)"
+dir = "{{ config_root }}/.."
+# The default profile, which hk already enforces, plus the checks that query
+# GitHub: known-vulnerable actions, impostor commits, lock drift and so on.
+# strict: fail rather than skip a lookup, so a rate limit cannot hide one.
+run = """
+mkdir -p audit/reports
+jactionlint --format sarif --online=strict --online-token-env=GITHUB_TOKEN > audit/reports/actions.sarif
+"""
+
+[tasks.test]
+description = "Tests for govulncheck.py"
+run = "uv run --no-project --with pytest==9.2.0 pytest -q --junit-xml=reports/pytest.junit.xml tests"
+env = { PYTHONPATH = "." }
+sources = ["*.py", "tests/**/*.py", ".config/mise.toml", "../toolsets/python.toml"]
+outputs = ["reports/pytest.junit.xml"]
+cache = { enabled = true }
