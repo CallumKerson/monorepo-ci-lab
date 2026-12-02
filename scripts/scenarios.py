@@ -265,17 +265,12 @@ SCENARIOS = (
     ),
     Scenario(
         "11",
-        "pnpm-lock.yaml change for ts-cli's dependency only",
+        "ts-cli dependency bump (package.json and pnpm-lock.yaml), as Renovate makes it",
         frozenset({"node:@mono/ts-cli"}),
         acceptable=TS_ALL | SHOP_TS | {"uv:pulumi-py"},
-        # Base resolves kleur 4.1.4 under ts-cli's ^4 range; the change moves
-        # the lockfile alone back to main's resolution.
-        setup=(
-            cmd("apps/ts-cli", "pnpm", "add", "kleur@4.1.4", "--filter", "@mono/ts-cli"),
-            replace("apps/ts-cli/package.json", '"kleur": "4.1.4"', '"kleur": "^4"'),
-            cmd("apps/ts-cli", "pnpm", "install", "--lockfile-only"),
-        ),
-        harmless=(restore("pnpm-lock.yaml"),),
+        # Dependencies are pinned exactly, so the base pins the previous kleur.
+        setup=(cmd("apps/ts-cli", "pnpm", "add", "kleur@4.1.4", "--filter", "@mono/ts-cli"),),
+        harmless=(restore("apps/ts-cli/package.json"), restore("pnpm-lock.yaml")),
     ),
     Scenario(
         "12a",
@@ -379,8 +374,8 @@ SCENARIOS = (
         harmless=(
             replace(
                 ".config/mise/conf.d/lint.toml",
-                'tombi = { version = "1.11.1"',
                 'tombi = { version = "1.11.3"',
+                'tombi = { version = "1.11.1"',
             ),
         ),
     ),
