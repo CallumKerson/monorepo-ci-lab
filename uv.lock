@@ -11,9 +11,6 @@ members = [
     "py-lambda",
 ]
 
-[manifest.dependency-groups]
-dev = [{ name = "pytest", specifier = "==9.2.0" }]
-
 [[package]]
 name = "aws-lambda-powertools"
 version = "3.41.0"
@@ -320,16 +317,34 @@ dependencies = [
     { name = "py-common" },
 ]
 
+[package.dev-dependencies]
+dev = [
+    { name = "pytest" },
+]
+
 [package.metadata]
 requires-dist = [
     { name = "pulumi", specifier = "==3.278.0" },
     { name = "py-common", editable = "libs/py-common" },
 ]
 
+[package.metadata.requires-dev]
+dev = [{ name = "pytest", specifier = "==9.2.0" }]
+
 [[package]]
 name = "py-agent"
 version = "0.2.0"
 source = { editable = "apps/py-agent" }
+
+[package.dev-dependencies]
+dev = [
+    { name = "pytest" },
+]
+
+[package.metadata]
+
+[package.metadata.requires-dev]
+dev = [{ name = "pytest", specifier = "==9.2.0" }]
 
 [[package]]
 name = "py-cli"
@@ -340,16 +355,34 @@ dependencies = [
     { name = "py-common" },
 ]
 
+[package.dev-dependencies]
+dev = [
+    { name = "pytest" },
+]
+
 [package.metadata]
 requires-dist = [
     { name = "click", specifier = "==8.5.1" },
     { name = "py-common", editable = "libs/py-common" },
 ]
 
+[package.metadata.requires-dev]
+dev = [{ name = "pytest", specifier = "==9.2.0" }]
+
 [[package]]
 name = "py-common"
 version = "0.1.0"
 source = { editable = "libs/py-common" }
+
+[package.dev-dependencies]
+dev = [
+    { name = "pytest" },
+]
+
+[package.metadata]
+
+[package.metadata.requires-dev]
+dev = [{ name = "pytest", specifier = "==9.2.0" }]
 
 [[package]]
 name = "py-lambda"
@@ -360,11 +393,19 @@ dependencies = [
     { name = "py-common" },
 ]
 
+[package.dev-dependencies]
+dev = [
+    { name = "pytest" },
+]
+
 [package.metadata]
 requires-dist = [
     { name = "aws-lambda-powertools", specifier = "==3.41.0" },
     { name = "py-common", editable = "libs/py-common" },
 ]
+
+[package.metadata.requires-dev]
+dev = [{ name = "pytest", specifier = "==9.2.0" }]
 
 [[package]]
 name = "pygments"

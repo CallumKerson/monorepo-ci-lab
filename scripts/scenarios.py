@@ -90,8 +90,11 @@ SHOP_ALL = frozenset(
 )
 
 TS_ALL = frozenset(
-    f"node:@mono/{p}" for p in ("ts-core", "ts-ui-kit", "web-ui", "ts-lambda", "ts-cli")
+    f"node:@mono/{p}"
+    for p in ("ts-core", "ts-ui-kit", "web-ui", "ts-lambda", "ts-cli", "pages-site")
 )
+PY_DIRS = ("libs/py-common", "apps/py-cli", "apps/py-lambda", "apps/py-agent", "infra/pulumi-py")
+PY_ALL = frozenset(f"uv:{d.rsplit('/', 1)[1]}" for d in PY_DIRS)
 
 SCENARIOS = (
     Scenario(
@@ -247,7 +250,7 @@ SCENARIOS = (
     Scenario(
         "9",
         "docs only",
-        frozenset({"custom:docs"}),  # a project with no tasks
+        frozenset(),  # docs/** is in affected_ignore
         harmless=(append("docs/architecture.md", "\nMore detail to come.\n"),),
         # Built at run time so no spell checker (or a pre-commit fix) can correct
         # the fixture itself.
@@ -263,29 +266,35 @@ SCENARIOS = (
     ),
     Scenario(
         "11",
-        "pnpm-lock.yaml change for ts-cli's dependency only",
+        "ts-cli dependency bump (package.json and pnpm-lock.yaml), as Renovate makes it",
         frozenset({"node:@mono/ts-cli"}),
         acceptable=TS_ALL | SHOP_TS | {"uv:pulumi-py"},
-        # Base resolves kleur 4.1.4 under ts-cli's ^4 range; the change moves
-        # the lockfile alone back to main's resolution.
-        setup=(
-            cmd("apps/ts-cli", "pnpm", "add", "kleur@4.1.4", "--filter", "@mono/ts-cli"),
-            replace("apps/ts-cli/package.json", '"kleur": "4.1.4"', '"kleur": "^4"'),
-            cmd("apps/ts-cli", "pnpm", "install", "--lockfile-only"),
-        ),
-        harmless=(restore("pnpm-lock.yaml"),),
+        # Dependencies are pinned exactly, so the base pins the previous kleur.
+        setup=(cmd("apps/ts-cli", "pnpm", "add", "kleur@4.1.4", "--filter", "@mono/ts-cli"),),
+        harmless=(restore("apps/ts-cli/package.json"), restore("pnpm-lock.yaml")),
     ),
     Scenario(
         "12a",
-        "Cargo.lock change",
-        ALL,
+        "Cargo.lock change (itoa, through serde_json)",
+        # The crates that lock serde_json, and shop-api's dependents.
+        frozenset({"cargo:rs-cli", "cargo:rs-tool"}) | SHOP_ALL,
         setup=(cmd("libs/rs-core", "cargo", "update", "-p", "itoa", "--precise", "1.0.14"),),
         harmless=(restore("Cargo.lock"),),
     ),
     Scenario(
         "12b",
-        "uv.lock change",
-        ALL,
+        "uv.lock change (jmespath, through py-lambda's powertools)",
+        frozenset({"uv:py-lambda", "uv:pulumi-py"}),
+        setup=(cmd("apps/py-lambda", "uv", "lock", "--upgrade-package", "jmespath==1.0.1"),),
+        harmless=(restore("uv.lock"),),
+    ),
+    Scenario(
+        "12c",
+        "uv.lock change (pygments, through pytest)",
+        # Every Python project declares pytest in its own dev group, so mise
+        # attributes the change to all of them. In the virtual root's dev
+        # group, it selected none: the root is not a workspace member.
+        PY_ALL,
         setup=(cmd("libs/py-common", "uv", "lock", "--upgrade-package", "pygments==2.18.0"),),
         harmless=(restore("uv.lock"),),
     ),
@@ -339,19 +348,19 @@ SCENARIOS = (
     Scenario(
         "21",
         "root README only",
-        frozenset({"custom:readme"}),  # a project of one file, with no tasks
+        frozenset(),  # in affected_ignore
         harmless=(append("README.md", "\nRun `mise run lint` before pushing.\n"),),
     ),
     Scenario(
         "22",
         "root LICENSE only",
-        frozenset({"custom:license"}),  # a project of one file, with no tasks
+        frozenset(),  # in affected_ignore
         harmless=(append("LICENSE", "\nSee README.md for what this covers.\n"),),
     ),
     Scenario(
         "23",
         "Renovate config only",
-        frozenset({"custom:renovate"}),  # a project of one file, with no tasks
+        frozenset(),  # in affected_ignore
         harmless=(
             replace(
                 ".github/renovate.json", '"extends"', '"timezone": "Europe/London",\n  "extends"'
@@ -362,29 +371,20 @@ SCENARIOS = (
     Scenario(
         "18",
         "lint tool bump (tombi)",
-        frozenset({"custom:lint-tools"}),
+        frozenset(),  # .config/mise/** is in affected_ignore
         harmless=(
             replace(
                 ".config/mise/conf.d/lint.toml",
-                'tombi = { version = "1.11.1"',
                 'tombi = { version = "1.11.3"',
+                'tombi = { version = "1.11.1"',
             ),
         ),
     ),
     Scenario(
         "19",
         "Python toolset bump (uv)",
-        frozenset(
-            {
-                "custom:toolset-python",
-                "custom:scripts",
-                "uv:py-common",
-                "uv:py-cli",
-                "uv:py-lambda",
-                "uv:py-agent",
-                "uv:pulumi-py",
-            }
-        ),
+        # The projects whose config includes toolsets/python.toml.
+        PY_ALL | {"custom:scripts", "custom:release"},
         harmless=(replace("toolsets/python.toml", 'uv = "0.13.9"', 'uv = "0.13.8"'),),
     ),
     Scenario(
@@ -392,7 +392,6 @@ SCENARIOS = (
         "Go toolset bump (golangci-lint)",
         frozenset(
             {
-                "custom:toolset-go",
                 "go:github.com/CallumKerson/monorepo-ci-lab/libs/go-common",
                 "go:github.com/CallumKerson/monorepo-ci-lab/apps/go-cli",
                 "go:github.com/CallumKerson/monorepo-ci-lab/apps/go-service",
@@ -401,6 +400,38 @@ SCENARIOS = (
         harmless=(
             replace("toolsets/go.toml", 'golangci-lint = "2.15.0"', 'golangci-lint = "2.14.0"'),
         ),
+    ),
+    Scenario(
+        "24",
+        "root tsconfig.base.json (a project ts-core depends on)",
+        TS_ALL | SHOP_TS | {"custom:root-tsconfig", "uv:pulumi-py"},
+        harmless=(
+            replace(
+                "tsconfig.base.json",
+                '"types": []',
+                '"types": [],\n    "noFallthroughCasesInSwitch": true',
+            ),
+        ),
+    ),
+    Scenario(
+        "25",
+        "dev dependency bump (pytest), as Renovate makes it",
+        # scripts and release pin their own pytest (`uv run --with`), so they
+        # are not selected.
+        PY_ALL,
+        harmless=(
+            *(
+                replace(f"{d}/pyproject.toml", '"pytest==9.2.0"', '"pytest==9.1.0"')
+                for d in PY_DIRS
+            ),
+            cmd("libs/py-common", "uv", "lock"),
+        ),
+    ),
+    Scenario(
+        "26",
+        "hk-only linter config (typos)",
+        frozenset(),  # in affected_ignore; tier 1 checks every file
+        harmless=(append(".config/typos.toml", "\n# Words to accept go above.\n"),),
     ),
 )
 

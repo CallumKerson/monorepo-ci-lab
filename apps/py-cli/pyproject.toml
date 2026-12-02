@@ -7,6 +7,9 @@ dependencies = ["click==8.5.1", "py-common"]
 [project.scripts]
 py-cli = "py_cli:main"
 
+[dependency-groups]
+dev = ["pytest==9.2.0"]
+
 [build-system]
 requires = ["uv_build==0.13.9"]
 build-backend = "uv_build"
