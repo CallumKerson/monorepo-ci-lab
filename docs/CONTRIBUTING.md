@@ -30,23 +30,17 @@ project that your change can break.
 - **TypeScript**: a `"workspace:*"` (or any) dependency on another workspace
   package in `package.json`.
 - **Rust**: a `path` dependency, directly or through `workspace = true`.
+- **Go**: a `require` line in `go.mod` for another module in `go.work`. Keep
+  the matching `replace` too, which `go mod tidy` needs.
 
 Nothing else is needed for these.
 
 ### Dependencies you must declare
 
-- **Go**: mise does not read `require` in `go.mod`. When a Go module imports
-  another module in this repository, add an edge in the root `.config/mise.toml`:
-
-  ```toml
-  [monorepo.projects."go:github.com/CallumKerson/monorepo-ci-lab/apps/my-app"]
-  depends_add = ["go:github.com/CallumKerson/monorepo-ci-lab/libs/my-lib"]
-  ```
-
 - **Across languages, or through files**: when a project reads, packages or
   tests another project's files (as `infra/pulumi-py` does with the Lambda
-  handlers in `apps/ts-lambda` and `apps/py-lambda`), declare the edge the same
-  way:
+  handlers in `apps/ts-lambda` and `apps/py-lambda`), add an edge in the root
+  `.config/mise.toml`:
 
   ```toml
   [monorepo.projects."uv:pulumi-py"]
@@ -84,21 +78,14 @@ Nothing else is needed for these.
   `[deps]` provider's `dir` or a task's `sources`, resolves from the project
   directory.
 
-- If the project depends on no library in its language, give it an edge to
-  its toolset, so a tool bump selects it (`ci_plan.py` fails the plan and
-  prints the edge to add if you forget):
-
-  ```toml
-  [monorepo.projects."uv:my-app"]
-  depends_add = ["custom:toolset-python"]
-  ```
-
 - A file that belongs to no project, at the repository root or in a new
   top-level directory, selects every project. That is deliberate for shared
-  configuration. For a directory of files that no task reads, add a task-less
-  project as `docs/` does (`[monorepo.projects."custom:docs"]`); for a single
-  file, give the file as its `root`, as the root `README.md`, `LICENSE`
-  and `.github/renovate.json` do. A README inside a project belongs to that
+  configuration. For files that no task reads, add a glob to
+  `[monorepo].affected_ignore`, as `docs/**`, the root `README.md`, `LICENSE`
+  and `.github/renovate.json` are. A file that some projects' tasks read but
+  that is not a workspace manifest can be a task-less project of one file
+  that those projects depend on, as `tsconfig.base.json` is
+  (`custom:root-tsconfig`). A README inside a project belongs to that
   project: editing it starts CI jobs for the project and its dependents,
   which restore every result from the task cache.
   If a task reads the README (doctests, `include_str!`, package metadata),
@@ -107,16 +94,18 @@ Nothing else is needed for these.
 ## Tools
 
 - A language's tools go in its file in `toolsets/`, which the language's
-  projects include. Each file is a task-less project (`custom:toolset-<name>`)
-  that those projects depend on, so bumping a tool there selects only them.
-- The root workspace files (`package.json`, `pyproject.toml`, `go.work`,
-  `Cargo.toml`, their lockfiles and the like) are task-less projects too,
-  each a dependency of its language's toolset, so a change to one (a root
-  dev dependency bump) selects only that language's projects. A new root
-  file belongs to no project and selects every project: declare it the same
-  way in `.config/mise.toml`.
+  projects include. mise selects the projects whose config includes a changed
+  file, so bumping a tool there selects only them (direct includes only: a
+  toolset must not include another file).
+- The root workspace manifests (`package.json`, `pnpm-workspace.yaml`,
+  `pyproject.toml`, `go.work`, `Cargo.toml`) select only their language's
+  projects, and the lockfiles (`pnpm-lock.yaml`, `uv.lock`, `Cargo.lock`)
+  only the projects whose locked dependencies changed, and their dependents.
+  A `uv.lock` change to a package that only the root `pyproject.toml`'s dev group
+  uses selects nothing (see Known gaps in REPORT.md).
 - Tools that only hk runs (file-local linters, and hk itself) go in
-  `.config/mise/conf.d/lint.toml`. Bumping one selects no projects, and
+  `.config/mise/conf.d/lint.toml`, which is in `affected_ignore`. Bumping one
+  selects no projects, and
   `mise run lint --base` then checks every file, not just the changed ones.
   CI's test jobs disable these tools, so they stay out of task cache keys.
 - Only tools that both hk and project tasks run go in the root

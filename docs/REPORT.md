@@ -42,7 +42,7 @@ times.
 
 | Tool                        | Version                                |
 | --------------------------- | -------------------------------------- |
-| mise                        | 2026.11.11 locally; CI pins 2026.12.0  |
+| mise                        | 2026.12.1                              |
 | hk / pkl                    | 2.13.0 / 0.33.1                        |
 | Python / uv / ruff / ty     | 3.14.10 / 0.13.9 / 0.17.6 / 0.0.107    |
 | pytest / pulumi             | 9 / 3.277.0                            |
@@ -82,10 +82,13 @@ through each project's `fmt` task; `mise run fmt` fixes everything.
 1. **plan** finds the merge base (`git merge-base origin/$BASE_REF HEAD` for a
    PR, the merge group's base SHA in a merge queue, none on main, which means
    a full run). It logs `--affected-explain`, then runs
-   `mise run //scripts:plan`, which asks mise for the affected `test` tasks
-   and each one's closure (`mise run --dry-run`), and returns one matrix
-   entry per project: its directory, its task and the ecosystems in its
-   closure. The script keeps no project or tool list.
+   `mise run //scripts:plan`, which asks mise for the affected `test` tasks,
+   each with every task it runs and the projects that own them
+   (`--affected-json`), and returns one matrix entry per project: its
+   directory, its task and the ecosystems of those projects. A full run asks
+   the same question between two throwaway commits, one empty and one with
+   the whole tree, so every file counts as changed. The script keeps no
+   project or tool list.
 2. **lint** runs tier 1. It installs only the root's tools, all of them lazy,
    so hk and each linter install the first time they run.
 3. **test** runs one job per affected project, named after the project's
@@ -410,7 +413,7 @@ Six more came out of running on GitHub:
 12. **Keep measurement output inside a project.** A file outside every
     project selects every project, so writing results to a root `results/`
     directory made a re-measurement run all 17 projects. They now go to
-    `docs/results/`, which the task-less `custom:docs` project owns.
+    `docs/results/`, which `affected_ignore` covers.
 13. **Cache the Rust toolchain, with the minimal profile.** rustup keeps
     toolchains in `~/.rustup`, outside mise's data directory, so mise-action's
     tool cache never held one and each Rust job spent about 9 s installing
@@ -450,10 +453,13 @@ Three more details of mise worth knowing:
   `mise run //apps/rs-cli:test //libs/rs-core:test` gave nextest a test
   filter that matched nothing (issue #43). Only `--no-tests=fail` made it an
   error rather than a pass.
-- A file outside every project selects every project, and mise has no
-  setting to exclude paths. `docs/` is a task-less project (`custom:docs`) so
-  a docs-only change selects nothing; a change to `.github/`, `.config/hk.pkl` or the
-  root config still runs everything, which is the safe answer.
+- A file outside every project selects every project. Files no tier-2 task
+  reads (`docs/**`, the root `README.md` and `LICENSE`, Renovate's config,
+  the lint tools and hk-only linter configs) are in
+  `[monorepo].affected_ignore`, so a change to them selects nothing. Before
+  mise 2026.12.1 each needed a task-less project of its own. A change to
+  `.github/` or the root config still runs everything, which is the safe
+  answer.
 - Projects see the root's input groups only with
   `[task_config] cascade = true`.
 
@@ -461,10 +467,13 @@ Three more details of mise worth knowing:
 
 | Edge                             | Declared in the root `.config/mise.toml`          | Why mise cannot infer it                                |
 | -------------------------------- | ------------------------------------------------- | ------------------------------------------------------- |
-| go-cli → go-common               | `[monorepo.projects."go:…/go-cli"]` `depends_add` | mise does not read `require` in `go.mod`                |
 | pulumi-py → ts-lambda, py-lambda | `[monorepo.projects."uv:pulumi-py"]` `depends_add` | pulumi-py reads their source files; no manifest says so |
 | shop → its components            | `[monorepo.projects."custom:shop"]` `depends_add` | the group is a directory, not a package                 |
 | shop-client → shop-api           | `[monorepo.projects."node:@mono/shop-client"]` `depends_add` | the client's tests read the API's `routes.json` |
+| ts-core → `tsconfig.base.json`   | `[monorepo.projects."node:@mono/ts-core"]` `depends_add` | not a workspace manifest; every TS project extends it |
+
+Since mise 2026.12.1, Go edges come from `require` lines in `go.mod`, so
+go-cli → go-common needs no declaration.
 
 `docs/CONTRIBUTING.md` explains how to declare one and prove it with a
 scenario.
@@ -495,8 +504,11 @@ mise sets an entry's modification time when it stores the entry and again on
 every hit, read-only included, and treats it as the entry's last use. Jobs on
 main upload every entry newer than the restore, so hits travel to `ci-ok`
 along with new entries, and `actions/cache` keeps modification times through
-the round trip. `ci-ok` then deletes entries whose files are all older than 14
-days (`.github/actions/save-task-cache/prune.sh`) before saving.
+the round trip. `ci-ok` then runs `mise cache prune` with
+`MISE_TASK_CACHE_MAX_AGE=14d`, which removes each entry unused for 14 days
+whole, before saving. Before mise 2026.12.1, prune judged each file by its
+access time and could leave a manifest without its archive, so a script did
+this.
 
 Main runs only affected projects, so an unchanged project's entries would
 age out even though its dependents' PRs still use them. The weekly refresh (a
@@ -597,9 +609,9 @@ repository-wide. A bump should cost only the projects that use the tool.
 | Bump (scenario)            | Projects selected, before | After                         |
 | -------------------------- | ------------------------- | ----------------------------- |
 | tombi or hk (18)           | 22                        | 0; tier 1 checks every file   |
-| uv (19)                    | 22                        | 7: Python, and `scripts`      |
-| golangci-lint (20)         | 22                        | 4: Go                         |
-| cargo-nextest              | 22                        | 8: Rust, and the shop app     |
+| uv (19)                    | 22                        | 7: Python, `scripts`, `release` |
+| golangci-lint (20)         | 22                        | 3: Go                         |
+| cargo-nextest              | 22                        | 7: Rust, and the shop app     |
 | pnpm                       | 22                        | 10: TypeScript, and pulumi-py |
 | oxlint, root config (10)   | 22                        | 22                            |
 
@@ -618,14 +630,12 @@ What mise does, measured with the task cache:
   missed every task, even with `global_inputs` empty. mise has no setting to
   leave a tool out of the key.
 
-The changes, about 110 lines of config (half of it comments, a fifth the
-eight edges) and 55 of Python, plus tests:
+The changes:
 
 1. **Lint tools moved to `.config/mise/conf.d/lint.toml`.** mise reads it as
    part of the root config, so hk and its linters work everywhere as before,
-   including git hooks. Its directory is a task-less project
-   (`custom:lint-tools`) with no dependents, so a bump selects no tier-2
-   jobs.
+   including git hooks. Its directory is in `affected_ignore`, so a bump
+   selects no tier-2 jobs.
 2. **CI's test jobs disable those tools** (`MISE_DISABLE_TOOLS`, built from
    that file with `mise config get`). No task there runs them, and with them
    out of the key a bump leaves every result cached.
@@ -633,35 +643,36 @@ eight edges) and 55 of Python, plus tests:
    the root config, `hk.pkl`, the lint tools or a linter's config. Before, a
    linter bump or a new hk rule was checked only against the files the
    change touched, so a new finding in an untouched file reached main.
-4. **Each toolset file is a task-less project** (`custom:toolset-python`,
-   whose `root` is the file itself), and the projects at the bottom of each
-   language's graph depend on it, eight edges in all. The rest reach it
-   through their libraries.
-5. **`ci_plan.py` checks the edges.** mise does not see `include`, so a new
-   project with no library would silently miss tool bumps. The plan now fails
-   for any project that includes a toolset it cannot reach, and prints the
-   edge to add.
-6. **oxlint stays in the root config.** hk's tier-1 step and the TypeScript
+4. **mise selects the projects that include a changed toolset.** Since
+   mise 2026.12.1, a change to a file a project's config `include`s selects
+   that project and its dependents. Before, each toolset file was a
+   task-less project that the bottom of each language's graph depended on
+   (eight declared edges), and `ci_plan.py` failed the plan for a project
+   that could not reach its toolset.
+5. **oxlint stays in the root config.** hk's tier-1 step and the TypeScript
    lint tasks both run it, so it cannot be disabled in test jobs, and it must
    select the TypeScript projects. Its bumps still run everything.
 
-Not covered: the linters' own config files in `.config/` (`typos.toml`,
-`rumdl.toml` and so on) still belong to no project, so editing one selects
-every project, though tier 2 never reads them. The same task-less project
-would need them in one directory.
+The configs of the linters only hk runs (`hk.pkl`, `typos.toml`,
+`rumdl.toml`, `ryl.toml`, `tombi.toml`) are in `affected_ignore` too
+(scenario 26). The ones project tasks read (`oxlintrc.json`,
+`golangci.yaml`, `rustfmt.toml`, `nextest.toml`) are in their language's
+input group, and still select every project.
 
 ## Known gaps and risks
 
 - **Experimental mise features.** `--affected`, the artifact cache, input
   groups, `global_inputs`, `[deps]` and `task_config.cascade` are all
-  experimental, so flags and output may change. `ci_plan.py` parses
-  `--affected-json` and the dry-run output, and its tests pin the format it
-  expects.
+  experimental, so flags and output may change. `ci_plan.py` reads
+  `--affected-json`, and its tests pin the format it expects.
 - **Edges no manifest shows.** A project that reads another project's files
   needs a declared edge, or CI silently skips it.
-- **Over-selection.** `uv.lock` and `Cargo.lock` changes select every project
-  in every language; mise attributes only `pnpm-lock.yaml` changes. A root
-  `README.md` would too, so keep prose in `docs/`.
+- **A dev-only `uv.lock` change selects nothing.** mise attributes lockfile
+  changes to workspace members, and the virtual root is not one. A bump of a
+  package only the root `pyproject.toml`'s dev group pulls in (pygments,
+  through pytest) selects no project, though every Python project's tests
+  run it from the shared venv (scenario 12c). The next push to main is a
+  full run and catches a break there, after merging.
 - **Cache poisoning.** PRs never write shared caches, so a bad entry can come
   only from main. The task cache assumes deterministic tasks; a test that
   reads the clock, the network or undeclared files must not be cached.
@@ -669,11 +680,6 @@ would need them in one directory.
   warning, and a save that saves nothing still passes. Check that main
   actually wrote each cache (`gh api repos/{owner}/{repo}/actions/caches`)
   after changing a path.
-- **A miss cascades in read-only mode.** When a task misses the cache in a PR
-  (read-only), it records no key, so every task that depends on it misses too
-  (`dependency completed without a cache key`). This costs nothing when the
-  upstream task changed, since the dependents' keys change with it, but it
-  means a lost cache entry reruns everything downstream.
 - **An entry only PRs use can still age out.** PRs use entries but never
   save, so an entry stays only while jobs on main hit it. The weekly refresh
   covers every current entry; if it stops running, entries for projects main
