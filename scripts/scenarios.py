@@ -93,7 +93,8 @@ TS_ALL = frozenset(
     f"node:@mono/{p}"
     for p in ("ts-core", "ts-ui-kit", "web-ui", "ts-lambda", "ts-cli", "pages-site")
 )
-PY_ALL = frozenset(f"uv:{p}" for p in ("py-common", "py-cli", "py-lambda", "py-agent", "pulumi-py"))
+PY_DIRS = ("libs/py-common", "apps/py-cli", "apps/py-lambda", "apps/py-agent", "infra/pulumi-py")
+PY_ALL = frozenset(f"uv:{d.rsplit('/', 1)[1]}" for d in PY_DIRS)
 
 SCENARIOS = (
     Scenario(
@@ -289,10 +290,10 @@ SCENARIOS = (
     ),
     Scenario(
         "12c",
-        "uv.lock change (pygments, through the root dev group's pytest)",
-        # Every Python project's tests run pytest from the root venv, so all
-        # should be selected. mise attributes uv.lock changes to workspace
-        # members only, and the root is not one, so it selects none: a gap.
+        "uv.lock change (pygments, through pytest)",
+        # Every Python project declares pytest in its own dev group, so mise
+        # attributes the change to all of them. In the virtual root's dev
+        # group, it selected none: the root is not a workspace member.
         PY_ALL,
         setup=(cmd("libs/py-common", "uv", "lock", "--upgrade-package", "pygments==2.18.0"),),
         harmless=(restore("uv.lock"),),
@@ -414,12 +415,15 @@ SCENARIOS = (
     ),
     Scenario(
         "25",
-        "root dev dependency bump (pytest), as Renovate makes it",
-        # A root workspace manifest selects its provider's projects. scripts
-        # and release pin their own pytest (`uv run --with`), so they are not.
+        "dev dependency bump (pytest), as Renovate makes it",
+        # scripts and release pin their own pytest (`uv run --with`), so they
+        # are not selected.
         PY_ALL,
         harmless=(
-            replace("pyproject.toml", '"pytest==9.2.0"', '"pytest==9.1.0"'),
+            *(
+                replace(f"{d}/pyproject.toml", '"pytest==9.2.0"', '"pytest==9.1.0"')
+                for d in PY_DIRS
+            ),
             cmd("libs/py-common", "uv", "lock"),
         ),
     ),
