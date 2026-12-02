@@ -1,5 +1,5 @@
 # Root of the monorepo: shared tools, project graph and task templates.
-min_version = "2026.11.10"
+min_version = "2026.12.1"
 monorepo_root = true
 
 [monorepo]
@@ -8,35 +8,28 @@ monorepo_root = true
 # `*` also matches the group's own .config directory and makes it a project.
 config_roots = ["libs/*", "apps/*", "apps/shop/[!.]*", "infra/*", "scripts", "release"]
 
-# --- Edges the workspace manifests cannot see -------------------------------
-# Go: mise does not read go.mod `require`, so declare Go edges here.
-[monorepo.projects."go:github.com/CallumKerson/monorepo-ci-lab/apps/go-cli"]
-depends_add = ["go:github.com/CallumKerson/monorepo-ci-lab/libs/go-common"]
+# Files no task reads, so changing one selects no tier-2 jobs. Without this, a
+# file in no project selects every project. A README inside a project belongs
+# to that project, so editing one starts its and its dependents' CI jobs, which
+# restore every result from the task cache.
+#
+# .config/mise holds the lint-only tools (conf.d/lint.toml): CI's test jobs
+# disable them, and `mise run lint --base` checks every file when they change.
+affected_ignore = ["README.md", "LICENSE", "docs/**", ".github/renovate.json", ".config/mise/**"]
 
+# What mise selects on its own, so this file declares no edge for it:
+# - a toolset file (toolsets/*.toml) selects the projects that `include` it;
+# - a root workspace manifest (pyproject.toml, package.json,
+#   pnpm-workspace.yaml, go.work, Cargo.toml) selects its language's projects;
+# - a lockfile (uv.lock, pnpm-lock.yaml, Cargo.lock) selects the projects whose
+#   locked dependencies changed;
+# - Go edges come from go.mod `require` lines.
+
+# --- Edges the workspace manifests cannot see -------------------------------
 # Cross-language: pulumi-py packages both Lambda apps and its tests read
 # their handler sources, so a change in either app must select pulumi-py.
 [monorepo.projects."uv:pulumi-py"]
 depends_add = ["node:@mono/ts-lambda", "uv:py-lambda"]
-
-# docs/ is its own (task-less) project so a docs-only change selects nothing
-# in tier 2. Without this, files outside any project select every project.
-[monorepo.projects."custom:docs"]
-root = "docs"
-
-# The root README and LICENSE too, each a project of one file: a project has
-# one root, so they can't share one. A README inside a project belongs to that
-# project, so editing one starts its and its dependents' CI jobs, which
-# restore every result from the task cache.
-[monorepo.projects."custom:readme"]
-root = "README.md"
-
-[monorepo.projects."custom:license"]
-root = "LICENSE"
-
-# Renovate's config: no task reads it, and .github/ belongs to no project, so
-# without this a change to it would select every project.
-[monorepo.projects."custom:renovate"]
-root = ".github/renovate.json"
 
 # An app group: one app made of several projects (apps/shop/*), see
 # docs/CONTRIBUTING.md. Declared as a project so its own files (its
@@ -50,91 +43,22 @@ depends_add = ["cargo:shop-api", "node:@mono/shop-client", "node:@mono/shop-web"
 [monorepo.projects."node:@mono/shop-client"]
 depends_add = ["cargo:shop-api"]
 
-# --- Tool versions ---------------------------------------------------------------
-# A tool bump should select only the projects that use the tool. Each toolset
-# file is a task-less project, and the projects that include it depend on it,
-# directly or through a library: these edges are on the projects at the bottom
-# of each language's graph. ci_plan.py fails if a project that includes a
-# toolset cannot reach its project. The lint tools (.config/mise/conf.d) are a
-# task-less project with no dependents. See "Tool bumps" in docs/REPORT.md.
-[monorepo.projects."custom:lint-tools"]
-root = ".config/mise"
-
-# Each toolset also depends on its language's root workspace files, which
-# belong to no project otherwise, so a change to one (a Renovate bump of a
-# root dev dependency) would select every project. Each file is a task-less
-# project of its own, since a project has one root. pnpm-lock.yaml is not
-# one: mise already selects only the Node projects whose entries changed.
-[monorepo.projects."custom:toolset-python"]
-root = "toolsets/python.toml"
-depends_add = ["custom:root-pyproject", "custom:root-uv-lock"]
-
-[monorepo.projects."custom:toolset-node"]
-root = "toolsets/node.toml"
-depends_add = ["custom:root-package-json", "custom:root-pnpm-workspace", "custom:root-tsconfig"]
-
-[monorepo.projects."custom:toolset-go"]
-root = "toolsets/go.toml"
-depends_add = ["custom:root-go-work"]
-
-[monorepo.projects."custom:toolset-rust"]
-root = "toolsets/rust.toml"
-depends_add = ["custom:root-cargo-toml", "custom:root-cargo-lock"]
-
-[monorepo.projects."custom:root-pyproject"]
-root = "pyproject.toml"
-
-[monorepo.projects."custom:root-uv-lock"]
-root = "uv.lock"
-
-[monorepo.projects."custom:root-package-json"]
-root = "package.json"
-
-[monorepo.projects."custom:root-pnpm-workspace"]
-root = "pnpm-workspace.yaml"
-
+# tsconfig.base.json is not a workspace manifest, so mise would select every
+# project for it. Every TypeScript project extends it, and every one depends on
+# ts-core, so it is a project of one file that ts-core depends on.
 [monorepo.projects."custom:root-tsconfig"]
 root = "tsconfig.base.json"
 
-[monorepo.projects."custom:root-go-work"]
-root = "go.work"
-
-[monorepo.projects."custom:root-cargo-toml"]
-root = "Cargo.toml"
-
-[monorepo.projects."custom:root-cargo-lock"]
-root = "Cargo.lock"
-
-[monorepo.projects."uv:py-common"]
-depends_add = ["custom:toolset-python"]
-
-[monorepo.projects."uv:py-agent"]
-depends_add = ["custom:toolset-python"]
-
 [monorepo.projects."node:@mono/ts-core"]
-depends_add = ["custom:toolset-node"]
-
-[monorepo.projects."go:github.com/CallumKerson/monorepo-ci-lab/libs/go-common"]
-depends_add = ["custom:toolset-go"]
-
-[monorepo.projects."go:github.com/CallumKerson/monorepo-ci-lab/apps/go-service"]
-depends_add = ["custom:toolset-go"]
-
-[monorepo.projects."cargo:rs-core"]
-depends_add = ["custom:toolset-rust"]
-
-[monorepo.projects."cargo:rs-tool"]
-depends_add = ["custom:toolset-rust"]
+depends_add = ["custom:root-tsconfig"]
 
 # CI glue (scenario harness, CI planner) with its own unit tests.
 [monorepo.projects."custom:scripts"]
 root = "scripts"
-depends_add = ["custom:toolset-python"]
 
-# Release tooling (release/release.py), tested with the Python toolset.
+# Release tooling (release/release.py).
 [monorepo.projects."custom:release"]
 root = "release"
-depends_add = ["custom:toolset-python"]
 
 # Language toolchains live in toolsets/, included by each project, so
 # `mise run` installs a language only for runs that touch it: a task's tools
