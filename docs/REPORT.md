@@ -705,6 +705,41 @@ What had to be worked out:
 - **The tools mise pins are not audited.** `mise audit` has JSON output but
   no SARIF yet (jdx/mise#16393).
 
+### Compared with CodeQL
+
+CodeQL default setup is also on (Python, JavaScript/TypeScript, Go, Rust and
+Actions, default query suite). It reads the repository's own code, where the
+auditors read its dependencies, so the two mostly find different things. A
+throwaway pull request (#154) planted one flaw for each:
+
+| Planted flaw                                          | Found by                                                   | CodeQL                                    |
+| ----------------------------------------------------- | ---------------------------------------------------------- | ----------------------------------------- |
+| requests 2.19.0 (py-agent)                            | uv: 19 advisories                                          | –                                         |
+| smallvec 1.6.0 (rs-tool)                              | cargo-audit: RUSTSEC-2021-0003                             | –                                         |
+| lodash 4.17.15 (ts-cli)                               | osv-scanner: 5 CVEs                                        | –                                         |
+| x/text 0.3.7, `ParseAcceptLanguage` called (go-common) | govulncheck: 3 advisories in go-common and go-cli          | –                                         |
+| Go: shell command from an HTTP query (go-service)     | –                                                          | `go/command-injection` (critical)         |
+| Rust: password printed (shop-api)                     | –                                                          | `rust/cleartext-logging` (high)           |
+| Python: `shell=True` on a Lambda event (py-lambda)    | –                                                          | **missed**                                |
+| TypeScript: `eval` of a Lambda event (ts-lambda)      | –                                                          | **missed**                                |
+| Workflow: `pull_request_target`, checks out and runs the PR, title in a script | jactionlint: 7 rules (`dangerous-triggers`, `template-injection`, `artipacked`, `excessive-permissions`, `unpinned-uses`, `missing-timeout`, `concurrency-limits`) | `actions/untrusted-checkout`, `actions/code-injection` (both critical) |
+
+- **Complementary, not overlapping.** No auditor finds a flaw in the code
+  itself, and CodeQL finds no vulnerable dependency.
+- **CodeQL does not treat a Lambda handler's event as untrusted input**, so
+  the Python and TypeScript injections went unreported. An HTTP request (Go)
+  is modelled; a function that AWS calls with outside data is not.
+- **Actions is the only overlap.** Both caught the dangerous trigger and the
+  injection. jactionlint also reported the hygiene rules, and hk already
+  fails a pull request on all of them before code scanning sees it.
+- **Cost.** CodeQL's pull request run took 42–55 s per language and 140 s for
+  Rust, in parallel, on every pull request: it has no affected selection. The
+  audit jobs took 45–57 s each.
+- **Setup quirk.** Default setup scanned neither open pull request until a
+  new commit was pushed: reopening and marking ready for review did not
+  start it. It reports under `refs/pull/<n>/head`, where the auditors'
+  `pull_request` uploads go under `refs/pull/<n>/merge`.
+
 ## Known gaps and risks
 
 - **Experimental mise features.** `--affected`, the artifact cache, input
