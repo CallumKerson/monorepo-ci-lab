@@ -1,0 +1,18 @@
+# MUTATION: a privileged trigger that checks out and runs the pull request's
+# code, and expands its title into a script. Never merged; GitHub also no
+# longer runs pull_request_target in public repositories.
+name: Mutation
+
+on: pull_request_target
+
+permissions: write-all
+
+jobs:
+  greet:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - run: echo "Thanks for ${{ github.event.pull_request.title }}"
+      - run: ./scripts/pnpm-install.sh
