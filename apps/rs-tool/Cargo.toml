@@ -9,3 +9,5 @@ regex = { workspace = true }
 # serde without `derive`: built alone, this crate compiles serde with a
 # different feature set from rs-cli (see the cargo-hakari comparison).
 serde_json = { workspace = true }
+# MUTATION: known-vulnerable (RUSTSEC-2021-0003).
+smallvec = "=1.6.0"

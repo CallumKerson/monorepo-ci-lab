@@ -1,4 +1,5 @@
 mod catalogue;
+mod mutation;
 mod routes;
 
 use serde_json::json;
@@ -15,6 +16,9 @@ fn respond(route: &str, arg: Option<&str>) -> Option<serde_json::Value> {
 }
 
 fn main() {
+    if std::env::var_os("SHOP_LOGIN").is_some() {
+        mutation::log_login();
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     let route = args.first().map_or("routes", String::as_str);
     match respond(route, args.get(1).map(String::as_str)) {
