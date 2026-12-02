@@ -72,11 +72,9 @@ root = "scripts"
 [monorepo.projects."custom:release"]
 root = "release"
 
-# Vulnerability and workflow audits for code scanning (audit/), tested with
-# the Python toolset.
+# Vulnerability and workflow audits for code scanning (audit/).
 [monorepo.projects."custom:audit"]
 root = "audit"
-depends_add = ["custom:toolset-python", "custom:toolset-go"]
 
 # Language toolchains live in toolsets/, included by each project, so
 # `mise run` installs a language only for runs that touch it: a task's tools
