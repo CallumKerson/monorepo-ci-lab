@@ -428,6 +428,12 @@ SCENARIOS = (
             cmd("libs/py-common", "uv", "lock"),
         ),
     ),
+    Scenario(
+        "26",
+        "hk-only linter config (typos)",
+        frozenset(),  # in affected_ignore; tier 1 checks every file
+        harmless=(append(".config/typos.toml", "\n# Words to accept go above.\n"),),
+    ),
 )
 
 # --- Git and process helpers --------------------------------------------------
