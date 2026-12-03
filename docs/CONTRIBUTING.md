@@ -78,6 +78,11 @@ Nothing else is needed for these.
   `[deps]` provider's `dir` or a task's `sources`, resolves from the project
   directory.
 
+- Share code through `libs/`. A project may not depend on an app in its
+  workspace manifest, except a part of its own app group; hk's
+  `project_boundaries` step fails the commit otherwise. Move the shared code
+  into a library instead.
+
 - A file that belongs to no project, at the repository root or in a new
   top-level directory, selects every project. That is deliberate for shared
   configuration. For files that no task reads, add a glob to
