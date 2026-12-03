@@ -1,7 +1,9 @@
 # Dependency and workflow audits, reported to GitHub code scanning.
 #
-# CI calls this for pull requests and pushes to main; it runs on its own only
-# daily, for advisories published while the code stays the same. One job per
+# Runs on pull requests, pushes to main, and daily for advisories published
+# while the code stays the same. A workflow of its own, not a job CI calls:
+# code scanning keys an analysis by its workflow and job, so a called job and
+# a scheduled one gave each category two analyses on main. One job per
 # audit task (scripts/.config/mise.toml), each uploading one SARIF file under
 # its own category, so code scanning tracks each one's alerts separately and
 # closes them when a later run no longer reports them:
@@ -20,23 +22,23 @@
 # Each task is cached on the files its scanner reads (its `sources`). Main,
 # the daily run and manual runs always scan and main saves the report; a pull
 # request that changes none of those files restores main's report instead.
-# Every pull request still uploads both categories, so code scanning finds
+# Every pull request still uploads every category, so code scanning finds
 # none missing, and a restored report matches main's, so it adds no alerts:
 # anything it found would already be on main.
 name: Audit
 
 on:
-  workflow_call:
+  pull_request:
+  push:
+    branches: [main]
   schedule:
     - cron: "41 5 * * *"
   workflow_dispatch:
 
 permissions: {}
 
-# A fixed prefix, not github.workflow: called from CI, that is CI's name, and
-# sharing CI's group would make this wait on, or cancel, CI itself.
 concurrency:
-  group: audit-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
