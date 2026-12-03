@@ -19,4 +19,4 @@ timeout = "5m"
 
 # Throwaway: an old node to test mise audit alerts in code scanning.
 [tools]
-node = "22.0.0"
+node = "26.13.1"
