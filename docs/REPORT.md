@@ -663,6 +663,106 @@ The configs of the linters only hk runs (`hk.pkl`, `typos.toml`,
 `golangci.yaml`, `rustfmt.toml`, `nextest.toml`) are in their language's
 input group, and still select every project.
 
+## Security audits
+
+CI calls `.github/workflows/audit.yaml` on pull requests and pushes to main,
+and it runs on its own daily. Each of its two tasks uploads a SARIF report to
+GitHub code scanning under its own category. They are tasks of the `scripts`
+project, so `mise run //scripts:audit-<name>` runs one locally and writes
+`reports/audit/<name>.sarif`.
+
+| Category     | Scanner                                          | Reads                              |
+| ------------ | ------------------------------------------------ | ---------------------------------- |
+| dependencies | `osv-scanner scan source --recursive --format sarif` | every lockfile and `go.mod`    |
+| actions      | `jactionlint --format sarif --online=strict`     | the workflows and actions          |
+
+What had to be worked out:
+
+- **One scanner for every lockfile.** osv-scanner reads `uv.lock`,
+  `Cargo.lock`, `pnpm-lock.yaml` and each `go.mod` in one recursive run, in
+  seconds and with no language toolchain, so it is a lazy tool next to the
+  linters (`.config/mise/conf.d/lint.toml`). It replaced one auditor per
+  ecosystem: uv audit (a preview feature), cargo-audit (whose aqua entry
+  installs the x86_64 binary on Apple silicon) and govulncheck, which needed
+  Go and a script to run it per module. What that gives up is govulncheck's
+  reachability: a Go finding now means the module requires a vulnerable
+  version, as with Dependabot, not that it calls the vulnerable code.
+  `--call-analysis=go` would bring that back, at the cost of installing Go.
+- **Findings point at their lockfile line.** osv-scanner reports a vulnerable
+  package against its lockfile with no line, so code scanning put every
+  finding at line 1 and never commented on a pull request's diff: on #154
+  the bot commented on each workflow finding and on no dependency.
+  `.github/scripts/sarif.py` finds the line that pins the vulnerable version
+  (`lodash@4.17.20:`, `version = "2.25.0"` under its `name`, or
+  `require golang.org/x/text v0.3.0`), which is the line a pull request
+  changes when it brings that version in. A package it cannot find stays at
+  line 1. osv-scanner-action does this differently: it scans the base
+  branch and the pull request and diffs the two (osv-reporter), where code
+  scanning already compares a pull request's upload with main's.
+- **Findings don't fail the jobs.** An advisory can appear with no code
+  change, so failing would block unrelated pull requests. Code scanning
+  reports new alerts on a pull request through its own check and comments,
+  and the jobs are not part of `ci-ok`. Each task writes its report and
+  succeeds whatever it finds (`sarif.py`), and fails only when its scanner
+  does.
+- **Pull requests scan only what they change.** Each task is cached on the
+  files its scanner reads (its `sources`). Main and the daily run always scan
+  (`--task-cache write-only`) and main saves the report; a pull request runs
+  `--task-cache read-only`, so one that changes none of those files restores
+  main's report in seconds. No planner is needed, and every pull request
+  still uploads both categories: skipping one would leave code scanning
+  missing a configuration main has, and a restored report matches main's,
+  so it adds no alerts. It also keeps an advisory published since main's
+  last scan from showing as new on an unrelated pull request.
+- **jactionlint's default profile already gates every pull request** through
+  hk. The audit adds its online checks (known-vulnerable actions, impostor
+  commits, lock drift, release cooldown), with `strict` so a skipped lookup
+  fails rather than passing unchecked. The pedantic profile adds only style
+  and policy findings here.
+- **Most dependency findings repeat Dependabot alerts**, which already cover
+  the same lockfiles. What code scanning adds is comments on the pull
+  request that brings a vulnerable version in, jactionlint's workflow checks
+  and results per pull request.
+- **The tools mise pins are not audited.** `mise audit` has JSON output but
+  no SARIF yet (jdx/mise#16393).
+
+### Compared with CodeQL
+
+CodeQL default setup is also on (Python, JavaScript/TypeScript, Go, Rust and
+Actions, default query suite). It reads the repository's own code, where the
+auditors read its dependencies, so the two mostly find different things. A
+throwaway pull request (#154) planted one flaw for each, when there was one
+auditor per ecosystem; osv-scanner reports the same dependency advisories,
+though for Go without govulncheck's reachability:
+
+| Planted flaw                                          | Found by                                                   | CodeQL                                    |
+| ----------------------------------------------------- | ---------------------------------------------------------- | ----------------------------------------- |
+| requests 2.19.0 (py-agent)                            | uv: 19 advisories                                          | –                                         |
+| smallvec 1.6.0 (rs-tool)                              | cargo-audit: RUSTSEC-2021-0003                             | –                                         |
+| lodash 4.17.15 (ts-cli)                               | osv-scanner: 5 CVEs                                        | –                                         |
+| x/text 0.3.7, `ParseAcceptLanguage` called (go-common) | govulncheck: 3 advisories in go-common and go-cli          | –                                         |
+| Go: shell command from an HTTP query (go-service)     | –                                                          | `go/command-injection` (critical)         |
+| Rust: password printed (shop-api)                     | –                                                          | `rust/cleartext-logging` (high)           |
+| Python: `shell=True` on a Lambda event (py-lambda)    | –                                                          | **missed**                                |
+| TypeScript: `eval` of a Lambda event (ts-lambda)      | –                                                          | **missed**                                |
+| Workflow: `pull_request_target`, checks out and runs the PR, title in a script | jactionlint: 7 rules (`dangerous-triggers`, `template-injection`, `artipacked`, `excessive-permissions`, `unpinned-uses`, `missing-timeout`, `concurrency-limits`) | `actions/untrusted-checkout`, `actions/code-injection` (both critical) |
+
+- **Complementary, not overlapping.** No auditor finds a flaw in the code
+  itself, and CodeQL finds no vulnerable dependency.
+- **CodeQL does not treat a Lambda handler's event as untrusted input**, so
+  the Python and TypeScript injections went unreported. An HTTP request (Go)
+  is modelled; a function that AWS calls with outside data is not.
+- **Actions is the only overlap.** Both caught the dangerous trigger and the
+  injection. jactionlint also reported the hygiene rules, and hk already
+  fails a pull request on all of them before code scanning sees it.
+- **Cost.** CodeQL's pull request run took 42–55 s per language and 140 s for
+  Rust, in parallel, on every pull request: it has no affected selection. The
+  audit jobs took 45–57 s each.
+- **Setup quirk.** Default setup scanned neither open pull request until a
+  new commit was pushed: reopening and marking ready for review did not
+  start it. It reports under `refs/pull/<n>/head`, where the auditors'
+  `pull_request` uploads go under `refs/pull/<n>/merge`.
+
 ## Known gaps and risks
 
 - **Experimental mise features.** `--affected`, the artifact cache, input
