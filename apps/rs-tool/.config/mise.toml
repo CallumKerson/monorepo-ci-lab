@@ -9,5 +9,5 @@ extends = "rs:lint"
 [tasks.test]
 extends = "rs:test"
 
-[tasks.build]
-extends = "rs:build"
+[tasks.binary]
+extends = "rs:binary"

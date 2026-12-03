@@ -270,23 +270,40 @@ outputs = ["reports/nextest.junit.xml"]
 cache = { enabled = true }
 
 # --- Release builds -----------------------------------------------------------
-# An app with a `build` task gets its artefacts attached to its GitHub
-# releases: the release workflow checks out the release's tag, runs the task
-# and uploads every file it leaves in the app's dist/ (gitignored). Binaries
-# are named after the platform they run on. Not cached: a release builds
-# from a clean checkout, at a commit CI has already tested.
-[task_templates."go:build"]
+# The release workflow checks out a release's tag, runs the app's `build` or
+# `binary` task and uploads every file it leaves in the app's dist/
+# (gitignored). Not cached: a release builds from a clean checkout, at a
+# commit CI has already tested.
+#
+# `binary` cross-compiles a CLI on Linux for Linux x64 and macOS arm64, each
+# file named after its platform, and the workflow signs the release with
+# packslip so `mise use packslip:github.com/<repo>/<app>` installs it. Go
+# cross-compiles on its own, and its linker ad-hoc signs darwin/arm64
+# binaries, which Apple silicon requires. Rust links with zig through
+# cargo-zigbuild: zig ships the macOS system library stubs, so pure-Rust
+# crates need no Apple SDK. Both list the same two platforms.
+[task_templates."go:binary"]
+env = { CGO_ENABLED = "0" }
 run = """
 rm -rf dist
-go build -trimpath -o "dist/$(basename "$PWD")-$(go env GOOS)-$(go env GOARCH)" .
+for platform in linux/amd64 darwin/arm64; do
+  os=${platform%/*} arch=${platform#*/}
+  GOOS=$os GOARCH=$arch go build -trimpath -o "dist/$(basename "$PWD")-$os-$arch" .
+done
 """
 
-[task_templates."rs:build"]
+[task_templates."rs:binary"]
+# Only this task needs them, so they stay out of the Rust toolset and the
+# other Rust tasks' cache keys.
+tools = { zig = "0.17.1", "aqua:rust-cross/cargo-zigbuild" = "0.24.1" }
 run = """
 crate=$(sed -n 's/^name = "\\(.*\\)"$/\\1/p' Cargo.toml | head -n 1)
 rm -rf dist && mkdir dist
-cargo build --release --locked
-cp "$CARGO_TARGET_DIR/release/$crate" "dist/$crate-$(rustc -vV | sed -n 's/^host: //p')"
+for target in x86_64-unknown-linux-gnu aarch64-apple-darwin; do
+  rustup target add "$target"
+  cargo zigbuild --release --locked --target "$target"
+  cp "$CARGO_TARGET_DIR/$target/release/$crate" "dist/$crate-$target"
+done
 """
 
 [task_templates."py:build"]

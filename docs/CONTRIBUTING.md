@@ -215,13 +215,19 @@ merging its pull request, whenever suits it: the others wait.
   uses it.
 - To release a new app, add it to `release/packages.toml`. Its libraries need
   no entry.
-- To attach build artefacts (binaries, wheels) to an app's releases, give it a
-  `build` task that writes them to its `dist/` directory, which is
-  gitignored. The shared templates cover Go, Rust and Python
-  (`extends = "go:build"`, `"rs:build"` or `"py:build"`); see `apps/go-cli`.
-  When the release workflow publishes a release, its `assets` job checks out
-  the release's tag, runs `build` and uploads every file in `dist/`.
-  Binaries are named after the platform they were built on, Linux x64.
+- To attach build artefacts to an app's releases, give it a task that writes
+  them to its `dist/` directory, which is gitignored. When the release
+  workflow publishes a release, its `assets` job checks out the release's
+  tag, runs the task and uploads every file in `dist/`.
+  - A CLI gets a `binary` task (`extends = "go:binary"` or `"rs:binary"`; see
+    `apps/go-cli`). It cross-compiles on Linux for Linux x64 and macOS arm64,
+    and the release workflow signs each release with
+    [packslip](https://packslip.dev), so mise installs and verifies it:
+    `mise use packslip:github.com/CallumKerson/monorepo-ci-lab/go-cli`.
+    Rust links with zig (cargo-zigbuild), which needs no Apple SDK for
+    pure-Rust crates; a crate that links a C library may not cross-compile.
+  - Anything else, such as a Python wheel, gets a `build` task
+    (`extends = "py:build"`), built once on Linux.
 - `apps/pages-site` is the repository's GitHub Pages site. Its `pages` task
   (`extends = "ts:pages"`) builds it into `dist/`, and when the release
   workflow publishes a `pages-site` release, its `pages` job builds the site

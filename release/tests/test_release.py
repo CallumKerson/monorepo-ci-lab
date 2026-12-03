@@ -241,7 +241,9 @@ def test_publish_creates_each_missing_release_once(
     merged = head()
     commit("apps/app/file", "fix: landed before the release run")
 
-    assert release.publish(PACKAGES) == [{"package": "app", "tag": "app-v0.1.0"}]
+    assert release.publish(PACKAGES) == [
+        {"package": "app", "version": "0.1.0", "tag": "app-v0.1.0", "commit": merged}
+    ]
     assert release.publish(PACKAGES) == []  # already released
 
     [created] = fake_github
@@ -417,13 +419,15 @@ def test_a_release_tagged_before_tags_took_a_v_is_not_published_again(
 
 
 def test_with_task_is_the_created_releases_whose_package_has_the_task() -> None:
-    created = [{"package": "app", "tag": "app-v0.2.0"}, {"package": "other", "tag": "other-v0.1.0"}]
-    tasks = {"//apps/app:test", "//apps/app:build", "//apps/other:pages"}
+    app = {"package": "app", "version": "0.2.0", "tag": "app-v0.2.0"}
+    other = {"package": "other", "version": "0.1.0", "tag": "other-v0.1.0"}
+    tasks = {"//apps/app:test", "//apps/app:binary", "//apps/other:pages"}
 
-    assert release.with_task(PACKAGES, created, tasks, "build") == [
-        {"tag": "app-v0.2.0", "root": "apps/app"}
+    assert release.with_task(PACKAGES, [app, other], tasks, "binary") == [
+        {**app, "root": "apps/app", "task": "binary"}
     ]
-    assert release.with_task(PACKAGES, created, tasks, "pages") == [
-        {"tag": "other-v0.1.0", "root": "apps/other"}
+    assert release.with_task(PACKAGES, [app, other], tasks, "pages") == [
+        {**other, "root": "apps/other", "task": "pages"}
     ]
+    assert release.with_task(PACKAGES, [app, other], tasks, "build") == []
     assert release.with_task(PACKAGES, [], tasks, "build") == []
