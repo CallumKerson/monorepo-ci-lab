@@ -683,7 +683,18 @@ What had to be worked out:
 - **Findings don't fail the jobs.** An advisory can appear with no code
   change, so failing would block unrelated pull requests. Code scanning
   reports new alerts on a pull request through its own check, and the jobs
-  are not part of `ci-ok`.
+  are not part of `ci-ok`. Each task writes its report and succeeds whatever
+  it finds (`audit/sarif.py`), and fails only when its auditor does.
+- **Pull requests audit only what they change.** Each audit task is cached
+  on the files its auditor reads (its `sources`: a lockfile, the Go sources
+  or the workflows). Main and the daily run always audit
+  (`--task-cache write-only`) and main saves the report; a pull request runs
+  `--task-cache read-only`, so one that changes none of those files restores
+  main's report in seconds. No planner is needed, and every pull request
+  still uploads all five categories: skipping one would leave code scanning
+  missing a configuration main has, and a restored report matches main's,
+  so it adds no alerts. It also keeps an advisory published since main's
+  last audit from showing as new on an unrelated pull request.
 - **govulncheck checks one module at a time** and writes paths relative to
   it. `audit/govulncheck.py` runs it in each `go.work` module, prefixes the
   paths with the module's directory and merges the results into one run,

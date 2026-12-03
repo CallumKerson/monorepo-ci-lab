@@ -9,7 +9,7 @@ takes one run per tool and category in an upload, and resolves paths from the
 repository root. So this script prefixes each path with its module's
 directory and merges the runs into one.
 
-Exits 1 when govulncheck reports anything, like the other auditors.
+Exits 0 whatever it finds, like the other audit tasks (see sarif.py).
 
 Usage: uv run --no-project govulncheck.py OUTPUT (from the repository root)
 """
@@ -76,7 +76,7 @@ def main(argv: list[str]) -> int:
     Path(output).write_text(json.dumps(merged, indent=2) + "\n")
     found = len(merged["runs"][0]["results"])
     print(f"govulncheck: {found} findings in {len(documents)} modules", file=sys.stderr)
-    return 1 if found else 0
+    return 0
 
 
 if __name__ == "__main__":

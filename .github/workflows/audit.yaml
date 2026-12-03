@@ -16,11 +16,18 @@
 # Findings never fail a job: advisories appear without any code changing, so
 # failing would block unrelated pull requests. Code scanning shows new alerts
 # on a pull request through its own check. A job fails only when its auditor
-# writes no report. Not part of CI's ci-ok.
+# does, and then uploads nothing. Not part of CI's ci-ok.
 #
 # Runs on pull requests (alerts on the diff), pushes to main (the baseline
 # pull requests are compared with) and daily (new advisories for unchanged
 # code).
+#
+# Each audit task is cached on the files its auditor reads (its `sources`).
+# Main, the daily run and manual runs always audit and main saves the
+# report; a pull request that changes none of those files restores main's
+# report instead. Every pull request still uploads all five categories, so
+# code scanning finds none missing, and a restored report matches main's, so
+# it adds no alerts: anything it found would already be on main.
 name: Audit
 
 on:
@@ -40,8 +47,10 @@ concurrency:
 env:
   # renovate: datasource=github-releases depName=jdx/mise extractVersion=^v(?<version>.+)$
   MISE_VERSION: "2026.12.1"
-  # Only main writes the tool cache, as in CI.
+  # Only main writes the tool and task caches, as in CI.
   SAVE_CACHE: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+  # Inside the workspace: actions/cache rejects paths containing `..`.
+  MISE_TASK_CACHE_DIR: ${{ github.workspace }}/.cache/mise-tasks
 
 jobs:
   audit:
@@ -66,13 +75,29 @@ jobs:
           cache_key_prefix: mise-v6-audit-${{ matrix.audit }}
           cache_save: ${{ env.SAVE_CACHE }}
           cache_save_post: true
-      # Exits non-zero when it finds anything; the upload still runs.
+      # Main's latest report for this audit, keyed by run so each save is new.
+      - name: Restore main's report
+        if: github.event_name == 'pull_request'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.MISE_TASK_CACHE_DIR }}
+          key: mise-audit-${{ matrix.audit }}-${{ github.sha }}
+          restore-keys: mise-audit-${{ matrix.audit }}-
+      # read-only: restore main's report if the audit's sources are unchanged,
+      # else audit. write-only: always audit, as advisories change.
       - name: Audit
-        continue-on-error: true
         env:
           AUDIT: ${{ matrix.audit }}
+          TASK_CACHE: ${{ github.event_name == 'pull_request' && 'read-only' || 'write-only' }}
           GITHUB_TOKEN: ${{ github.token }} # jactionlint's online checks
-        run: mise run "//audit:$AUDIT"
+        run: mise run --task-cache "$TASK_CACHE" --task-cache-stats "//audit:$AUDIT"
+      # Holds only this run's report: main never restores.
+      - name: Save the report for pull requests
+        if: env.SAVE_CACHE == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.MISE_TASK_CACHE_DIR }}
+          key: mise-audit-${{ matrix.audit }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
       # A fork's pull request gets a read-only token, which cannot upload.
       - name: Upload to code scanning
         if: github.event.pull_request.head.repo.full_name == github.repository || github.event_name != 'pull_request'
