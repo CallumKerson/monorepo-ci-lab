@@ -16,3 +16,7 @@ auto = true
 dir = "../.."
 run = "sh scripts/pnpm-install.sh"  # one install at a time; see the script
 timeout = "5m"
+
+# Throwaway: an old node to test mise audit alerts in code scanning.
+[tools]
+node = "22.0.0"
