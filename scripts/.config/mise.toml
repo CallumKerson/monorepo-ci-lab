@@ -50,3 +50,31 @@ run = "uv run --no-project .github/scripts/sarif.py reports/audit/actions.sarif 
 sources = [".github/workflows/**", ".github/actions/**", ".github/scripts/sarif.py"]
 outputs = ["reports/audit/actions.sarif"]
 cache = { enabled = true }
+
+[tasks.audit-tools]
+description = "Audit the tools every project pins with mise audit, through hk's audit hook (a mise_audit builtin prototype)"
+dir = "{{ config_root }}/.."
+# `allow_failure` lets advisories through, but mise also exits 1 on an error,
+# printing no SARIF, which hk records only as a parse warning. A report
+# missing a project's results would close its alerts, so that fails here.
+run = """
+mkdir -p reports/audit
+hk run audit --all --format json --sarif reports/audit/tools.sarif > reports/audit/tools.hk.json
+if jq -e '[.steps[].parse_warnings[]?] | length > 0' reports/audit/tools.hk.json > /dev/null; then
+  jq -r '.steps[].parse_warnings[]?' reports/audit/tools.hk.json >&2
+  rm reports/audit/tools.sarif
+  exit 1
+fi
+"""
+sources = [
+  "**/mise.toml",
+  "**/mise.*.toml",
+  "**/.config/mise.toml",
+  "**/.config/mise/**/*.toml",
+  "**/mise.lock",
+  "**/.tool-versions",
+  "toolsets/*.toml",
+  ".config/hk.pkl",
+]
+outputs = ["reports/audit/tools.sarif"]
+cache = { enabled = true }

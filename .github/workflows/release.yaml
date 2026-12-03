@@ -51,7 +51,7 @@ concurrency:
 
 env:
   # renovate: datasource=github-releases depName=jdx/mise extractVersion=^v(?<version>.+)$
-  MISE_VERSION: "2026.12.1"
+  MISE_VERSION: "2026.12.2"
   CLICOLOR_FORCE: "1"
 
 jobs:

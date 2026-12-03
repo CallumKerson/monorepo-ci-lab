@@ -100,6 +100,40 @@ local commit_message_check = new Mapping<String, Step> {
   }
 }
 
+// Security audits, uploaded to code scanning (`hk run audit --sarif`). A
+// prototype of a `mise_audit` builtin: `mise audit` takes no file arguments
+// and audits the toolset of the directory it runs in, so it runs once per
+// project, in each directory whose `.config/mise.toml` is an ancestor of a
+// changed file. Its SARIF paths are already relative to the repository root.
+local audits = new Mapping<String, Step> {
+  ["mise_audit"] {
+    glob =
+      List(
+        "**/mise.toml",
+        "**/mise.*.toml",
+        "**/.mise.toml",
+        "**/.config/mise.toml",
+        "**/.config/mise/**/*.toml",
+        "**/mise.lock",
+        "**/.tool-versions",
+        // This repository's toolsets, which project configs `include`
+        "toolsets/*.toml",
+      )
+    workspace_indicator = ".config/mise.toml"
+    check = new CommandSpec {
+      command = new Command {
+        argv = List("mise", "-C", "{{workspace}}", "audit", "--format", "sarif")
+      }
+      effect = "read"
+    }
+    diagnostic_format = "sarif"
+    // mise exits 1 on findings, which code scanning reports. It also exits 1
+    // on an error, with no SARIF, so `//scripts:audit-tools` fails the run
+    // when hk could not parse a project's output.
+    allow_failure = true
+  }
+}
+
 hooks {
   ["pre-commit"] {
     fix = true
@@ -120,5 +154,9 @@ hooks {
   // Tier 1 in CI, through `mise run lint`: the file-local steps only.
   ["ci"] {
     steps = file_local
+  }
+  // Security audits for code scanning; not part of any git hook.
+  ["audit"] {
+    steps = audits
   }
 }

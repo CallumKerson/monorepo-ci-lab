@@ -55,7 +55,7 @@ env:
     ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push'
     || github.event_name == 'schedule' || inputs.refresh == true) }}
   # renovate: datasource=github-releases depName=jdx/mise extractVersion=^v(?<version>.+)$
-  MISE_VERSION: "2026.12.1"
+  MISE_VERSION: "2026.12.2"
   # Inside the workspace: actions/cache rejects paths containing `..`, and
   # only warns, so a cache outside it is silently never saved.
   MISE_TASK_CACHE_DIR: ${{ github.workspace }}/.cache/mise-tasks
