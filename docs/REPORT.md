@@ -666,7 +666,7 @@ input group, and still select every project.
 ## Security audits
 
 CI calls `.github/workflows/audit.yaml` on pull requests and pushes to main,
-and it runs on its own daily. Each of its two tasks uploads a SARIF report to
+and it runs on its own daily. Each of its three tasks uploads a SARIF report to
 GitHub code scanning under its own category. They are tasks of the `scripts`
 project, so `mise run //scripts:audit-<name>` runs one locally and writes
 `reports/audit/<name>.sarif`.
@@ -675,6 +675,7 @@ project, so `mise run //scripts:audit-<name>` runs one locally and writes
 | ------------ | ------------------------------------------------ | ---------------------------------- |
 | dependencies | `osv-scanner scan source --recursive --format sarif` | every lockfile and `go.mod`    |
 | actions      | `jactionlint --format sarif --online=strict`     | the workflows and actions          |
+| tools        | `mise audit --format sarif`, per project, through hk | each project's mise toolset      |
 
 What had to be worked out:
 
@@ -737,8 +738,22 @@ What had to be worked out:
   CI's, and #155 showed no warning about the other missing. An alert closes
   only when both stop reporting it, so one fixed by a push to main stays
   open until the next daily run, at most a day later.
-- **The tools mise pins are not audited.** `mise audit` has JSON output but
-  no SARIF yet (jdx/mise#16393).
+- **The tools mise pins are audited per project, through hk.** mise
+  2026.12.2 added `mise audit --format sarif` (jdx/mise#16400), which puts
+  each advisory on the config line that brings the tool in. It audits only
+  the toolset of the directory it runs in, so the `mise_audit` step of hk's
+  `audit` hook (`.config/hk.pkl`), a prototype of a builtin (jdx/hk#1999),
+  runs it once per project (`workspace_indicator = ".config/mise.toml"`),
+  and `//scripts:audit-tools` runs the hook over every project. Three catches:
+  - A tool several projects share through an `include` is reported once per
+    project, at its `include` line: 7 alerts for one Python advisory.
+  - mise exits 1 both on advisories and on errors, so the step needs
+    `allow_failure`, and then a failed project (offline, say) only becomes
+    an `invalid SARIF` parse warning in a passing run, whose report would
+    close that project's alerts. The task fails on any parse warning
+    instead.
+  - Through hk the alerts lose their security severity and titles and show
+    as tool `hk` (jdx/hk#1997).
 
 ### Compared with CodeQL
 
