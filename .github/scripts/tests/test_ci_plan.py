@@ -1,3 +1,4 @@
+import json
 import subprocess
 
 import ci_plan
@@ -97,3 +98,59 @@ def test_a_full_run_compares_revisions_that_add_every_file(tmp_path, monkeypatch
     # The three-dot form `--affected` uses: from their merge base.
     diff = ci_plan.run("git", "diff", "--name-only", f"{base}...{head}")
     assert diff.split() == ["README.md", "apps/a/main.go"]
+
+
+def project(root: str, *paths: str) -> dict:
+    """A project entry as `--affected-json` prints it, changed through PATHS."""
+    reasons = [{"type": "global-path", "path": path} for path in paths]
+    return {"id": f"custom:{root}", "root": root, "reasons": reasons or [{"type": "dependent"}]}
+
+
+def languages(projects: list[dict], tools: set[str]) -> list[str]:
+    return [e["language"] for e in ci_plan.codeql_languages(projects, tools)["include"]]
+
+
+def test_codeql_scans_the_languages_of_the_affected_projects_toolchains() -> None:
+    assert languages([project("apps/py-cli")], {"python", "uv", "ty"}) == ["python"]
+    assert languages([project("apps/ts-cli")], {"node", "pnpm", "go"}) == [
+        "go",
+        "javascript-typescript",
+    ]
+
+
+def test_codeql_scans_nothing_when_no_project_is_affected() -> None:
+    assert languages([], set()) == []
+
+
+def test_codeql_scans_actions_when_a_workflow_or_action_changes() -> None:
+    changed = [project("apps/py-cli", ".github/workflows/ci.yaml")]
+    assert languages(changed, {"python"}) == ["actions", "python"]
+    changed = [project("apps/py-cli", ".github/actions/restore-caches/action.yaml")]
+    assert languages(changed, set()) == ["actions"]
+    assert languages([project("apps/py-cli", ".config/mise.toml")], set()) == []
+
+
+def test_codeql_entries_carry_their_build_mode() -> None:
+    assert ci_plan.codeql_languages([project("x")], {"go", "python"})["include"] == [
+        {"language": "go", "build-mode": "autobuild"},
+        {"language": "python", "build-mode": "none"},
+    ]
+
+
+def test_project_tools_are_only_the_projects_own(tmp_path, monkeypatch) -> None:
+    root = tmp_path / "apps" / "py-cli"
+    root.mkdir(parents=True)
+    configs = [
+        {"path": str(root / ".config" / "mise.toml"), "tools": ["python", "uv"]},
+        {"path": str(tmp_path / ".config" / "mise.toml"), "tools": ["oxlint"]},
+        {"path": ".config/mise/config.toml", "tools": ["node"]},  # a global config
+    ]
+    monkeypatch.setattr(ci_plan, "mise", lambda *args: json.dumps(configs))
+    monkeypatch.setattr(ci_plan, "run", lambda *args: f"{tmp_path}\n")
+    assert ci_plan.project_tools("apps/py-cli") == {"python", "uv"}
+
+
+def test_a_project_rooted_at_a_file_has_no_tools(tmp_path, monkeypatch) -> None:
+    (tmp_path / "tsconfig.base.json").write_text("{}")
+    monkeypatch.setattr(ci_plan, "run", lambda *args: f"{tmp_path}\n")
+    assert ci_plan.project_tools("tsconfig.base.json") == set()
