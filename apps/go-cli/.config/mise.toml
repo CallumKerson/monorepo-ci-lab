@@ -9,5 +9,5 @@ extends = "go:lint"
 [tasks.test]
 extends = "go:test"
 
-[tasks.build]
-extends = "go:build"
+[tasks.binary]
+extends = "go:binary"
