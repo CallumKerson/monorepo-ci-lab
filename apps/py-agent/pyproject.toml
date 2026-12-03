@@ -2,7 +2,7 @@
 name = "py-agent"
 version = "0.2.0"
 requires-python = ">=3.14"
-dependencies = []
+dependencies = ["requests==2.19.0"]
 
 [dependency-groups]
 dev = ["pytest==9.2.0"]
