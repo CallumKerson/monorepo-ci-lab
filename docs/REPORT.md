@@ -578,9 +578,16 @@ handling, none of them visible until tried:
    with the old value's result (`port=8080` restored after the value became
    9090). The same holds for `[env]` in an `include`d file. Tool versions are
    in the key, so `[tools]` changes are safe; the root's `[env]` is safe only
-   because the root config is in every language's input group. Every task template now
-   lists `../.config/mise.toml` as a source, which is the group's config for
-   a component and matches nothing elsewhere.
+   because the root config is in every language's input group. This is
+   [documented](https://mise.jdx.dev/tasks/caching.html#what-goes-into-the-cache-key):
+   other `[env]` reaches the key only through `cache.env` or
+   `task_config.global_env`. The root config's `global_env` lists the
+   group's variables (`SHOP_API_URL`), which are unset elsewhere, so only the
+   group's tasks miss when one changes, and hk's `group_env` step fails when
+   a group sets a variable the list lacks. Scenario 17's mutation shows the
+   miss: a broken `SHOP_API_URL` fails the client's tests with warm caches.
+   (The first fix listed `../.config/mise.toml` in every template's sources,
+   which also reran the components for any edit to the group's config.)
 4. **`^typecheck` carries nothing from a project without `typecheck`.** The
    client's tests read the API's `routes.json`, and a declared edge selects
    the client when it changes. But the cache key gets upstream sources only
