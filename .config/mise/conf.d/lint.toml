@@ -26,7 +26,7 @@ jactionlint = { version = "2.6.0", lazy = true }
 # Not a linter: the dependency audit (//scripts:audit-dependencies), which
 # needs no language toolchain either.
 osv-scanner = { version = "2.7.1", lazy = true }
-# jactionlint checks run: scripts with it
+# hk lints shell scripts with it, and jactionlint checks run: scripts with it
 shellcheck = { version = "0.11.0", lazy = true }
 "aqua:owenlamont/ryl" = { version = "0.30.0", lazy = true, lazy_bins = ["ryl"] }
 hk = { version = "2.15.0", lazy = true }

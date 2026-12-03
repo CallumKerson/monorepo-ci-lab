@@ -55,6 +55,7 @@ local file_local = new Mapping<String, Step> {
   ["toml"] = Builtins.tombi
   ["toml_format"] = Builtins.tombi_format
   ["yaml"] = Builtins.ryl
+  ["shellcheck"] = Builtins.shellcheck
   // Python: syntax-level only; ty runs per project in tier 2
   ["python_check_ast"] = Builtins.python_check_ast
   ["python_debug_statements"] = Builtins.python_debug_statements
@@ -90,30 +91,19 @@ local toolchain_formatters = new Mapping<String, Step> {
 }
 
 // Project boundaries: no project may depend on an app, except on a part of
-// its own app group (apps/shop/web on apps/shop/client). Only libraries are
-// shared. It reads the workspace manifests' dependencies from mise's project
-// graph, so it covers pnpm, uv, Cargo and Go at once and needs no toolchain.
-// Edges declared in mise config, such as infra's on the apps it deploys, have
-// no manifest source, so it does not check them.
+// its own app group. Only libraries are shared. The script reads every
+// manifest's edges from mise's project graph, so it takes no file arguments.
 local boundaries = new Mapping<String, Step> {
   ["project_boundaries"] {
-    glob = List("**/package.json", "**/pyproject.toml", "**/Cargo.toml", "**/go.mod")
-    check =
-      #"""
-      graph=$(mise tasks graph --json)
-      found=$(printf "%s" "$graph" | jq -r '
-        def group: split("/") | if .[0] == "apps" then .[1] else null end;
-        (.projects | map({(.id): .root}) | add) as $root
-        | .projects[] | . as $from
-        | .dependency_provenance | to_entries[]
-        | $root[.key] as $to
-        | select(($to | startswith("apps/")) and ($to | group) != ($from.root | group))
-        | "\(.value.source): \($from.root) depends on the app \($to); share code through libs/ instead"
-      ')
-      [ -z "$found" ] && exit 0
-      printf "%s\n" "$found"
-      exit 1
-      """#
+    glob =
+      List(
+        "**/package.json",
+        "**/pyproject.toml",
+        "**/Cargo.toml",
+        "**/go.mod",
+        ".config/hk/scripts/project-boundaries.sh",
+      )
+    check = ".config/hk/scripts/project-boundaries.sh"
   }
 }
 

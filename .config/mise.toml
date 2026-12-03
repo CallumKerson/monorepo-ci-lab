@@ -23,6 +23,7 @@ affected_ignore = [
   ".github/renovate.json",
   ".config/mise/**",
   ".config/hk.pkl",
+  ".config/hk/**",
   ".config/typos.toml",
   ".config/rumdl.toml",
   ".config/ryl.toml",
@@ -113,7 +114,7 @@ usage = 'flag "--base <ref>" help="Check only files changed since this revision"
 # A change to the linters or their config can fail files the change did not
 # touch, so it checks every file.
 run = """
-lint_config=".config/mise.toml .config/hk.pkl .config/mise/conf.d .config/typos.toml .config/rumdl.toml .config/ryl.toml .config/tombi.toml .config/oxlintrc.json"
+lint_config=".config/mise.toml .config/hk.pkl .config/hk .config/mise/conf.d .config/typos.toml .config/rumdl.toml .config/ryl.toml .config/tombi.toml .config/oxlintrc.json"
 if [ -n "${usage_base:-}" ] && git diff --quiet "$usage_base" HEAD -- $lint_config; then
   exec hk run ci --junit-xml reports/hk.junit.xml --from-ref "$usage_base" --to-ref HEAD
 fi
