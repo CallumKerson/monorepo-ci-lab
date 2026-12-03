@@ -1,47 +1,42 @@
-# Vulnerability and workflow audits, reported to GitHub code scanning.
+# Dependency and workflow audits, reported to GitHub code scanning.
 #
-# One job per auditor (audit/.config/mise.toml), each uploading one SARIF
-# file under its own category, so code scanning tracks each tool's alerts
-# separately and closes them when a later run no longer reports them:
+# CI calls this for pull requests and pushes to main; it runs on its own only
+# daily, for advisories published while the code stays the same. One job per
+# audit task (scripts/.config/mise.toml), each uploading one SARIF file under
+# its own category, so code scanning tracks each one's alerts separately and
+# closes them when a later run no longer reports them:
 #
-# - python: uv audit on uv.lock
-# - rust: cargo-audit on Cargo.lock (RustSec, which also flags unmaintained
-#   and unsound crates)
-# - go: govulncheck on each go.work module, which reports only vulnerable
-#   code the module can reach
-# - node: osv-scanner on pnpm-lock.yaml (pnpm audit has no SARIF output)
+# - dependencies: osv-scanner on every lockfile and go.mod. Each finding
+#   points at the lockfile line that pins the vulnerable version, so code
+#   scanning comments on the pull request that brings it in.
 # - actions: jactionlint's online checks of the workflows (known-vulnerable
-#   actions, impostor commits and the like) on top of the default profile
+#   actions, impostor commits and the like) on top of the default profile.
 #
 # Findings never fail a job: advisories appear without any code changing, so
 # failing would block unrelated pull requests. Code scanning shows new alerts
-# on a pull request through its own check. A job fails only when its auditor
-# does, and then uploads nothing. Not part of CI's ci-ok.
+# on a pull request through its own check and comments. A job fails only when
+# its scanner does, and then uploads nothing. Not part of CI's ci-ok.
 #
-# Runs on pull requests (alerts on the diff), pushes to main (the baseline
-# pull requests are compared with) and daily (new advisories for unchanged
-# code).
-#
-# Each audit task is cached on the files its auditor reads (its `sources`).
-# Main, the daily run and manual runs always audit and main saves the
-# report; a pull request that changes none of those files restores main's
-# report instead. Every pull request still uploads all five categories, so
-# code scanning finds none missing, and a restored report matches main's, so
-# it adds no alerts: anything it found would already be on main.
+# Each task is cached on the files its scanner reads (its `sources`). Main,
+# the daily run and manual runs always scan and main saves the report; a pull
+# request that changes none of those files restores main's report instead.
+# Every pull request still uploads both categories, so code scanning finds
+# none missing, and a restored report matches main's, so it adds no alerts:
+# anything it found would already be on main.
 name: Audit
 
 on:
-  pull_request:
-  push:
-    branches: [main]
+  workflow_call:
   schedule:
     - cron: "41 5 * * *"
   workflow_dispatch:
 
 permissions: {}
 
+# A fixed prefix, not github.workflow: called from CI, that is CI's name, and
+# sharing CI's group would make this wait on, or cancel, CI itself.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: audit-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -63,7 +58,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        audit: [python, rust, go, node, actions]
+        audit: [dependencies, actions]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -71,7 +66,7 @@ jobs:
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
           version: ${{ env.MISE_VERSION }}
-          monorepo: false # `mise run` installs the audit project's tools
+          monorepo: false # `mise run` installs the task's tools
           cache_key_prefix: mise-v6-audit-${{ matrix.audit }}
           cache_save: ${{ env.SAVE_CACHE }}
           cache_save_post: true
@@ -83,14 +78,14 @@ jobs:
           path: ${{ env.MISE_TASK_CACHE_DIR }}
           key: mise-audit-${{ matrix.audit }}-${{ github.sha }}
           restore-keys: mise-audit-${{ matrix.audit }}-
-      # read-only: restore main's report if the audit's sources are unchanged,
-      # else audit. write-only: always audit, as advisories change.
+      # read-only: restore main's report if the task's sources are unchanged,
+      # else scan. write-only: always scan, as advisories change.
       - name: Audit
         env:
           AUDIT: ${{ matrix.audit }}
           TASK_CACHE: ${{ github.event_name == 'pull_request' && 'read-only' || 'write-only' }}
           GITHUB_TOKEN: ${{ github.token }} # jactionlint's online checks
-        run: mise run --task-cache "$TASK_CACHE" --task-cache-stats "//audit:$AUDIT"
+        run: mise run --task-cache "$TASK_CACHE" --task-cache-stats "//scripts:audit-$AUDIT"
       # Holds only this run's report: main never restores.
       - name: Save the report for pull requests
         if: env.SAVE_CACHE == 'true'
@@ -103,5 +98,5 @@ jobs:
         if: github.event.pull_request.head.repo.full_name == github.repository || github.event_name != 'pull_request'
         uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
-          sarif_file: audit/reports/${{ matrix.audit }}.sarif
+          sarif_file: reports/audit/${{ matrix.audit }}.sarif
           category: ${{ matrix.audit }}

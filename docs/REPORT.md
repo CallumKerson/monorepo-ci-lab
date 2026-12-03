@@ -665,54 +665,64 @@ input group, and still select every project.
 
 ## Security audits
 
-`.github/workflows/audit.yaml` runs one auditor per ecosystem and uploads
-each one's SARIF report to GitHub code scanning under its own category. The
-auditors are tasks of the `audit/` project, so `mise run //audit:<name>`
-runs one locally and writes `audit/reports/<name>.sarif`.
+CI calls `.github/workflows/audit.yaml` on pull requests and pushes to main,
+and it runs on its own daily. Each of its two tasks uploads a SARIF report to
+GitHub code scanning under its own category. They are tasks of the `scripts`
+project, so `mise run //scripts:audit-<name>` runs one locally and writes
+`reports/audit/<name>.sarif`.
 
-| Category | Auditor                                   | Reads                     |
-| -------- | ----------------------------------------- | ------------------------- |
-| python   | `uv audit --output-format sarif`          | `uv.lock`                 |
-| rust     | `cargo-audit audit --format sarif`        | `Cargo.lock`              |
-| go       | `govulncheck -format sarif`, per module   | each `go.work` module     |
-| node     | `osv-scanner scan source --format sarif`  | `pnpm-lock.yaml`          |
-| actions  | `jactionlint --format sarif --online=strict` | the workflows and actions |
+| Category     | Scanner                                          | Reads                              |
+| ------------ | ------------------------------------------------ | ---------------------------------- |
+| dependencies | `osv-scanner scan source --recursive --format sarif` | every lockfile and `go.mod`    |
+| actions      | `jactionlint --format sarif --online=strict`     | the workflows and actions          |
 
 What had to be worked out:
 
+- **One scanner for every lockfile.** osv-scanner reads `uv.lock`,
+  `Cargo.lock`, `pnpm-lock.yaml` and each `go.mod` in one recursive run, in
+  seconds and with no language toolchain, so it is a lazy tool next to the
+  linters (`.config/mise/conf.d/lint.toml`). It replaced one auditor per
+  ecosystem: uv audit (a preview feature), cargo-audit (whose aqua entry
+  installs the x86_64 binary on Apple silicon) and govulncheck, which needed
+  Go and a script to run it per module. What that gives up is govulncheck's
+  reachability: a Go finding now means the module requires a vulnerable
+  version, as with Dependabot, not that it calls the vulnerable code.
+  `--call-analysis=go` would bring that back, at the cost of installing Go.
+- **Findings point at their lockfile line.** osv-scanner reports a vulnerable
+  package against its lockfile with no line, so code scanning put every
+  finding at line 1 and never commented on a pull request's diff: on #154
+  the bot commented on each workflow finding and on no dependency.
+  `.github/scripts/sarif.py` finds the line that pins the vulnerable version
+  (`lodash@4.17.20:`, `version = "2.25.0"` under its `name`, or
+  `require golang.org/x/text v0.3.0`), which is the line a pull request
+  changes when it brings that version in. A package it cannot find stays at
+  line 1. osv-scanner-action does this differently: it scans the base
+  branch and the pull request and diffs the two (osv-reporter), where code
+  scanning already compares a pull request's upload with main's.
 - **Findings don't fail the jobs.** An advisory can appear with no code
   change, so failing would block unrelated pull requests. Code scanning
-  reports new alerts on a pull request through its own check, and the jobs
-  are not part of `ci-ok`. Each task writes its report and succeeds whatever
-  it finds (`audit/sarif.py`), and fails only when its auditor does.
-- **Pull requests audit only what they change.** Each audit task is cached
-  on the files its auditor reads (its `sources`: a lockfile, the Go sources
-  or the workflows). Main and the daily run always audit
+  reports new alerts on a pull request through its own check and comments,
+  and the jobs are not part of `ci-ok`. Each task writes its report and
+  succeeds whatever it finds (`sarif.py`), and fails only when its scanner
+  does.
+- **Pull requests scan only what they change.** Each task is cached on the
+  files its scanner reads (its `sources`). Main and the daily run always scan
   (`--task-cache write-only`) and main saves the report; a pull request runs
   `--task-cache read-only`, so one that changes none of those files restores
   main's report in seconds. No planner is needed, and every pull request
-  still uploads all five categories: skipping one would leave code scanning
+  still uploads both categories: skipping one would leave code scanning
   missing a configuration main has, and a restored report matches main's,
   so it adds no alerts. It also keeps an advisory published since main's
-  last audit from showing as new on an unrelated pull request.
-- **govulncheck checks one module at a time** and writes paths relative to
-  it. `audit/govulncheck.py` runs it in each `go.work` module, prefixes the
-  paths with the module's directory and merges the results into one run,
-  since code scanning takes one run per tool and category.
-- **pnpm audit has no SARIF output**, so osv-scanner reads the pnpm lockfile.
+  last scan from showing as new on an unrelated pull request.
 - **jactionlint's default profile already gates every pull request** through
   hk. The audit adds its online checks (known-vulnerable actions, impostor
   commits, lock drift, release cooldown), with `strict` so a skipped lookup
   fails rather than passing unchecked. The pedantic profile adds only style
   and policy findings here.
-- **The auditors live in `audit/`, not the toolsets**, so bumping one leaves
-  every other project's cache keys alone. cargo-audit comes from its GitHub
-  releases: the registry's aqua entry installs the x86_64 macOS binary on
-  Apple silicon.
-- **Most lockfile findings repeat Dependabot alerts**, which already cover
-  `uv.lock`, `pnpm-lock.yaml`, `Cargo.lock` and `go.mod`. What code scanning
-  adds is govulncheck's reachability, RustSec's unmaintained and unsound
-  warnings, jactionlint's workflow checks and per-pull-request results.
+- **Most dependency findings repeat Dependabot alerts**, which already cover
+  the same lockfiles. What code scanning adds is comments on the pull
+  request that brings a vulnerable version in, jactionlint's workflow checks
+  and results per pull request.
 - **The tools mise pins are not audited.** `mise audit` has JSON output but
   no SARIF yet (jdx/mise#16393).
 
@@ -721,7 +731,9 @@ What had to be worked out:
 CodeQL default setup is also on (Python, JavaScript/TypeScript, Go, Rust and
 Actions, default query suite). It reads the repository's own code, where the
 auditors read its dependencies, so the two mostly find different things. A
-throwaway pull request (#154) planted one flaw for each:
+throwaway pull request (#154) planted one flaw for each, when there was one
+auditor per ecosystem; osv-scanner reports the same dependency advisories,
+though for Go without govulncheck's reachability:
 
 | Planted flaw                                          | Found by                                                   | CodeQL                                    |
 | ----------------------------------------------------- | ---------------------------------------------------------- | ----------------------------------------- |

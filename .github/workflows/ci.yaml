@@ -6,6 +6,8 @@
 # - test: one job per affected project and dependent, named after its
 #   directory. Each runs the project's `test` task, which depends on its type
 #   checks and lint, and `mise run` installs only that project's tools.
+# - audit: dependency and workflow audits for code scanning (audit.yaml),
+#   on pull requests and pushes to main. Not in ci-ok: findings never fail.
 # - ci-ok: the single required check, failing closed (see its last step); on
 #   main it also saves the task cache.
 #
@@ -244,6 +246,16 @@ jobs:
         env:
           BASE: ${{ github.event.merge_group.base_sha }}
         run: mise run -q //release:check "$BASE"
+
+  # Independent of the plan: each audit task's cache decides whether a pull
+  # request scans or restores main's report. The weekly refresh skips it, as
+  # audit.yaml already runs daily.
+  audit:
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    uses: ./.github/workflows/audit.yaml
+    permissions:
+      contents: read
+      security-events: write # upload the SARIF reports
 
   ci-ok:
     # The one required status check. It always runs, so a skipped test job (a
