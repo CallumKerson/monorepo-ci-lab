@@ -11,6 +11,14 @@ export interface Product {
   pence: number;
 }
 
+/** The API's base URL, as SHOP_API_URL in the shop's group config gives it. */
+export function apiBase(value: string | undefined): string {
+  if (value === undefined || !/^https?:\/\/[^/]+/.test(value)) {
+    throw new Error(`not an http(s) URL: ${value}`);
+  }
+  return value;
+}
+
 export function urlFor(base: string, route: Route, params: Record<string, string> = {}): string {
   const path = route.split(" ")[1].replace(/\{(\w+)\}/g, (_, key: string) => {
     const value = params[key];

@@ -129,6 +129,13 @@ run = "hk fix --all"
 [task_config]
 # Cascade to every project's config root, so templates can use the groups.
 cascade = true
+# Every variable an app group's [env] sets (apps/shop/.config/mise.toml). Its
+# components inherit them, but a task's cache key holds only the config file
+# that defines the task, and [env] from any other config only through
+# `cache.env` or this list. Elsewhere the variables are unset, so other tasks'
+# keys don't change with them. hk's group_env step fails when a group sets a
+# variable missing from this list.
+global_env = ["SHOP_API_URL"]
 
 # Each language's shared inputs, which the templates list in their sources.
 # Every group includes this file, whose [env] and templates every task uses,
@@ -166,12 +173,9 @@ rs = [
 # Upstream projects' sources reach the cache key through `^typecheck` /
 # `^build`, whose cache keys propagate to dependents.
 #
-# `../.config/mise.toml` in every task's sources is the parent directory's
-# config: an app group's (apps/shop), whose [env] and [tools] its components
-# inherit. The cache key holds only the config file that defines a task, so
-# without this source a component would restore results from before a change
-# to its group's [env]. For a project directly under apps/ or libs/, no file
-# matches and nothing changes.
+# An app group's [env] reaches its components' keys through
+# `task_config.global_env` above, and its [tools] through the resolved tool
+# versions every key holds.
 #
 # Every test task writes a report to reports/ in its project for CI's test
 # reporter (`*.junit.xml`, or `*.gotest.json` for Go). Each report is the
@@ -179,14 +183,14 @@ rs = [
 [task_templates."py:typecheck"]
 run = "ty check src tests"
 depends = ["^typecheck"]
-sources = ["src/**/*.py", "tests/**/*.py", "pyproject.toml", "@group:py", "../.config/mise.toml"]
+sources = ["src/**/*.py", "tests/**/*.py", "pyproject.toml", "@group:py"]
 outputs = []
 cache = { enabled = true }
 
 [task_templates."py:test"]
 run = "uv run --frozen --no-sync pytest --junit-xml=reports/pytest.junit.xml"
 depends = [":typecheck"]
-sources = ["src/**/*.py", "tests/**/*.py", "pyproject.toml", "@group:py", "../.config/mise.toml"]
+sources = ["src/**/*.py", "tests/**/*.py", "pyproject.toml", "@group:py"]
 outputs = ["reports/pytest.junit.xml"]
 cache = { enabled = true }
 
@@ -195,7 +199,7 @@ cache = { enabled = true }
 # (default) or tsc, which is TypeScript 7's native compiler.
 run = "${TS_CHECKER:-tsrs} -p tsconfig.json"
 depends = ["^typecheck"]
-sources = ["src/**", "*.ts", "package.json", "tsconfig.json", "@group:ts", "../.config/mise.toml"]
+sources = ["src/**", "*.ts", "package.json", "tsconfig.json", "@group:ts"]
 outputs = []
 cache = { enabled = true, env = ["TS_CHECKER"] }
 
@@ -203,14 +207,14 @@ cache = { enabled = true, env = ["TS_CHECKER"] }
 # Type-aware rules need the type checker's view of the whole program.
 run = 'oxlint --config "$OXLINT_CONFIG" --type-aware --deny-warnings src'
 depends = ["^typecheck"]
-sources = ["src/**", "package.json", "tsconfig.json", "@group:ts", "../.config/mise.toml"]
+sources = ["src/**", "package.json", "tsconfig.json", "@group:ts"]
 outputs = []
 cache = { enabled = true }
 
 [task_templates."ts:test"]
 run = "vitest run --reporter=default --reporter=junit --outputFile.junit=reports/vitest.junit.xml"
 depends = [":typecheck", ":lint"]
-sources = ["src/**", "*.ts", "package.json", "tsconfig.json", "@group:ts", "../.config/mise.toml"]
+sources = ["src/**", "*.ts", "package.json", "tsconfig.json", "@group:ts"]
 outputs = ["reports/vitest.junit.xml"]
 cache = { enabled = true }
 
@@ -225,7 +229,7 @@ run = 'golangci-lint fmt --config "$GOLANGCI_CONFIG" ${usage_check:+--diff} ./..
 # golangci-lint exits with "parallel golangci-lint is running".
 run = 'golangci-lint run --config "$GOLANGCI_CONFIG" --allow-parallel-runners ./...'
 depends = ["^lint"]
-sources = ["**/*.go", "go.mod", "go.sum", "@group:go", "../.config/mise.toml"]
+sources = ["**/*.go", "go.mod", "go.sum", "@group:go"]
 outputs = []
 cache = { enabled = true }
 
@@ -234,7 +238,7 @@ cache = { enabled = true }
 # gotestsum runs `go test -json`, prints readable results and keeps the JSON.
 run = "mkdir -p reports && gotestsum --format pkgname --jsonfile reports/go.gotest.json -- ./..."
 depends = [":lint"]
-sources = ["**/*.go", "go.mod", "go.sum", "@group:go", "../.config/mise.toml"]
+sources = ["**/*.go", "go.mod", "go.sum", "@group:go"]
 outputs = ["reports/go.gotest.json"]
 cache = { enabled = true }
 
@@ -250,7 +254,7 @@ run = [
   "cargo clippy --all-targets --locked -- -D warnings",
 ]
 depends = ["^lint"]
-sources = ["src/**", "Cargo.toml", "@group:rs", "../.config/mise.toml"]
+sources = ["src/**", "Cargo.toml", "@group:rs"]
 outputs = []
 cache = { enabled = true }
 
@@ -265,7 +269,7 @@ crate=$(sed -n 's/^name = "\\(.*\\)"$/\\1/p' Cargo.toml | head -n 1)
 cargo nextest run --locked --no-tests=fail --profile "$crate"
 """
 depends = [":lint"]
-sources = ["src/**", "Cargo.toml", "@group:rs", "../.config/mise.toml"]
+sources = ["src/**", "Cargo.toml", "@group:rs"]
 outputs = ["reports/nextest.junit.xml"]
 cache = { enabled = true }
 

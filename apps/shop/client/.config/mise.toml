@@ -18,7 +18,6 @@ sources = [
   "package.json",
   "tsconfig.json",
   "@group:ts",
-  "../.config/mise.toml",
   "../api/routes.json",
 ]
 

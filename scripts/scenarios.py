@@ -341,9 +341,14 @@ SCENARIOS = (
     ),
     Scenario(
         "17",
-        "shop group config",
+        "shop group config ([env] its components inherit)",
         frozenset({"custom:shop"}),
         harmless=(replace("apps/shop/.config/mise.toml", "localhost:8080", "localhost:8081"),),
+        # The client checks SHOP_API_URL. With warm caches, a component whose
+        # key missed the group's [env] would restore its earlier pass.
+        breaking=(
+            replace("apps/shop/.config/mise.toml", "http://localhost:8080", "localhost:8080"),
+        ),
     ),
     Scenario(
         "21",

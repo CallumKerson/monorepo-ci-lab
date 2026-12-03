@@ -90,10 +90,11 @@ local toolchain_formatters = new Mapping<String, Step> {
   }
 }
 
-// Project boundaries: no project may depend on an app, except on a part of
-// its own app group. Only libraries are shared. The script reads every
-// manifest's edges from mise's project graph, so it takes no file arguments.
-local boundaries = new Mapping<String, Step> {
+// Checks over mise's project graph rather than single files, so their
+// scripts take no file arguments and read the whole repository.
+local graph_checks = new Mapping<String, Step> {
+  // No project may depend on an app, except on a part of its own app group.
+  // Only libraries are shared.
   ["project_boundaries"] {
     glob =
       List(
@@ -105,11 +106,17 @@ local boundaries = new Mapping<String, Step> {
       )
     check = ".config/hk/scripts/project-boundaries.sh"
   }
+  // Every variable an app group's [env] sets must be in the root config's
+  // task_config.global_env, or its components' cache keys miss it.
+  ["group_env"] {
+    glob = List("**/.config/mise.toml", ".config/hk/scripts/group-env.sh")
+    check = ".config/hk/scripts/group-env.sh"
+  }
 }
 
 local linters = (file_local) {
   ...toolchain_formatters
-  ...boundaries
+  ...graph_checks
 }
 
 local commit_message_check = new Mapping<String, Step> {
@@ -173,7 +180,7 @@ hooks {
   // Tier 1 in CI, through `mise run lint`: the file-local steps only.
   ["ci"] {
     steps = (file_local) {
-      ...boundaries
+      ...graph_checks
     }
   }
   // Security audits for code scanning; not part of any git hook.

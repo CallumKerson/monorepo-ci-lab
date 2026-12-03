@@ -141,6 +141,8 @@ libraries in `libs/` like any other project. The group adds:
    task (copy `apps/shop`'s), and one directory per component, each set up as
    in [New projects](#new-projects). Includes and `[deps]` provider `dir`s are
    one level deeper: `../../../../toolsets/rust.toml` and `dir = "../../.."`.
+   List any variable the group's `[env]` sets in `task_config.global_env`
+   (see [Inside a group](#inside-a-group)).
 
 2. Add each component to its language's workspace: `members` in `Cargo.toml`
    or `pyproject.toml`, `packages` in `pnpm-workspace.yaml`, `use` in
@@ -179,10 +181,11 @@ libraries in `libs/` like any other project. The group adds:
   reader's test `sources`. The edge selects the reader; `^typecheck` would
   carry the upstream files into its cache key only if the upstream project
   had a `typecheck` task, and a Rust project has none.
-- The task templates list `../.config/mise.toml` as a source, so a change to
-  the group's config reruns its components. mise's cache key includes only
-  the config file that defines a task, so without it a component would
-  restore results from before a change to the group's `[env]`.
+- Add every variable the group's `[env]` sets to `task_config.global_env` in
+  the root `.config/mise.toml`. mise's cache key holds only the config file
+  that defines a task, and `[env]` from any other config only through that
+  list, so without it a component would restore results from before the
+  variable changed. hk's `group_env` step fails when one is missing.
 
 ## Releases
 

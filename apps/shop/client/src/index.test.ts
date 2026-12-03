@@ -1,8 +1,17 @@
 import { describe, expect, it } from "vitest";
 import contract from "../../api/routes.json" with { type: "json" };
-import { parseProducts, priceLabel, ROUTES, urlFor } from "./index.ts";
+import { apiBase, parseProducts, priceLabel, ROUTES, urlFor } from "./index.ts";
+
+// mise sets SHOP_API_URL from the group config, apps/shop/.config/mise.toml.
+// No project here has Node's types, so declare the part this reads.
+declare const process: { env: Record<string, string | undefined> };
 
 describe("shop client", () => {
+  it("takes the API's base URL from the group config", () => {
+    expect(apiBase(process.env.SHOP_API_URL)).toMatch(/^http/);
+    expect(() => apiBase("localhost:8080")).toThrow("not an http(s) URL");
+  });
+
   it("knows exactly the API's routes", () => {
     expect(ROUTES).toEqual(contract);
   });
