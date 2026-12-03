@@ -757,8 +757,9 @@ What had to be worked out:
 
 ### Compared with CodeQL
 
-CodeQL default setup is also on (Python, JavaScript/TypeScript, Go, Rust and
-Actions, default query suite). It reads the repository's own code, where the
+CodeQL also scans the repository (Python, JavaScript/TypeScript, Go, Rust and
+Actions, default query suite): through default setup at first, now through
+CI (see CodeQL in CI below). It reads the repository's own code, where the
 auditors read its dependencies, so the two mostly find different things. A
 throwaway pull request (#154) planted one flaw for each, when there was one
 auditor per ecosystem; osv-scanner reports the same dependency advisories,
@@ -784,13 +785,34 @@ though for Go without govulncheck's reachability:
 - **Actions is the only overlap.** Both caught the dangerous trigger and the
   injection. jactionlint also reported the hygiene rules, and hk already
   fails a pull request on all of them before code scanning sees it.
-- **Cost.** CodeQL's pull request run took 42–55 s per language and 140 s for
-  Rust, in parallel, on every pull request: it has no affected selection. The
-  audit jobs took 45–57 s each.
+- **Cost.** Under default setup, CodeQL's pull request run took 42–55 s per
+  language and 140 s for Rust, in parallel, on every pull request: it has no
+  affected selection. The audit jobs took 45–57 s each.
 - **Setup quirk.** Default setup scanned neither open pull request until a
   new commit was pushed: reopening and marking ready for review did not
   start it. It reports under `refs/pull/<n>/head`, where the auditors'
   `pull_request` uploads go under `refs/pull/<n>/merge`.
+
+### CodeQL in CI
+
+Default setup is off (#159), and CI's `codeql` job runs CodeQL instead, one
+matrix entry per language the change affects:
+
+- **Languages come from the affected projects' toolchains.** The planner reads
+  each affected project's own config files (`mise config ls`, `include`d
+  toolsets too) and maps the tools they pin to languages: `python`,
+  `node` (`javascript-typescript`), `rust` and `go`. A changed workflow or
+  action adds `actions`. A project whose test type-checks another selects
+  that project's language as well: ts-lambda selects Python, through
+  pulumi-py.
+- **Pushes to main and the weekly refresh scan every language.** A pull
+  request uploads nothing for a language it skips, so main's analysis stands.
+- **Build modes.** Every language uses `none` except Go, which has no `none`
+  mode: its job puts the toolset's Go on PATH for `autobuild`.
+- **Cost.** The full run in #159 took 38–60 s per language and 116 s for
+  Rust. A docs-only change now runs no CodeQL job; under default setup it ran
+  five.
+- **Not in ci-ok**, like the audits, and not in the merge queue.
 
 ## Known gaps and risks
 
