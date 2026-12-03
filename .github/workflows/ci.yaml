@@ -8,6 +8,10 @@
 #   checks and lint, and `mise run` installs only that project's tools.
 # - audit: dependency and workflow audits for code scanning (audit.yaml),
 #   on pull requests and pushes to main. Not in ci-ok: findings never fail.
+# - codeql: CodeQL, one job per language the affected projects use (from
+#   their toolchains, see .github/scripts/ci_plan.py), with GitHub Actions
+#   when a workflow or action changes. Replaces CodeQL's default setup, which
+#   scanned every language on every pull request. Not in ci-ok either.
 # - ci-ok: the single required check, failing closed (see its last step); on
 #   main it also saves the task cache.
 #
@@ -81,6 +85,8 @@ jobs:
       base: ${{ steps.base.outputs.base }}
       any: ${{ steps.plan.outputs.any }}
       matrix: ${{ steps.plan.outputs.matrix }}
+      codeql: ${{ steps.plan.outputs.codeql }}
+      codeql_any: ${{ steps.plan.outputs.codeql_any }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -256,6 +262,46 @@ jobs:
     permissions:
       contents: read
       security-events: write # upload the SARIF reports
+
+  codeql:
+    # A language CodeQL skips uploads nothing, so its last analysis stands.
+    # Pushes to main and the weekly refresh are full runs: every language.
+    needs: plan
+    if: needs.plan.outputs.codeql_any == 'true' && github.event_name != 'merge_group'
+    name: codeql (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read # CodeQL reads the workflow run
+      security-events: write # upload the analysis
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.codeql) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Go has no `none` build mode: autobuild compiles the go.work modules
+      # with the toolset's Go, put on PATH from mise.
+      - if: matrix.language == 'go'
+        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        with:
+          version: ${{ env.MISE_VERSION }}
+          monorepo: false
+          cache_key_prefix: mise-v6-codeql-go
+          cache_save: ${{ env.SAVE_CACHE }}
+          cache_save_post: true
+      - if: matrix.language == 'go'
+        name: Put the toolset's Go on PATH
+        run: |
+          mise -C apps/go-cli install go
+          echo "$(mise -C apps/go-cli where go)/bin" >> "$GITHUB_PATH"
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          category: /language:${{ matrix.language }}
 
   ci-ok:
     # The one required status check. It always runs, so a skipped test job (a

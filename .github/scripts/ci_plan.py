@@ -15,8 +15,13 @@ A task that another selected task runs gets no job of its own (an app group's
 components, see plan()). The plan fails if a workspace project has no `test`
 task (see untested_projects()).
 
-Outputs (written to $GITHUB_OUTPUT when set; the matrix is also printed as
-JSON): `any`, "true" when a project is selected, and `matrix`,
+CodeQL analyses a language at a time, so it gets one job per language: the
+languages of the affected projects' toolchains, from each project's own
+config (see codeql_languages()).
+
+Outputs (written to $GITHUB_OUTPUT when set; the matrices are also printed as
+JSON): `codeql`, {"include": [{"language", "build-mode"}]}, and `codeql_any`;
+`any`, "true" when a project is selected, and `matrix`,
 {"include": [{"project", "task", "ecosystems"}]}. `project` is the project's
 directory and names the job; `ecosystems` lists, joined by "-", the ecosystem
 of every project whose tasks the job runs, so the job restores those caches
@@ -65,6 +70,40 @@ def plan(tasks: Iterable[Mapping]) -> dict:
     return {"include": include}
 
 
+# CodeQL language -> (build mode, the tool whose presence in a project's
+# config means the project has code in it). Go has no `none` build mode, so
+# its job puts the toolset's Go on PATH for autobuild. Actions has no tool:
+# a change to a workflow or action selects it.
+CODEQL = {
+    "actions": ("none", None),
+    "go": ("autobuild", "go"),
+    "javascript-typescript": ("none", "node"),
+    "python": ("none", "python"),
+    "rust": ("none", "rust"),
+}
+WORKFLOWS = (".github/workflows/", ".github/actions/")
+
+
+def codeql_languages(projects: Iterable[Mapping], tools: set[str]) -> dict:
+    """One CodeQL matrix entry per language the affected projects use.
+
+    `projects` are `--affected-json`'s, whose reasons name the changed files
+    outside every project; `tools` are the tools the projects' configs pin.
+    """
+    workflows = any(
+        reason.get("path", "").startswith(WORKFLOWS)
+        for project in projects
+        for reason in project["reasons"]
+    )
+    return {
+        "include": [
+            {"language": language, "build-mode": mode}
+            for language, (mode, tool) in CODEQL.items()
+            if (tool in tools) or (tool is None and workflows)
+        ]
+    }
+
+
 def untested_projects(graph: Mapping, tasks: Iterable[str]) -> list[str]:
     """Workspace projects with no `test` task, which CI would never check.
 
@@ -108,11 +147,31 @@ def full_run_revisions(head: str) -> tuple[str, str]:
     return empty, run(*git, f"{head}^{{tree}}", "-p", empty, "-m", "Everything").strip()
 
 
-def affected_tasks(base: str, head: str) -> list[dict]:
+def affected(base: str, head: str) -> dict:
+    """`--affected-json`'s affected projects and `test` tasks."""
     if not base:
         base, head = full_run_revisions(head)
-    affected = ("--affected", "--affected-base", base, "--affected-head", head, "--affected-json")
-    return json.loads(mise("run", *affected, "test"))["tasks"]
+    flags = ("--affected", "--affected-base", base, "--affected-head", head, "--affected-json")
+    return json.loads(mise("run", *flags, "test"))
+
+
+def project_tools(root: str) -> set[str]:
+    """The tools a project's own config files pin, `include`d toolsets too.
+
+    `root` is relative to the repository root, as mise gives it. A custom
+    project rooted at a file (root-tsconfig) has no config, and its
+    dependents are affected with it, so it has no tools.
+    """
+    top = run("git", "rev-parse", "--show-toplevel").strip()
+    directory = os.path.realpath(os.path.join(top, root))
+    if not os.path.isdir(directory):
+        return set()
+    return {
+        tool
+        for config in json.loads(mise("-C", directory, "config", "ls", "--json"))
+        if os.path.realpath(config["path"]).startswith(directory + os.sep)
+        for tool in config["tools"]
+    }
 
 
 def main(argv: list[str]) -> int:
@@ -133,13 +192,18 @@ def main(argv: list[str]) -> int:
                 " glob in .config/mise.toml matches its directory.\n"
             )
         return 1
-    matrix = plan(affected_tasks(args.base, args.head))
+    selected = affected(args.base, args.head)
+    matrix = plan(selected["tasks"])
+    tools = set().union(*(project_tools(p["root"]) for p in selected["projects"]))
+    codeql = codeql_languages(selected["projects"], tools)
 
-    print(json.dumps(matrix, indent=2))
+    print(json.dumps({"matrix": matrix, "codeql": codeql}, indent=2))
     if out := os.environ.get("GITHUB_OUTPUT"):
         with open(out, "a") as f:
             f.write(f"matrix={json.dumps(matrix)}\n")
             f.write(f"any={'true' if matrix['include'] else 'false'}\n")
+            f.write(f"codeql={json.dumps(codeql)}\n")
+            f.write(f"codeql_any={'true' if codeql['include'] else 'false'}\n")
     return 0
 
 
