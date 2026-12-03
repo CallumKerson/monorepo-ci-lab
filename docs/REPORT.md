@@ -699,6 +699,13 @@ What had to be worked out:
   line 1. osv-scanner-action does this differently: it scans the base
   branch and the pull request and diffs the two (osv-reporter), where code
   scanning already compares a pull request's upload with main's.
+  Checked on #155, which planted lodash 4.17.15 and requests 2.19.0: all 43
+  findings, transitive idna and urllib3 included, landed on their pinning
+  line, and code scanning's `osv-scanner` check counted them as "new alerts
+  in code changed by this pull request", with an annotation on each line in
+  Files changed. Above 20 alerts the bot posts one summary review ("found
+  more than 20 potential problems") instead of inline comments; with lodash
+  alone, it commented on `lodash@4.17.15:` once per CVE (5).
 - **Findings don't fail the jobs.** An advisory can appear with no code
   change, so failing would block unrelated pull requests. Code scanning
   reports new alerts on a pull request through its own check and comments,
@@ -723,6 +730,13 @@ What had to be worked out:
   the same lockfiles. What code scanning adds is comments on the pull
   request that brings a vulnerable version in, jactionlint's workflow checks
   and results per pull request.
+- **Main has two analyses per category.** Code scanning keys an analysis by
+  the workflow file and job as well as the category, so CI's uploads
+  (`ci.yaml:audit`) and the daily run's (`audit.yaml:audit`) are tracked
+  separately, even though CI calls `audit.yaml`. Pull requests upload only
+  CI's, and #155 showed no warning about the other missing. An alert closes
+  only when both stop reporting it, so one fixed by a push to main stays
+  open until the next daily run, at most a day later.
 - **The tools mise pins are not audited.** `mise audit` has JSON output but
   no SARIF yet (jdx/mise#16393).
 
