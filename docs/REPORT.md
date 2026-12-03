@@ -665,8 +665,8 @@ input group, and still select every project.
 
 ## Security audits
 
-CI calls `.github/workflows/audit.yaml` on pull requests and pushes to main,
-and it runs on its own daily. Each of its three tasks uploads a SARIF report to
+`.github/workflows/audit.yaml` runs on pull requests, pushes to main and
+daily. Each of its three tasks uploads a SARIF report to
 GitHub code scanning under its own category. They are tasks of the `scripts`
 project, so `mise run //scripts:audit-<name>` runs one locally and writes
 `reports/audit/<name>.sarif`.
@@ -731,13 +731,14 @@ What had to be worked out:
   the same lockfiles. What code scanning adds is comments on the pull
   request that brings a vulnerable version in, jactionlint's workflow checks
   and results per pull request.
-- **Main has two analyses per category.** Code scanning keys an analysis by
-  the workflow file and job as well as the category, so CI's uploads
-  (`ci.yaml:audit`) and the daily run's (`audit.yaml:audit`) are tracked
-  separately, even though CI calls `audit.yaml`. Pull requests upload only
-  CI's, and #155 showed no warning about the other missing. An alert closes
-  only when both stop reporting it, so one fixed by a push to main stays
-  open until the next daily run, at most a day later.
+- **One workflow, so one analysis per category.** Code scanning keys an
+  analysis by the workflow file and job as well as the category. While CI
+  called `audit.yaml`, CI's uploads (`ci.yaml:audit`) and the daily run's
+  (`audit.yaml:audit`) were tracked separately: an alert fixed by a push to
+  main stayed open until the next daily run, as both had to stop reporting
+  it. So `audit.yaml` now has its own `pull_request` and `push` triggers, and
+  every run uploads as `audit.yaml:audit`. Its checks show under the Audit
+  workflow rather than CI, and were never part of `ci-ok`.
 - **The tools mise pins are audited per project, through hk.** mise
   2026.12.2 added `mise audit --format sarif` (jdx/mise#16400), which puts
   each advisory on the config line that brings the tool in. It audits only
