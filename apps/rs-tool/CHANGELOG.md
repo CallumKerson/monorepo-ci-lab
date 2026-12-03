@@ -1,5 +1,12 @@
 # Changelog
 
+## rs-tool [v0.3.0](https://github.com/CallumKerson/monorepo-ci-lab/releases/tag/rs-tool-v0.3.0) (2026-12-03)
+
+### Features
+
+- Sign CLI releases with packslip for mise (#169) (d5a51e0)
+
+
 ## rs-tool [v0.2.0](https://github.com/CallumKerson/monorepo-ci-lab/releases/tag/rs-tool-v0.2.0) (2026-12-01)
 
 ### Features
