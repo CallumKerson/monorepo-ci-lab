@@ -291,9 +291,9 @@ SCENARIOS = (
     Scenario(
         "12c",
         "uv.lock change (pygments, through pytest)",
-        # Every Python project declares pytest in its own dev group, so mise
-        # attributes the change to all of them. In the virtual root's dev
-        # group, it selected none: the root is not a workspace member.
+        # pytest is in the virtual root's dev group, which no workspace
+        # member depends on, so mise cannot attribute the change and selects
+        # every Python project (jdx/mise#16405; before 2026.12.2, none).
         PY_ALL,
         setup=(cmd("libs/py-common", "uv", "lock", "--upgrade-package", "pygments==2.18.0"),),
         harmless=(restore("uv.lock"),),
@@ -425,10 +425,7 @@ SCENARIOS = (
         # are not selected.
         PY_ALL,
         harmless=(
-            *(
-                replace(f"{d}/pyproject.toml", '"pytest==9.2.0"', '"pytest==9.1.0"')
-                for d in PY_DIRS
-            ),
+            replace("pyproject.toml", '"pytest==9.2.0"', '"pytest==9.1.0"'),
             cmd("libs/py-common", "uv", "lock"),
         ),
     ),

@@ -43,7 +43,7 @@ concurrency:
 
 env:
   # renovate: datasource=github-releases depName=jdx/mise extractVersion=^v(?<version>.+)$
-  MISE_VERSION: "2026.12.2"
+  MISE_VERSION: "2026.12.3"
   # Only main writes the tool and task caches, as in CI.
   SAVE_CACHE: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
   # Inside the workspace: actions/cache rejects paths containing `..`.

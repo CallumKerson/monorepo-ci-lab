@@ -1,5 +1,5 @@
 # Root of the monorepo: shared tools, project graph and task templates.
-min_version = "2026.12.2"  # mise audit --format sarif (//scripts:audit-tools)
+min_version = "2026.12.3"  # mise audit --monorepo (//scripts:audit-tools)
 monorepo_root = true
 
 [monorepo]
