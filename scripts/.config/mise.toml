@@ -11,6 +11,11 @@ description = "Plan CI's tier-2 jobs (see .github/scripts/ci_plan.py)"
 # Arguments after `--` pass through to the script.
 run = "uv run --no-project ../.github/scripts/ci_plan.py"
 
+[tasks.scenarios]
+description = "Run the PR pipeline against each scenario (see scenarios.py; .github/workflows/scenarios.yaml runs it)"
+# Arguments after `--` pass through to the script.
+run = "uv run --no-project scenarios.py"
+
 [tasks.test-planner]
 description = "Unit tests for CI's scripts: the planner and sarif.py"
 dir = "{{ config_root }}/../.github/scripts"

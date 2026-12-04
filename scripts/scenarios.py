@@ -151,7 +151,13 @@ SCENARIOS = (
         "4",
         "ts-ui-kit component",
         frozenset(
-            {"node:@mono/ts-ui-kit", "node:@mono/web-ui", "node:@mono/shop-web", "custom:shop"}
+            {
+                "node:@mono/ts-ui-kit",
+                "node:@mono/web-ui",
+                "node:@mono/shop-web",
+                "node:@mono/pages-site",
+                "custom:shop",
+            }
         ),
         harmless=(append(TS_UI, '\nexport const VERSION = "0.1.0";\n'),),
         # Prop rename that web-ui still uses; the kit's own code and tests follow.
@@ -196,7 +202,11 @@ SCENARIOS = (
             replace(
                 GO_COMMON, "func Title(s string) string {", "func Title(s, sep string) string {"
             ),
-            replace(GO_COMMON, 'strings.Join(words, " ")', "strings.Join(words, sep)"),
+            replace(
+                GO_COMMON,
+                'strings.Join(strings.Fields(s), " ")',
+                "strings.Join(strings.Fields(s), sep)",
+            ),
             replace(
                 "libs/go-common/common_test.go",
                 'Title("hello  wORLD")',
@@ -556,11 +566,13 @@ class RunResult:
 
 
 def clone_copy(src: Path, dst: Path) -> None:
-    """Copy-on-write copy (APFS clonefile), cheap even for target/."""
+    """Copy-on-write copy where the filesystem allows, cheap even for target/."""
     if dst.exists():
         shutil.rmtree(dst)
     if src.exists():
-        subprocess.run(["cp", "-c", "-R", str(src), str(dst)], check=True)
+        # APFS clonefile on macOS; reflinks (or a plain copy) with GNU cp.
+        clone = ["-c"] if sys.platform == "darwin" else ["--reflink=auto"]
+        subprocess.run(["cp", *clone, "-R", str(src), str(dst)], check=True)
     else:
         dst.mkdir(parents=True)
 
@@ -836,7 +848,13 @@ def main(argv: list[str]) -> int:
         help="warm runs read the task cache from this mise remote cache server only "
         "(token in MISE_TASK_CACHE_REMOTE_TOKEN); results go to scenarios-remote.*",
     )
+    parser.add_argument(
+        "--list", action="store_true", help="print the scenario IDs as a JSON list and exit"
+    )
     args = parser.parse_args(argv)
+    if args.list:
+        print(json.dumps([s.id for s in SCENARIOS]))
+        return 0
 
     args.work.mkdir(parents=True, exist_ok=True)
     args.out.mkdir(parents=True, exist_ok=True)
@@ -905,7 +923,11 @@ def main(argv: list[str]) -> int:
         )
 
     print_table(verdicts)
-    failures = [v for v in verdicts if v["mutation"] == "NOT CAUGHT" or not v["harmless_passed"]]
+    failures = [
+        v
+        for v in verdicts
+        if v["selection"] == "WRONG" or v["mutation"] == "NOT CAUGHT" or not v["harmless_passed"]
+    ]
     return 1 if failures else 0
 
 
