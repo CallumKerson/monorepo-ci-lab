@@ -188,6 +188,16 @@ hooks {
       ...graph_checks
     }
   }
+  // Before a push: what CI's test jobs check apart from the tests, for the
+  // affected projects only. Too slow for every commit, as it needs each
+  // project's toolchain and packages.
+  ["pre-push"] {
+    steps {
+      ["affected_checks"] {
+        check = ".config/hk/scripts/affected-checks.sh"
+      }
+    }
+  }
   // Security audits for code scanning; not part of any git hook.
   ["audit"] {
     steps = audits
