@@ -127,10 +127,11 @@ local commit_message_check = new Mapping<String, Step> {
 }
 
 // Security audits, uploaded to code scanning (`hk run audit --sarif`). A
-// prototype of a `mise_audit` builtin: `mise audit` takes no file arguments
-// and audits the toolset of the directory it runs in, so it runs once per
-// project, in each directory whose `.config/mise.toml` is an ancestor of a
-// changed file. Its SARIF paths are already relative to the repository root.
+// prototype of a `mise_audit` builtin: `mise audit --monorepo` takes no file
+// arguments and checks the root and every `config_roots` project in one run,
+// so any changed mise config reruns the whole audit. `--no-global` leaves out
+// the machine's own global tools. Its SARIF paths are relative to the
+// repository root, and a tool from an `include` points at the included file.
 local audits = new Mapping<String, Step> {
   ["mise_audit"] {
     glob =
@@ -145,17 +146,16 @@ local audits = new Mapping<String, Step> {
         // This repository's toolsets, which project configs `include`
         "toolsets/*.toml",
       )
-    workspace_indicator = ".config/mise.toml"
     check = new CommandSpec {
       command = new Command {
-        argv = List("mise", "-C", "{{workspace}}", "audit", "--format", "sarif")
+        argv = List("mise", "audit", "--monorepo", "--no-global", "--format", "sarif")
       }
       effect = "read"
     }
     diagnostic_format = "sarif"
     // mise exits 1 on findings, which code scanning reports. It also exits 1
     // on an error, with no SARIF, so `//scripts:audit-tools` fails the run
-    // when hk could not parse a project's output.
+    // when hk could not parse the output.
     allow_failure = true
   }
 }

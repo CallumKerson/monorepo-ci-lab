@@ -55,8 +55,8 @@ cache = { enabled = true }
 description = "Audit the tools every project pins with mise audit, through hk's audit hook (a mise_audit builtin prototype)"
 dir = "{{ config_root }}/.."
 # `allow_failure` lets advisories through, but mise also exits 1 on an error,
-# printing no SARIF, which hk records only as a parse warning. A report
-# missing a project's results would close its alerts, so that fails here.
+# printing no SARIF, which hk records only as a parse warning. An empty report
+# would close every open alert, so that fails here.
 run = """
 mkdir -p reports/audit
 hk run audit --all --format json --sarif reports/audit/tools.sarif > reports/audit/tools.hk.json

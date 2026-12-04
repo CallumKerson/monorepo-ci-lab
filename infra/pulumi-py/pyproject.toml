@@ -4,9 +4,6 @@ version = "0.2.0"
 requires-python = ">=3.14"
 dependencies = ["pulumi==3.278.0", "py-common"]
 
-[dependency-groups]
-dev = ["pytest==9.2.0"]
-
 [build-system]
 requires = ["uv_build==0.13.9"]
 build-backend = "uv_build"

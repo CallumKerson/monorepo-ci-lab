@@ -42,7 +42,7 @@ times.
 
 | Tool                        | Version                                |
 | --------------------------- | -------------------------------------- |
-| mise                        | 2026.12.1                              |
+| mise                        | 2026.12.3                              |
 | hk / pkl                    | 2.13.0 / 0.33.1                        |
 | Python / uv / ruff / ty     | 3.14.10 / 0.13.9 / 0.17.6 / 0.0.107    |
 | pytest / pulumi             | 9 / 3.277.0                            |
@@ -158,9 +158,10 @@ selection; that variant has since been removed.
    pulumi-py. That is the safe answer.
 3. An unparsable `Cargo.toml` stops mise from building the graph. The plan job
    fails, and so does `ci-ok`: the pipeline fails closed.
-4. mise attributes lockfile changes to workspace members, and the virtual
-   root is not one. With pytest in the root's dev group, this change selected
-   no project, so each Python project now declares pytest itself.
+4. pytest is in the virtual root's dev group, which no workspace member
+   depends on. Since mise 2026.12.2 (jdx/mise#16405), a lockfile change mise
+   cannot attribute to a member selects every Python project; before, it
+   selected none.
 
 ## Timings
 
@@ -682,7 +683,7 @@ project, so `mise run //scripts:audit-<name>` runs one locally and writes
 | ------------ | ------------------------------------------------ | ---------------------------------- |
 | dependencies | `osv-scanner scan source --recursive --format sarif` | every lockfile and `go.mod`    |
 | actions      | `jactionlint --format sarif --online=strict`     | the workflows and actions          |
-| tools        | `mise audit --format sarif`, per project, through hk | each project's mise toolset      |
+| tools        | `mise audit --monorepo --format sarif`, through hk | every project's mise toolset     |
 
 What had to be worked out:
 
@@ -746,20 +747,24 @@ What had to be worked out:
   it. So `audit.yaml` now has its own `pull_request` and `push` triggers, and
   every run uploads as `audit.yaml:audit`. Its checks show under the Audit
   workflow rather than CI, and were never part of `ci-ok`.
-- **The tools mise pins are audited per project, through hk.** mise
+- **The tools mise pins are audited in one run, through hk.** mise
   2026.12.2 added `mise audit --format sarif` (jdx/mise#16400), which puts
-  each advisory on the config line that brings the tool in. It audits only
-  the toolset of the directory it runs in, so the `mise_audit` step of hk's
-  `audit` hook (`.config/hk.pkl`), a prototype of a builtin (jdx/hk#1999),
-  runs it once per project (`workspace_indicator = ".config/mise.toml"`),
-  and `//scripts:audit-tools` runs the hook over every project. Three catches:
-  - A tool several projects share through an `include` is reported once per
-    project, at its `include` line: 7 alerts for one Python advisory.
+  each advisory on the config line that brings the tool in, and 2026.12.3
+  added `--monorepo` (jdx/mise#16437), which checks the root and every
+  `config_roots` project in one run, each with the configs it would see.
+  The `mise_audit` step of hk's `audit` hook (`.config/hk.pkl`), a
+  prototype of a builtin (jdx/hk#1999), runs `mise audit --monorepo
+  --no-global` once, and `//scripts:audit-tools` runs the hook. `--no-global`
+  keeps the machine's own global tools, and their `file:///Users/...`
+  paths, out of the report. Before 2026.12.3 the step ran once per project
+  (`workspace_indicator`), and a tool several projects share through an
+  `include` was reported at each project's `include` line: 7 alerts for one
+  Python advisory. It is now one alert, on the line of `toolsets/python.toml`
+  that pins it (jdx/mise#16466). Two catches:
   - mise exits 1 both on advisories and on errors, so the step needs
-    `allow_failure`, and then a failed project (offline, say) only becomes
-    an `invalid SARIF` parse warning in a passing run, whose report would
-    close that project's alerts. The task fails on any parse warning
-    instead.
+    `allow_failure`, and then a failed run (offline, say) only becomes an
+    `invalid SARIF` parse warning in a passing run, whose empty report would
+    close every alert. The task fails on any parse warning instead.
   - Through hk the alerts lose their security severity and titles and show
     as tool `hk` (jdx/hk#1997).
 
@@ -830,11 +835,11 @@ matrix entry per language the change affects:
   `--affected-json`, and its tests pin the format it expects.
 - **Edges no manifest shows.** A project that reads another project's files
   needs a declared edge, or CI silently skips it.
-- **Dependencies in the root `pyproject.toml` are invisible to lockfile
-  attribution.** mise attributes `uv.lock` changes to workspace members, and
-  the virtual root is not one, so a package only a root dependency group
-  pulls in selects no project when it changes. Dev dependencies live in each
-  member for this reason (scenario 12c).
+- **Root dependency groups select every Python project.** mise attributes
+  `uv.lock` changes to workspace members, and the virtual root is not one,
+  so a package only a root dependency group pulls in selects every Python
+  project when it changes (scenario 12c). Declaring a group in each member
+  that uses it would narrow that, at the cost of repeating it.
 - **Cache poisoning.** PRs never write shared caches, so a bad entry can come
   only from main. The task cache assumes deterministic tasks; a test that
   reads the clock, the network or undeclared files must not be cached.
