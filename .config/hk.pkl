@@ -65,6 +65,11 @@ local file_local = new Mapping<String, Step> {
   // those to rumdl, tombi and ryl. Type-aware oxlint rules run in tier 2.
   ["oxfmt"] = (Builtins.oxfmt) {
     glob = List("**/*.ts", "**/*.tsx", "**/*.js", "**/*.mjs", "**/*.json", "**/*.jsonc")
+    // The builtin's check_diff pipes each file through `oxfmt --stdin-filepath`,
+    // which only the npm package supports. The native binary from aqua, which
+    // keeps Node out of tier 1, rejects it, so `hk fix` runs --check and
+    // --write instead.
+    check_diff = null
   }
   ["oxlint"] = (Builtins.ox_lint) {
     check = "oxlint --config .config/oxlintrc.json --deny-warnings {{files}}"
