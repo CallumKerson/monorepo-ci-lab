@@ -848,7 +848,13 @@ def main(argv: list[str]) -> int:
         help="warm runs read the task cache from this mise remote cache server only "
         "(token in MISE_TASK_CACHE_REMOTE_TOKEN); results go to scenarios-remote.*",
     )
+    parser.add_argument(
+        "--list", action="store_true", help="print the scenario IDs as a JSON list and exit"
+    )
     args = parser.parse_args(argv)
+    if args.list:
+        print(json.dumps([s.id for s in SCENARIOS]))
+        return 0
 
     args.work.mkdir(parents=True, exist_ok=True)
     args.out.mkdir(parents=True, exist_ok=True)
