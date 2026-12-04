@@ -77,6 +77,47 @@ gofmt and rustfmt need their toolchains, so they run in each project's lint
 task, not tier 1. Locally, hk's `pre-commit` and `fix` hooks still run them,
 through each project's `fmt` task; `mise run fmt` fixes everything.
 
+### Before a push
+
+The `pre-commit` hook runs tier 1 only, so type errors and the project
+linters (ty, tsrs, type-aware oxlint, golangci-lint, clippy) used to show up
+first in CI. hk's `pre-push` hook runs them for the affected projects
+(`.config/hk/scripts/affected-checks.sh`):
+
+```sh
+mise run --affected --affected-base "$(git merge-base origin/main HEAD)" \
+  --affected-head HEAD typecheck ::: lint
+```
+
+It is tier 2 without the tests. A project skips a task it doesn't define
+(Go and Rust have no `typecheck`, Python no `lint`), and a push that selects
+no project with either task runs nothing. Each project's `[deps]` providers
+run first, so a fresh clone installs its pnpm and uv packages on the first
+push, and cargo fetches crates as usual. Measured on an M-series Mac with the
+toolchains installed (2026-12-04):
+
+| Push                                    | Result                               | Empty task cache | Repeat push |
+| --------------------------------------- | ------------------------------------ | ---------------- | ----------- |
+| Docs only                               | nothing selected                     | 0 s              | 1 s         |
+| TS type error in ts-ui-kit              | caught (tsrs, TS2322)                | 3 s              | 1 s         |
+| Python return type in py-common         | caught (ty)                          | 1 s              | 1 s         |
+| Unchecked error in go-common            | caught (golangci-lint errcheck)      | 1 s              | 1 s         |
+| `&Vec` argument in rs-core              | caught (clippy `ptr_arg`)            | 4 s              | 1 s         |
+| Root `.config/mise.toml` comment        | all 28 tasks pass                    | 12 s (1)         | 2 s         |
+| Fresh clone: py, TS and Rust changes    | installs packages, caught clippy (2) | 6 s              | 3 s (fixed) |
+
+1. With no `target/`, `GOCACHE` or golangci-lint cache. With warm build
+   caches, 5 s: clippy checks crates without building them.
+2. A function added after rs-core's `tests` module (clippy's
+   `items_after_test_module`), which the commit hook let through. The
+   run stopped there, before rs-cli's and shop-api's lints, which depend on
+   rs-core's. With the function moved, every task passed.
+
+A machine without the toolchains also downloads them on the first push,
+which takes minutes, mostly for Rust. The hook checks HEAD, so pushing a
+branch other than the checked-out one checks the wrong commits, and a stale
+`origin/main` selects more projects, never fewer.
+
 `.github/workflows/ci.yaml` has four jobs:
 
 1. **plan** finds the merge base (`git merge-base origin/$BASE_REF HEAD` for a
