@@ -135,7 +135,7 @@ selection; that variant has since been removed.
 | 1   | py-agent file                            | py-agent                                 | exact                  | caught                | caught                         |
 | 2   | py-common signature (breaks py-cli)      | py-common, py-cli, py-lambda, pulumi-py  | exact                  | caught                | **not caught**                 |
 | 3   | ts-core export (breaks web-ui, ts-cli)   | all TS projects, shop, pulumi-py (1)     | exact                  | caught                | **not caught**                 |
-| 4   | ts-ui-kit prop (breaks web-ui)           | ts-ui-kit, web-ui                        | exact                  | caught                | **not caught**                 |
+| 4   | ts-ui-kit prop (breaks web-ui)           | ts-ui-kit, its 3 web apps, shop          | exact                  | caught                | **not caught**                 |
 | 5   | ts-lambda handler (breaks pulumi-py)     | ts-lambda, pulumi-py                     | exact                  | caught                | **not caught**                 |
 | 6   | go-common signature (breaks go-cli)      | go-common, go-cli                        | exact                  | caught                | **not caught**                 |
 | 7   | rs-core signature (breaks rs-cli)        | rs-core, rs-cli                          | exact                  | caught                | **not caught**                 |
