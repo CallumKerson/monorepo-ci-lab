@@ -2,5 +2,5 @@
 # this file, so `mise run` installs these only for runs that touch Python.
 [tools]
 python = "3.15.2"
-uv = "0.13.9"
+uv = "0.13.10"
 ty = "1.0.0"
