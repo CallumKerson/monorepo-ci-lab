@@ -230,7 +230,7 @@ jobs:
         include: ${{ fromJSON(needs.plan.outputs.binaries) }}
     name: packslip ${{ matrix.tag }}
     steps:
-      - uses: jdx/packslip@7955890ddb8e6b00a62cd0104ed2ceb99f261790 # v1.11.6
+      - uses: jdx/packslip@85105b1b987eb6f1e7c90e8a7bb84ac204370749 # v1.11.6
         id: packslip
         with:
           # One tool in a monorepo: mise finds `packslip.<name>.sigstore.json`
