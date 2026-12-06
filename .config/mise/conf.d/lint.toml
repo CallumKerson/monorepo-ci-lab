@@ -22,7 +22,7 @@ ruff = { version = "0.17.6", lazy = true }
 typos = { version = "1.52.2", lazy = true }
 rumdl = { version = "0.3.9", lazy = true }
 tombi = { version = "1.11.3", lazy = true }
-jactionlint = { version = "2.6.0", lazy = true }
+jactionlint = { version = "2.7.0", lazy = true }
 # Not a linter: the dependency audit (//scripts:audit-dependencies), which
 # needs no language toolchain either.
 osv-scanner = { version = "2.7.1", lazy = true }
