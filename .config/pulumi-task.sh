@@ -16,11 +16,11 @@
 #   the live state (plain `preview --expect-no-changes` doesn't).
 #
 # Each logs in to Pulumi Cloud first: through GitHub OIDC when the job can
-# request a token (a personal token for $PULUMI_ORG), otherwise with the
-# user's own login. Every stack is qualified with $PULUMI_ORG, so a local
-# login with another default organisation still acts on CI's stacks. GitHub
-# releases download with GITHUB_TOKEN in CI and the user's `gh` login
-# locally.
+# request a token (a personal token for $PULUMI_USER in $PULUMI_ORG),
+# otherwise with the user's own login. Every stack is qualified with
+# $PULUMI_ORG, so a local login with another default organisation still acts
+# on CI's stacks. GitHub releases download with GITHUB_TOKEN in CI and the
+# user's `gh` login locally.
 #
 # An app wraps its credentials around Pulumi through two variables, so these
 # templates know no cloud: each Pulumi command of preview, deploy and drift
@@ -37,9 +37,11 @@ die() {
 action=${1:?usage: pulumi-task.sh setup|preview|deploy|drift}
 : "${DEPLOY_ENVIRONMENT:?set DEPLOY_ENVIRONMENT to the environment to act on}"
 stack=$DEPLOY_ENVIRONMENT
-# The Pulumi Cloud account that owns every stack, set here once for all four
-# templates; the environment can override it.
-PULUMI_ORG=${PULUMI_ORG:-Calaquendi}
+# The Pulumi Cloud organisation that owns every stack, and the user CI's
+# OIDC login acts as, set here once for all four templates; the environment
+# can override them.
+PULUMI_ORG=${PULUMI_ORG:-kerson}
+PULUMI_USER=${PULUMI_USER:-CallumKerson}
 # Fully qualified (the project comes from Pulumi.yaml), so a local run can't
 # reach a same-named stack in the user's default organisation.
 qualified=$PULUMI_ORG/$stack
@@ -59,10 +61,10 @@ login() {
     local token
     token=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
       "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=urn:pulumi:org:$PULUMI_ORG" | jq -r .value)
-    # --oidc-user names the account to exchange the token for. Calaquendi is
-    # a personal account, not an organisation, so the user is the org itself.
+    # A personal token for $PULUMI_USER, scoped to $PULUMI_ORG: the issuer's
+    # allow policy on the organisation names that user.
     pulumi login https://api.pulumi.com --oidc-token "$token" \
-      --oidc-org "$PULUMI_ORG" --oidc-user "$PULUMI_ORG"
+      --oidc-org "$PULUMI_ORG" --oidc-user "$PULUMI_USER"
   fi
 }
 
