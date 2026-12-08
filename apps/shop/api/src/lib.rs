@@ -8,18 +8,32 @@ mod worker;
 
 use serde_json::{Value, json};
 
+/// `GET /products`: every product.
+pub fn products() -> Value {
+    json!(catalogue::catalogue())
+}
+
+/// `GET /products/{sku}`: one product, or `None` when no product has the SKU.
+pub fn product(sku: &str) -> Option<Value> {
+    catalogue::find(&catalogue::catalogue(), sku).map(|p| json!(p))
+}
+
+/// `GET /stats`: the count and mean price of the products.
+pub fn stats() -> Value {
+    json!(catalogue::price_stats(&catalogue::catalogue()))
+}
+
 /// The JSON body for an HTTP request to one of `routes::ROUTES`, or `None`
 /// when nothing is there.
 pub fn handle(method: &str, path: &str) -> Option<Value> {
     if method != "GET" {
         return None;
     }
-    let products = catalogue::catalogue();
     let segments: Vec<&str> = path.trim_start_matches('/').split('/').collect();
     match segments.as_slice() {
-        ["products"] => Some(json!(products)),
-        ["products", sku] => catalogue::find(&products, sku).map(|p| json!(p)),
-        ["stats"] => Some(json!(catalogue::price_stats(&products))),
+        ["products"] => Some(products()),
+        ["products", sku] => product(sku),
+        ["stats"] => Some(stats()),
         _ => None,
     }
 }

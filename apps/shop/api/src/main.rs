@@ -1,13 +1,13 @@
 //! The shop API as a CLI: `shop-api [products | product <sku> | stats | routes]`.
 
 use serde_json::{Value, json};
-use shop_api::{handle, routes};
+use shop_api::{product, products, routes, stats};
 
 fn respond(route: &str, arg: Option<&str>) -> Option<Value> {
     match route {
-        "products" => handle("GET", "/products"),
-        "product" => handle("GET", &format!("/products/{}", arg?)),
-        "stats" => handle("GET", "/stats"),
+        "products" => Some(products()),
+        "product" => product(arg?),
+        "stats" => Some(stats()),
         "routes" => Some(json!(routes::ROUTES)),
         _ => None,
     }
