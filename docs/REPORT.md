@@ -722,14 +722,14 @@ project, so `mise run //scripts:audit-<name>` runs one locally and writes
 
 | Category     | Scanner                                          | Reads                              |
 | ------------ | ------------------------------------------------ | ---------------------------------- |
-| dependencies | `osv-scanner scan source --recursive --format sarif` | every lockfile and `go.mod`    |
+| dependencies | `osv-scanner scan source --format sarif`, through hk | every lockfile and `go.mod`    |
 | actions      | `jactionlint --format sarif --online=strict`     | the workflows and actions          |
 | tools        | `mise audit --monorepo --format sarif`, through hk | every project's mise toolset     |
 
 What had to be worked out:
 
 - **One scanner for every lockfile.** osv-scanner reads `uv.lock`,
-  `Cargo.lock`, `pnpm-lock.yaml` and each `go.mod` in one recursive run, in
+  `Cargo.lock`, `pnpm-lock.yaml` and each `go.mod` in one run, in
   seconds and with no language toolchain, so it is a lazy tool next to the
   linters (`.config/mise/conf.d/lint.toml`). It replaced one auditor per
   ecosystem: uv audit (a preview feature), cargo-audit (whose aqua entry
@@ -738,30 +738,31 @@ What had to be worked out:
   reachability: a Go finding now means the module requires a vulnerable
   version, as with Dependabot, not that it calls the vulnerable code.
   `--call-analysis=go` would bring that back, at the cost of installing Go.
-- **Findings point at their lockfile line.** osv-scanner reports a vulnerable
-  package against its lockfile with no line, so code scanning put every
-  finding at line 1 and never commented on a pull request's diff: on #154
-  the bot commented on each workflow finding and on no dependency.
-  `.github/scripts/sarif.py` finds the line that pins the vulnerable version
-  (`lodash@4.17.20:`, `version = "2.25.0"` under its `name`, or
-  `require golang.org/x/text v0.3.0`), which is the line a pull request
-  changes when it brings that version in. A package it cannot find stays at
-  line 1. osv-scanner-action does this differently: it scans the base
-  branch and the pull request and diffs the two (osv-reporter), where code
-  scanning already compares a pull request's upload with main's.
-  Checked on #155, which planted lodash 4.17.15 and requests 2.19.0: all 43
-  findings, transitive idna and urllib3 included, landed on their pinning
-  line, and code scanning's `osv-scanner` check counted them as "new alerts
-  in code changed by this pull request", with an annotation on each line in
-  Files changed. Above 20 alerts the bot posts one summary review ("found
-  more than 20 potential problems") instead of inline comments; with lodash
-  alone, it commented on `lodash@4.17.15:` once per CVE (5).
+- **Dependency findings are at line 1 of their lockfile.** osv-scanner
+  reports a vulnerable package against its lockfile with no line, so code
+  scanning puts each finding at line 1 and doesn't comment on a pull
+  request's diff. Until hk 2.16.0, `.github/scripts/sarif.py` found the line
+  that pins the vulnerable version (`lodash@4.17.20:`, `version = "2.25.0"`
+  under its `name`, or `require golang.org/x/text v0.3.0`). On #155, which
+  planted lodash 4.17.15 and requests 2.19.0, all 43 findings landed on their
+  pinning line and code scanning annotated each one in Files changed (above
+  20 alerts its bot posts one summary review instead). That was dropped for
+  a simpler setup: lockfiles change through package managers and Renovate,
+  rarely by hand, so a comment on the line adds little.
+- **The dependency audit runs through hk.** The `osv_scanner` builtin (hk
+  2.16.0) is a step of the `audit` hook next to `mise_audit`, and
+  `//scripts:audit-dependencies` runs only that step (`--step osv_scanner`),
+  so each keeps its own category. hk keeps each advisory's title and
+  security severity (jdx/hk#2003, jdx/hk#2005). The builtin passes the
+  lockfiles as arguments, so they came off hk's global `exclude`, which no
+  step can override; only ryl objected to them (`pnpm-lock.yaml` line
+  length), and it now skips that file in `.config/ryl.toml`, as typos does.
 - **Findings don't fail the jobs.** An advisory can appear with no code
   change, so failing would block unrelated pull requests. Code scanning
   reports new alerts on a pull request through its own check and comments,
   and the jobs are not part of `ci-ok`. Each task writes its report and
-  succeeds whatever it finds (`sarif.py`), and fails only when its scanner
-  does.
+  succeeds whatever it finds (hk's `allow_failure`, or `sarif.py` for
+  jactionlint), and fails only when its scanner does.
 - **Pull requests scan only what they change.** Each task is cached on the
   files its scanner reads (its `sources`). Main and the daily run always scan
   (`--task-cache write-only`) and main saves the report; a pull request runs
@@ -777,9 +778,8 @@ What had to be worked out:
   fails rather than passing unchecked. The pedantic profile adds only style
   and policy findings here.
 - **Most dependency findings repeat Dependabot alerts**, which already cover
-  the same lockfiles. What code scanning adds is comments on the pull
-  request that brings a vulnerable version in, jactionlint's workflow checks
-  and results per pull request.
+  the same lockfiles. What code scanning adds is jactionlint's workflow
+  checks and results per pull request.
 - **One workflow, so one analysis per category.** Code scanning keys an
   analysis by the workflow file and job as well as the category. While CI
   called `audit.yaml`, CI's uploads (`ci.yaml:audit`) and the daily run's
