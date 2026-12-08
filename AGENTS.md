@@ -54,6 +54,15 @@ it, mise passes the next name to the first task as an argument.
 - A file outside every project selects every project. A file no task
   reads goes in `[monorepo].affected_ignore`.
 
+## Shared tooling
+
+Shared tooling (the planner, release and deploy tooling, workflows, hk
+steps, root templates) works by convention, never by knowing a project
+(ADR 24). When a plan or spec adds or changes shared tooling, check that
+adding a project, or moving one to another language or platform, would
+change only that project's files. Put specifics in the project's tasks, a
+template, a toolset or a library.
+
 ## Releases
 
 Commit types decide releases: `feat`, `fix`, `perf` and `revert` release
