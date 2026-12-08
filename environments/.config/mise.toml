@@ -1,0 +1,12 @@
+include = ["../../toolsets/python.toml"]
+
+# Every Deployment: environments/<environment>/<app>/, with the order and
+# defaults in environments.toml. See deploy/deploy.py.
+
+# Not cached: the check also reads every app's tasks and the release tags,
+# which no `sources` list can name.
+[tasks.test]
+description = "Check every Deployment and that every deployable app has one"
+dir = "{{ config_root }}/../deploy"
+env = { PYTHONPATH = "{{ config_root }}/../release" }
+run = "uv run --no-project deploy.py check"

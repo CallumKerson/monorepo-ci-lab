@@ -1,0 +1,2 @@
+# Written by the deploy tooling: the shop release this environment runs.
+version = "0.2.0"
