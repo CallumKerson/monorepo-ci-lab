@@ -67,3 +67,13 @@ Pull requests, issues and report sections behind the decision.
 | [11](0011-keep-lint-only-tools-apart.md) | Keep lint-only tools apart from project tools | Accepted |
 | [12](0012-ci-ok-is-the-only-required-check.md) | `ci-ok` is the only required check, and fails closed | Accepted |
 | [13](0013-files-outside-every-project-select-everything.md) | A file outside every project selects everything, unless ignored | Accepted |
+| [14](0014-release-each-app-through-its-own-release-pull-request.md) | Release each app through its own release pull request | Accepted |
+| [15](0015-list-released-apps-in-packages-toml.md) | List released apps in `release/packages.toml` | Superseded by ADR 23 |
+| [16](0016-a-github-app-makes-releases.md) | A GitHub App makes releases, with its key in a main-only environment | Accepted |
+| [17](0017-pin-every-dependency-and-bump-with-renovate.md) | Pin every dependency exactly, and bump it with Renovate | Accepted |
+| [18](0018-versions-live-in-manifests-and-releases-make-tags.md) | Versions live in manifests, and GitHub releases make the tags | Accepted |
+| [19](0019-audit-through-hk-and-report-to-code-scanning.md) | Audit through hk, and report to code scanning without failing CI | Accepted |
+| [20](0020-run-codeql-for-affected-languages.md) | Run CodeQL only for the languages a change affects | Accepted |
+| [21](0021-libraries-are-shared-apps-are-not.md) | Libraries are shared, apps are not | Accepted |
+| [22](0022-sign-cli-releases-with-packslip.md) | Sign CLI releases with packslip, so mise can install them | Accepted |
+| [23](0023-every-top-level-directory-in-apps-is-an-app.md) | Every top-level directory in `apps/` is an app | Accepted, not yet implemented |
