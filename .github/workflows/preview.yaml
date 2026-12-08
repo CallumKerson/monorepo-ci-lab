@@ -1,0 +1,135 @@
+# Previews each Deployment a pull request changes: CI calls this on every
+# pull request (ci.yaml's preview job), naming no app, so ci-ok needs it.
+#
+# - plan: the Deployments whose pin the pull request changes, from the merge
+#   commit's first parent (main) to the merge commit (deploy.py changed). A
+#   pull request that changes none gets an empty matrix, as one that selects
+#   no project gets no test jobs. A fork's pull request that changes one
+#   fails: its runs get no environment secrets or OIDC token to preview with.
+# - preview: one job per changed Deployment, in its GitHub environment
+#   <app>-<environment>-preview with no deployment, so GitHub's Deployments
+#   view lists only real deploys. It checks out the release the pull request
+#   pins, with the pull request's environments/, runs the app's `preview`
+#   task (a Pages app's `pages`, to prove the site builds) through deploy.py
+#   run, and comments the output on the pull request, updating the comment an
+#   earlier run left.
+#
+# Each task brings its own credentials: the job only picks the GitHub
+# environment, allows an OIDC token, and hands the environment's secrets to
+# the task (DEPLOY_SECRETS). The preview environments have no protection
+# rules, so this runs on any branch of this repository; what a preview can
+# reach is up to what the app's setup stores there.
+name: Preview
+
+on:
+  workflow_call:
+    outputs:
+      any:
+        description: Whether the pull request changes a Deployment ("true" or "false")
+        value: ${{ jobs.plan.outputs.any }}
+      previewed:
+        description: >-
+          "true" when a preview job ran, so ci-ok can tell a skipped preview from
+          a pull request that changes no Deployment
+        value: ${{ jobs.preview.outputs.previewed }}
+
+permissions: {}
+
+env:
+  # renovate: datasource=github-releases depName=jdx/mise extractVersion=^v(?<version>.+)$
+  MISE_VERSION: "2026.12.3"
+  CLICOLOR_FORCE: "1"
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      deployments: ${{ steps.changed.outputs.deployments }}
+      any: ${{ steps.changed.outputs.deployments != '[]' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2 # the merge commit and main, its first parent
+          persist-credentials: false
+      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        with:
+          version: ${{ env.MISE_VERSION }}
+          monorepo: false # `mise run //deploy:...` installs Python and uv
+          cache_key_prefix: mise-v6-deploy
+      - name: List the Deployments the pull request changes
+        id: changed
+        run: mise run -q //deploy:changed HEAD^1 HEAD
+      - name: Fail, as a fork's pull request can't change a Deployment
+        if: >-
+          steps.changed.outputs.deployments != '[]'
+          && github.event.pull_request.head.repo.full_name != github.repository
+        run: exit 1
+
+  preview:
+    needs: plan
+    if: needs.plan.outputs.any == 'true'
+    name: ${{ matrix.app }} ${{ matrix.environment }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read # the release, for the app's tasks
+      id-token: write # the app's tasks may log in with the job's OIDC token
+      pull-requests: write # comment the preview
+    environment:
+      name: ${{ matrix.app }}-${{ matrix.environment }}-preview
+      deployment: false
+    # One job at a time per Deployment, across previews, deploys and drift
+    # checks, so they never fight over its state. Each waits its turn.
+    concurrency:
+      group: deploy-${{ matrix.app }}-${{ matrix.environment }}
+      cancel-in-progress: false
+      queue: max
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.deployments) }}
+    outputs:
+      previewed: "true"
+    steps:
+      # The app's tasks and program as released, never the pull request's.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ matrix.tag }}
+      # The Deployment's pin and config as the pull request would merge them:
+      # at the tag, environments/ is as it was when the app was released.
+      - name: Fetch the pull request's merge commit
+        env:
+          COMMIT: ${{ github.sha }}
+        run: git fetch --quiet --no-tags --depth 1 origin "$COMMIT"
+      - name: Use its environments/
+        run: git checkout FETCH_HEAD -- environments
+      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        with:
+          version: ${{ env.MISE_VERSION }}
+          monorepo: false # `mise run` installs the app's tools
+          # The job holds the environment's secrets: install tools fresh
+          # rather than trust a cache another run wrote.
+          cache: false
+      - name: Preview
+        id: preview
+        env:
+          APP: ${{ matrix.app }}
+          ENVIRONMENT: ${{ matrix.environment }}
+          TASK: ${{ matrix.kind == 'pages' && 'pages' || 'preview' }}
+          # The environment's secrets, for deploy.py run to hand the task.
+          # jactionlint ignore=overprovisioned-secrets
+          DEPLOY_SECRETS: ${{ toJSON(secrets) }}
+          GITHUB_TOKEN: ${{ github.token }} # the job's own: tasks download the release
+        run: mise run -q //deploy:run "$APP" "$ENVIRONMENT" "$TASK" --log "$RUNNER_TEMP/preview.log"
+      - name: Comment the preview on the pull request
+        if: ${{ !cancelled() && steps.preview.outcome != 'skipped' }}
+        env:
+          APP: ${{ matrix.app }}
+          ENVIRONMENT: ${{ matrix.environment }}
+          PULL_REQUEST: ${{ github.event.pull_request.number }}
+          OUTCOME: ${{ steps.preview.outcome }}
+          GH_TOKEN: ${{ github.token }}
+        run: mise run -q //deploy:comment "$APP" "$ENVIRONMENT" "$PULL_REQUEST" "$OUTCOME" "$RUNNER_TEMP/preview.log"

@@ -1,0 +1,184 @@
+# Deploys one Deployment: deploy.yaml calls this once per Deployment whose
+# pin a push to main changed, with the entry deploy.py's `changed` gave it.
+# A workflow of its own so each Deployment's jobs depend on each other alone:
+# a matrix job's `needs` waits for, and fails with, every entry.
+#
+# - deploy: in the Deployment's GitHub environment, <app>-<environment>, a
+#   real deployment that GitHub's Deployments view lists, linked to the
+#   app's URL when its `deploy` task gives one (as the step output `url`). It
+#   checks out the release the pin names, with main's environments/, and runs
+#   the app's `deploy` task through deploy.py run; for a Pages app, its
+#   `pages` task and actions/deploy-pages instead. Then the app's `smoke`
+#   task, when it has one.
+# - promote: once both pass, open or update the Deploy pull request for the
+#   next environment in the app's Chain with the version deployed (deploy.py
+#   promote; nothing at the end of the Chain). As the release GitHub App,
+#   from the `release` environment, which holds its key: a pull request
+#   opened with GITHUB_TOKEN starts no workflows, so it would never preview
+#   or merge. A job of its own, so the key never reaches the app's tasks,
+#   which get every secret of the job's environment.
+# - report: when either fails, open an issue naming the Deployment, version
+#   and run, or comment on the open one. Failures are fixed forward, by a new
+#   pull request, not by rerunning.
+name: Deploy one
+
+on:
+  workflow_call:
+    inputs:
+      app:
+        type: string
+        required: true
+      environment:
+        type: string
+        required: true
+      version:
+        type: string
+        required: true
+      tag:
+        description: The release tag of `version`
+        type: string
+        required: true
+      kind:
+        description: How the app deploys, from deploy.py ("pages" for GitHub Pages)
+        type: string
+        required: true
+
+permissions: {}
+
+env:
+  # renovate: datasource=github-releases depName=jdx/mise extractVersion=^v(?<version>.+)$
+  MISE_VERSION: "2026.12.3"
+  CLICOLOR_FORCE: "1"
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read # the release, for the app's tasks
+      id-token: write # the app's tasks may log in with it; deploy-pages needs it
+      pages: write # deploy-pages, for a Pages app
+    environment:
+      name: ${{ inputs.app }}-${{ inputs.environment }}
+      url: ${{ steps.deploy.outputs.url || steps.pages.outputs.page_url }}
+    # One job at a time per Deployment, across previews, deploys and drift
+    # checks. Each waits its turn: a deploy is never dropped for a newer job.
+    concurrency:
+      group: deploy-${{ inputs.app }}-${{ inputs.environment }}
+      cancel-in-progress: false
+      queue: max
+    steps:
+      # The app's tasks and program as released, never main's.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+      # The Deployment's pin and config as merged: at the tag, environments/
+      # is as it was when the app was released.
+      - name: Fetch the commit that pinned the release
+        env:
+          COMMIT: ${{ github.sha }}
+        run: git fetch --quiet --no-tags --depth 1 origin "$COMMIT"
+      - name: Use its environments/
+        run: git checkout FETCH_HEAD -- environments
+      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        with:
+          version: ${{ env.MISE_VERSION }}
+          monorepo: false # `mise run` installs the app's tools
+          cache: false # a deploy: install tools fresh
+      - name: Deploy
+        id: deploy
+        if: inputs.kind != 'pages'
+        env:
+          APP: ${{ inputs.app }}
+          ENVIRONMENT: ${{ inputs.environment }}
+          # The environment's secrets, for deploy.py run to hand the task.
+          # jactionlint ignore=overprovisioned-secrets
+          DEPLOY_SECRETS: ${{ toJSON(secrets) }}
+          GITHUB_TOKEN: ${{ github.token }} # the job's own: tasks download the release
+        run: mise run -q //deploy:run "$APP" "$ENVIRONMENT" deploy
+      # GitHub Pages has to be deployed by a workflow step (ADR 24's
+      # exception), keyed on the `pages` task's kind, not on an app.
+      - name: Build the site
+        if: inputs.kind == 'pages'
+        env:
+          APP: ${{ inputs.app }}
+          ENVIRONMENT: ${{ inputs.environment }}
+          # The environment's secrets, for deploy.py run to hand the task.
+          # jactionlint ignore=overprovisioned-secrets
+          DEPLOY_SECRETS: ${{ toJSON(secrets) }}
+        run: mise run -q //deploy:run "$APP" "$ENVIRONMENT" pages
+      - if: inputs.kind == 'pages'
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: apps/${{ inputs.app }}/dist
+      - id: pages
+        if: inputs.kind == 'pages'
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+      - name: Smoke check
+        env:
+          APP: ${{ inputs.app }}
+          ENVIRONMENT: ${{ inputs.environment }}
+          # The environment's secrets, for deploy.py run to hand the task.
+          # jactionlint ignore=overprovisioned-secrets
+          DEPLOY_SECRETS: ${{ toJSON(secrets) }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: mise run -q //deploy:run "$APP" "$ENVIRONMENT" smoke --if-present
+
+  promote:
+    needs: deploy
+    environment:
+      name: release
+      deployment: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # deploy.py pushes as the app
+      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        with:
+          version: ${{ env.MISE_VERSION }}
+          monorepo: false # `mise run //deploy:...` installs Python and uv
+          cache_key_prefix: mise-v6-deploy
+      - name: Get a token for the release app
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+      - name: Promote to the next environment
+        env:
+          APP: ${{ inputs.app }}
+          ENVIRONMENT: ${{ inputs.environment }}
+          VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: mise run -q //deploy:promote "$APP" "$ENVIRONMENT" "$VERSION"
+
+  report:
+    needs: [deploy, promote]
+    if: failure()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        with:
+          version: ${{ env.MISE_VERSION }}
+          monorepo: false
+          cache_key_prefix: mise-v6-deploy
+      - name: Open an issue
+        env:
+          APP: ${{ inputs.app }}
+          ENVIRONMENT: ${{ inputs.environment }}
+          VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: mise run -q //deploy:issue deploy "$APP" "$ENVIRONMENT" "$VERSION"

@@ -1,0 +1,180 @@
+# Deploys apps through environments, GitOps style: environments/ pins each
+# Deployment (an app in an environment) to a release, and a merged Deploy
+# pull request is the deployment. See deploy/deploy.py for the conventions,
+# preview.yaml for the previews CI runs on Deploy pull requests, and the
+# release workflow's `open` job for how a release reaches its first
+# environment.
+#
+# On a push to main that changes a deployment.toml:
+# - plan: the Deployments whose pin the push changed (deploy.py changed).
+# - deploy: per Deployment, deploy-one.yaml deploys the pinned release in
+#   its GitHub environment, <app>-<environment>, runs its smoke check, and
+#   opens the Deploy pull request for the next environment in its Chain; a
+#   failure opens an issue.
+#
+# Daily, or when run by hand:
+# - drift-plan: every Deployment whose app has a `drift` task.
+# - drift: per Deployment, in its <app>-<environment>-preview environment
+#   with no deployment, run the app's `drift` task at the pinned release; when
+#   it fails, open an issue, or comment on the open one.
+#
+# The workflows name no app, platform or credential: each app's tasks bring
+# their own, from the job's GitHub environment's secrets (DEPLOY_SECRETS)
+# and, where they ask for one, the job's OIDC token. Previews, deploys and
+# drift checks of a Deployment share the concurrency group
+# deploy-<app>-<environment>, so they never run at once, and none is
+# cancelled for another.
+name: Deploy
+
+# No workflow-level concurrency: each job that acts on a Deployment has the
+# Deployment's own group (above), so runs that touch different Deployments
+# don't wait for each other, and none is ever replaced.
+# jactionlint ignore=concurrency-limits
+on:
+  push:
+    branches: [main]
+    paths: ["environments/*/*/deployment.toml"]
+  schedule:
+    - cron: "23 6 * * *" # the daily drift check
+  workflow_dispatch: # a drift check now
+
+permissions: {}
+
+env:
+  # renovate: datasource=github-releases depName=jdx/mise extractVersion=^v(?<version>.+)$
+  MISE_VERSION: "2026.12.3"
+  CLICOLOR_FORCE: "1"
+
+jobs:
+  plan:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      deployments: ${{ steps.changed.outputs.deployments }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The push's `before` must be in the clone, and a merge queue group
+          # pushes a commit per pull request.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        with:
+          version: ${{ env.MISE_VERSION }}
+          monorepo: false # `mise run //deploy:...` installs Python and uv
+          cache_key_prefix: mise-v6-deploy
+      - name: List the Deployments the push changed
+        id: changed
+        env:
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+        run: mise run -q //deploy:changed "$BEFORE" "$AFTER"
+
+  deploy:
+    needs: plan
+    if: needs.plan.outputs.deployments != '[]'
+    name: ${{ matrix.app }} ${{ matrix.environment }}
+    # What deploy-one.yaml's jobs need between them.
+    permissions:
+      contents: read
+      id-token: write # the app's tasks may log in with it; deploy-pages needs it
+      pages: write # deploy-pages, for a Pages app
+      issues: write # report a failure
+    strategy:
+      fail-fast: false # one Deployment's failure shouldn't hold back the others
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.deployments) }}
+    # secrets: inherit, as a called workflow sees an environment's secrets
+    # only when the caller passes them, and naming them would name the app's
+    # credentials. The repository has no repository-level secrets, so each
+    # job gets only its own environment's.
+    # jactionlint ignore=secrets-inherit
+    uses: ./.github/workflows/deploy-one.yaml
+    with:
+      app: ${{ matrix.app }}
+      environment: ${{ matrix.environment }}
+      version: ${{ matrix.version }}
+      tag: ${{ matrix.tag }}
+      kind: ${{ matrix.kind }}
+    secrets: inherit
+
+  drift-plan:
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      deployments: ${{ steps.list.outputs.deployments }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        with:
+          version: ${{ env.MISE_VERSION }}
+          monorepo: false
+          cache_key_prefix: mise-v6-deploy
+      - name: List the Deployments with a drift check
+        id: list
+        run: mise run -q //deploy:list --task drift
+
+  drift:
+    needs: drift-plan
+    if: needs.drift-plan.outputs.deployments != '[]'
+    name: drift ${{ matrix.app }} ${{ matrix.environment }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write # the app's tasks may log in with the job's OIDC token
+      issues: write # report drift
+    environment:
+      name: ${{ matrix.app }}-${{ matrix.environment }}-preview
+      deployment: false
+    concurrency:
+      group: deploy-${{ matrix.app }}-${{ matrix.environment }}
+      cancel-in-progress: false
+      queue: max
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.drift-plan.outputs.deployments) }}
+    steps:
+      # What the Deployment runs: the pinned release, with main's
+      # environments/ (at the tag, it's as it was at release).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ matrix.tag }}
+      - name: Fetch main
+        env:
+          COMMIT: ${{ github.sha }}
+        run: git fetch --quiet --no-tags --depth 1 origin "$COMMIT"
+      - name: Use its environments/
+        run: git checkout FETCH_HEAD -- environments
+      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        with:
+          version: ${{ env.MISE_VERSION }}
+          monorepo: false # `mise run` installs the app's tools
+          cache: false # the job holds the environment's secrets
+      - name: Check for drift
+        id: drift
+        env:
+          APP: ${{ matrix.app }}
+          ENVIRONMENT: ${{ matrix.environment }}
+          # The environment's secrets, for deploy.py run to hand the task.
+          # jactionlint ignore=overprovisioned-secrets
+          DEPLOY_SECRETS: ${{ toJSON(secrets) }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: mise run -q //deploy:run "$APP" "$ENVIRONMENT" drift
+      - name: Open an issue
+        if: failure() && steps.drift.outcome == 'failure'
+        env:
+          APP: ${{ matrix.app }}
+          ENVIRONMENT: ${{ matrix.environment }}
+          VERSION: ${{ matrix.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: mise run -q //deploy:issue drift "$APP" "$ENVIRONMENT" "$VERSION"

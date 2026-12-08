@@ -11,6 +11,9 @@
 #   when a workflow or action changes. Replaces CodeQL's default setup, which
 #   scanned every language on every pull request. Not in ci-ok: findings
 #   never fail. The other code scanning audits run in audit.yaml.
+# - preview: on pull requests, preview.yaml previews each Deployment the
+#   pull request changes, in its own job, and comments the result. One that
+#   changes none runs no preview job.
 # - ci-ok: the single required check, failing closed (see its last step); on
 #   main it also saves the task cache.
 #
@@ -292,11 +295,28 @@ jobs:
         with:
           category: /language:${{ matrix.language }}
 
+  preview:
+    # A Deploy pull request's preview, which must pass before it merges, by
+    # hand or automatically. Names no app: preview.yaml finds the
+    # Deployments the pull request changes.
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+      id-token: write # the app's tasks may log in with the job's OIDC token
+      pull-requests: write # comment the preview
+    # secrets: inherit, as a called workflow sees an environment's secrets
+    # only when the caller passes them, and naming them would name the app's
+    # credentials. The repository has no repository-level secrets, so each
+    # preview job gets only its own environment's.
+    # jactionlint ignore=secrets-inherit
+    uses: ./.github/workflows/preview.yaml
+    secrets: inherit
+
   ci-ok:
     # The one required status check. It always runs, so a skipped test job (a
     # docs-only change selects no project) still produces a result.
     if: always()
-    needs: [plan, lint, test, release]
+    needs: [plan, lint, test, release, preview]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -319,10 +339,14 @@ jobs:
           LINT: ${{ needs.lint.result }}
           TEST: ${{ needs.test.result }}
           RELEASE: ${{ needs.release.result }}
+          PREVIEW: ${{ needs.preview.result }}
+          DEPLOYMENTS: ${{ needs.preview.outputs.any }}
+          PREVIEWED: ${{ needs.preview.outputs.previewed }}
           EVENT: ${{ github.event_name }}
           SELECTED: ${{ needs.plan.outputs.any }}
         run: |
-          echo "plan: $PLAN, lint: $LINT, test: $TEST, release: $RELEASE (projects selected: ${SELECTED:-unknown})"
+          echo "plan: $PLAN, lint: $LINT, test: $TEST, release: $RELEASE, preview: $PREVIEW"
+          echo "Projects selected: ${SELECTED:-unknown}; Deployments changed: ${DEPLOYMENTS:-unknown}"
           [ "$PLAN" = success ] || { echo "The plan job did not pass"; exit 1; }
           [ "$LINT" = success ] || { echo "The lint job did not pass"; exit 1; }
           case "$EVENT/$RELEASE" in
@@ -332,4 +356,11 @@ jobs:
           case "$SELECTED/$TEST" in
             true/success | false/skipped) ;;
             *) echo "The test jobs ended with '$TEST', but the plan selected projects: '$SELECTED'"; exit 1 ;;
+          esac
+          # On a pull request the preview must pass, and its jobs may be
+          # skipped only when it found no changed Deployment.
+          case "$EVENT/$PREVIEW/$DEPLOYMENTS/$PREVIEWED" in
+            pull_request/success/false/ | pull_request/success/true/true | */skipped//) ;;
+            pull_request/*) echo "The preview ended with '$PREVIEW' (previewed: '$PREVIEWED')"; exit 1 ;;
+            *) echo "The preview ran on a $EVENT event, ending with '$PREVIEW'"; exit 1 ;;
           esac
