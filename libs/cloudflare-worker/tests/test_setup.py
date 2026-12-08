@@ -10,12 +10,16 @@ from cloudflare_worker import setup
 
 ACCOUNT = "acct123"
 ACCOUNT_KEY = f"com.cloudflare.api.account.{ACCOUNT}"
-GROUPS = {
-    "Account API Tokens Write": "tokens-write-id",
-    "Individual Workers Editor": "editor-id",
-    "Individual Workers Content Read-Only": "read-only-id",
-    "Workers Editor": "account-wide-editor-id",
-}
+ACCOUNT_SCOPE = "com.cloudflare.api.account"
+ZONE_SCOPE = "com.cloudflare.api.account.zone"
+# (name, ID, scope): a zone group may share an account group's name.
+GROUPS = [
+    ("Account API Tokens Write", "tokens-write-id", ACCOUNT_SCOPE),
+    ("Individual Workers Editor", "editor-id", ACCOUNT_SCOPE),
+    ("Individual Workers Editor", "zone-editor-id", ZONE_SCOPE),
+    ("Individual Workers Content Read-Only", "read-only-id", ACCOUNT_SCOPE),
+    ("Workers Editor", "account-wide-editor-id", ACCOUNT_SCOPE),
+]
 
 
 class FakeCloudflare:
@@ -26,6 +30,7 @@ class FakeCloudflare:
         self.workers: dict[str, str] = {}  # name -> tag
         self.tokens: dict[str, dict[str, Any]] = {}  # id -> token
         self.requests: list[tuple[str, str]] = []
+        self.groups = list(GROUPS)
 
     def __call__(self, method: str, path: str, body: Any = None) -> Any:
         self.requests.append((method, path))
@@ -38,7 +43,9 @@ class FakeCloudflare:
                 self.workers[body["name"]] = tag
                 return {"id": tag, "name": body["name"], "subdomain": body.get("subdomain")}
             case "GET", "/tokens/permission_groups":
-                return [{"id": id_, "name": name} for name, id_ in GROUPS.items()]
+                return [
+                    {"id": id_, "name": name, "scopes": [scope]} for name, id_, scope in self.groups
+                ]
             case "GET", "/tokens":
                 return [{"id": id_, "name": t["name"]} for id_, t in self.tokens.items()]
             case "POST", "/tokens":
@@ -193,3 +200,13 @@ def test_reads_the_account_from_the_fnox_lease(
     setup.main(["shop-api-staging"])
 
     assert "shop-api-staging" in cloudflare.workers
+
+
+def test_an_ambiguous_account_permission_group_fails_before_any_token_change(cloudflare, gh):
+    cloudflare.groups.append(("Individual Workers Editor", "other-editor-id", ACCOUNT_SCOPE))
+
+    with pytest.raises(SystemExit, match="Individual Workers Editor"):
+        run_setup()
+
+    assert not cloudflare.tokens
+    assert not gh_calls(gh)

@@ -57,6 +57,9 @@ class WorkerDeployment(pulumi.ComponentResource):
                 cloudflare.WorkerVersionBindingArgs(name=assets_binding, type="assets")
             )
 
+        # Both take the Worker's name, so no lookup of its ID: the provider's
+        # schema documents WorkerVersion's worker_id as "ID or name", and
+        # WorkersDeployment's script_name as the script's name.
         self.version = cloudflare.WorkerVersion(
             name,
             account_id=account_id,

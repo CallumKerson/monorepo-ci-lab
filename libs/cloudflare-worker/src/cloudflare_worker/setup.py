@@ -40,6 +40,7 @@ TOKENS_WRITE = "Account API Tokens Write"
 DEPLOY_ROLE = "Individual Workers Editor"
 PREVIEW_ROLE = "Individual Workers Content Read-Only"
 SECRET = "CLOUDFLARE_API_TOKEN"
+ZONE_SCOPE = "com.cloudflare.api.account.zone"
 
 
 def cloudflare(method: str, path: str, body: Any = None) -> Any:
@@ -95,6 +96,27 @@ def ensure_workers(account: str, names: list[str]) -> dict[str, str]:
     return {name: existing[name] for name in names}
 
 
+def group_ids(permission_groups: list[dict[str, Any]], names: list[str]) -> dict[str, str]:
+    """The ID of each named permission group an account token can hold.
+
+    Names aren't unique across scopes (a zone group can share an account
+    group's name), so zone groups are dropped first, and a name that is still
+    missing or ambiguous fails rather than picking one.
+    """
+    usable = [
+        g
+        for g in permission_groups
+        if not all(scope.startswith(ZONE_SCOPE) for scope in g.get("scopes") or [""])
+    ]
+    found = {}
+    for name in names:
+        ids = [g["id"] for g in usable if g["name"] == name]
+        if len(ids) != 1:
+            raise SystemExit(f"expected one account permission group {name!r}, found {len(ids)}")
+        found[name] = ids[0]
+    return found
+
+
 def parent_policies(account: str, tags: list[str], groups: dict[str, str], role: str) -> list:
     account_key = f"com.cloudflare.api.account.{account}"
     workers = {f"com.cloudflare.edge.worker.script.{tag}": "*" for tag in tags}
@@ -143,7 +165,7 @@ def main(argv: list[str] | None = None) -> None:
 
     tags = list(ensure_workers(account, args.workers).values())
     permission_groups = cloudflare("GET", f"/accounts/{account}/tokens/permission_groups")
-    groups = {g["name"]: g["id"] for g in permission_groups}
+    groups = group_ids(permission_groups, [TOKENS_WRITE, DEPLOY_ROLE, PREVIEW_ROLE])
     replace_parent(account, deploy, parent_policies(account, tags, groups, DEPLOY_ROLE))
     replace_parent(account, preview, parent_policies(account, tags, groups, PREVIEW_ROLE))
 
