@@ -15,7 +15,7 @@ description = "Open a Deploy pull request for an app's release, to its first env
 run = "uv run --no-project deploy.py open"
 
 [tasks.promote]
-description = "Open a Deploy pull request for the next environment in an app's Chain (needs GH_TOKEN)"
+description = "Open a Deploy pull request for the next environment in an app's Chain, after a version deployed: <app> <environment> <version> (needs GH_TOKEN)"
 run = "uv run --no-project deploy.py promote"
 
 [tasks.changed]

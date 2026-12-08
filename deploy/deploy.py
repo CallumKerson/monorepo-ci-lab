@@ -22,12 +22,24 @@ The tooling knows no app: only these conventions.
 A Deploy pull request changes one pin, on branch deploy/<environment>/<app>
 from main, titled `chore(deploy): <app> v<version> to <environment>`. The bot
 pushes the branch to `origin` with git, and calls GitHub's API with the token
-in GH_TOKEN for the repository in GITHUB_REPOSITORY, as release.py does.
+in GH_TOKEN for the repository in GITHUB_REPOSITORY, as release.py does. It
+pushes as GH_TOKEN too, when set, so the push starts the pull request's
+workflows (a job's GITHUB_TOKEN's pushes start none); without it, with
+origin's own credentials. It never moves a pin back: a rollback reverts the
+environment's own Deploy pull request.
+
 Commands that feed a workflow also write their JSON to $GITHUB_OUTPUT when
-it is set (`deployments`, or `pull_request`), so each step is one call.
+it is set (`deployments`, or `pull_request`), so each step is one call:
+
+  deploy.py changed <before> <after>              the Deployments whose pin changed
+  deploy.py list [--task <task>]                  every Deployment, or those with a task
+  deploy.py open <app> <version>                  the Deploy pull request for a release
+  deploy.py promote <app> <environment> <version> the next one, after `version` deployed
+  deploy.py run <app> <environment> <task>        an app's task for an environment
 """
 
 import argparse
+import base64
 import json
 import os
 import re
@@ -61,6 +73,12 @@ UPDATE_PULL_REQUEST = """mutation($id: ID!, $title: String!, $body: String!) {
 ENABLE_AUTO_MERGE = """mutation($id: ID!) {
   enablePullRequestAutoMerge(input: {pullRequestId: $id, mergeMethod: SQUASH}) { clientMutationId }
 }"""
+DISABLE_AUTO_MERGE = """mutation($id: ID!) {
+  disablePullRequestAutoMerge(input: {pullRequestId: $id}) { clientMutationId }
+}"""
+AUTO_MERGE_REQUEST = """query($id: ID!) {
+  node(id: $id) { ... on PullRequest { autoMergeRequest { enabledAt } } }
+}"""
 
 
 @dataclass(frozen=True)
@@ -77,6 +95,18 @@ class Deployment:
     @property
     def version(self) -> str | None:
         return (self.settings or {}).get("version")
+
+
+def version_key(version: str) -> tuple[Any, ...]:
+    """A key that orders versions as semver does: each number by value, a
+    pre-release before its release, and build metadata ignored."""
+    core, _, pre = version.split("+", 1)[0].partition("-")
+    numbers = tuple(int(part) for part in core.split("."))
+    if not pre:
+        return (numbers, 1, ())
+    # Numeric identifiers sort by value, and before alphanumeric ones.
+    ids = tuple((0, int(i), "") if i.isdigit() else (1, 0, i) for i in pre.split("."))
+    return (numbers, 0, ids)
 
 
 def read(path: Path, ref: str | None = None) -> str | None:
@@ -148,6 +178,13 @@ def release_tag(deployment: Deployment, tags: set[str]) -> str | None:
     return next((tag for tag in candidate_tags(deployment) if tag in tags), None)
 
 
+def app_root(deployment: Deployment, apps: Mapping[str, str]) -> str:
+    """The Deployment's app's project root; exits when the app is gone."""
+    if deployment.app not in apps:
+        sys.exit(f"{deployment.path}: {deployment.app} isn't an app")
+    return apps[deployment.app]
+
+
 def describe(
     deployment: Deployment, apps: Mapping[str, str], tasks: set[str], tags: set[str]
 ) -> dict[str, str | None]:
@@ -158,7 +195,7 @@ def describe(
         "environment": deployment.environment,
         "version": deployment.version,
         "tag": release_tag(deployment, tags),
-        "kind": kind(apps[deployment.app], tasks),
+        "kind": kind(app_root(deployment, apps), tasks),
     }
 
 
@@ -344,12 +381,28 @@ def matrix(found: Iterable[Deployment]) -> list[dict[str, str | None]]:
     return [describe(d, apps, tasks, tags) for d in found]
 
 
+def commit_deployments(ref: str) -> list[Deployment]:
+    """The Deployments at commit `ref`; exits when the clone lacks it."""
+    try:
+        release.run("git", "cat-file", "-e", f"{ref}^{{commit}}")
+    except subprocess.CalledProcessError:
+        sys.exit(
+            f"{ref} isn't a commit in this clone: check out with a fetch depth that"
+            " reaches it (actions/checkout's fetch-depth: 0, or 2 for one commit)"
+        )
+    return deployments(ref)
+
+
 def changed(before: str, after: str) -> None:
-    """Emit, as `deployments`, each Deployment whose pin differs between two commits."""
-    pins = {(d.app, d.environment): d.version for d in deployments(before)}
+    """Emit, as `deployments`, each Deployment whose pin differs between two commits.
+
+    An all-zero `before`, as a push that creates a branch gives, has none.
+    """
+    olds = [] if re.fullmatch("0+", before) else commit_deployments(before)
+    pins = {(d.app, d.environment): d.version for d in olds}
     found = [
         d
-        for d in deployments(after)
+        for d in commit_deployments(after)
         if d.version is not None and pins.get((d.app, d.environment)) != d.version
     ]
     release.emit("deployments", matrix(found))
@@ -418,6 +471,38 @@ def pin_commit(deployment: Deployment, version: str, base: str, message: str) ->
         return release.run("git", "commit-tree", tree, "-p", base, "-m", message, env=env).strip()
 
 
+def push_env(url: str, token: str) -> dict[str, str]:
+    """git's environment for pushing to `url` as `token`.
+
+    An HTTP header in git's environment config, so the token is in no
+    command line or URL that git or an error could print. Keyed to the URL,
+    which outranks the host-wide header actions/checkout persists. Keeps any
+    config the environment already gives git.
+    """
+    n = int(os.environ.get("GIT_CONFIG_COUNT") or 0)
+    basic = base64.b64encode(f"x-access-token:{token}".encode()).decode()
+    return {
+        "GIT_CONFIG_COUNT": str(n + 1),
+        f"GIT_CONFIG_KEY_{n}": f"http.{url}.extraheader",
+        f"GIT_CONFIG_VALUE_{n}": f"AUTHORIZATION: basic {basic}",
+    }
+
+
+def push(commit: str, branch: str) -> None:
+    """Force-push `commit` to origin's `branch`: as GH_TOKEN when it's set,
+    else with origin's own credentials."""
+    env = {}
+    if token := os.environ.get("GH_TOKEN"):
+        env = push_env(release.run("git", "remote", "get-url", "origin").strip(), token)
+    try:
+        release.run(
+            "git", "push", "-q", "--force", "origin", f"{commit}:refs/heads/{branch}", env=env
+        )
+    except subprocess.CalledProcessError as error:
+        # git's own message: it never includes the header.
+        sys.exit(f"couldn't push {branch} to origin: {error.stderr.strip()}")
+
+
 def graphql(query: str, **variables: str) -> Any:
     answer = release.github("/graphql", {"query": query, "variables": variables})
     if errors := answer.get("errors"):
@@ -425,17 +510,23 @@ def graphql(query: str, **variables: str) -> Any:
     return answer["data"]
 
 
-def pull_request(branch: str, title: str, body: str) -> Mapping[str, Any]:
-    """Open the branch's pull request into main, or update the open one."""
+def pull_request(branch: str, title: str, body: str) -> tuple[Mapping[str, Any], bool]:
+    """Open the branch's pull request into main, or update the open one; the
+    pull request, and whether it was already open."""
     repo = release.repository()
     owner = repo.split("/")[0]
     found = release.github(f"/repos/{repo}/pulls?head={owner}:{branch}&base={MAIN}&state=open")
     if found:
         graphql(UPDATE_PULL_REQUEST, id=found[0]["node_id"], title=title, body=body)
-        return found[0]
-    return release.github(
+        return found[0], True
+    opened = release.github(
         f"/repos/{repo}/pulls", {"title": title, "head": branch, "base": MAIN, "body": body}
     )
+    return opened, False
+
+
+def has_auto_merge(node_id: str) -> bool:
+    return graphql(AUTO_MERGE_REQUEST, id=node_id)["node"]["autoMergeRequest"] is not None
 
 
 def propose(
@@ -444,21 +535,25 @@ def propose(
     """Open or update the Deployment's Deploy pull request for `version`.
 
     Force-pushes its branch from `base` (main), so it holds only the new pin,
-    and enables auto-merge when the Deployment's `auto_merge` is true. None,
-    doing nothing, when the pin is already `version`.
+    and turns auto-merge on when the Deployment's `auto_merge` is true, or off
+    when it's false and an open pull request has it. None, doing nothing,
+    when the pin is already `version` or newer: rolling an environment back
+    is reverting its own Deploy pull request.
     """
-    app, environment = deployment.app, deployment.environment
-    if deployment.version == version:
-        print(f"{app} is already at {version} in {environment}", file=sys.stderr)
+    app, environment, pinned = deployment.app, deployment.environment, deployment.version
+    if pinned is not None and version_key(pinned) >= version_key(version):
+        newer = "" if version_key(pinned) == version_key(version) else f", newer than {version}"
+        print(f"{app} is already at {pinned} in {environment}{newer}", file=sys.stderr)
         return None
     title = f"chore(deploy): {app} v{version} to {environment}"
-    body = notes(app, release.find_apps()[app], deployment.version, version, base)
+    body = notes(app, app_root(deployment, release.find_apps()), pinned, version, base)
     branch = f"deploy/{environment}/{app}"
-    commit = pin_commit(deployment, version, base, title)
-    release.run("git", "push", "-q", "--force", "origin", f"{commit}:refs/heads/{branch}")
-    pull = pull_request(branch, title, body)
+    push(pin_commit(deployment, version, base, title), branch)
+    pull, existed = pull_request(branch, title, body)
     if auto_merge(deployment, config):
         graphql(ENABLE_AUTO_MERGE, id=pull["node_id"])
+    elif existed and has_auto_merge(pull["node_id"]):
+        graphql(DISABLE_AUTO_MERGE, id=pull["node_id"])
     return {"number": pull["number"], "url": pull["html_url"]}
 
 
@@ -474,10 +569,15 @@ def open_pull_request(app: str, version: str) -> None:
     release.emit("pull_request", propose(found[0], version, base, environments(base)))
 
 
-def promote(app: str, environment: str) -> None:
-    """Propose the version deployed to `environment` to the next one in the
-    app's Chain; emit the pull request as `pull_request` (null at the end of
-    the Chain)."""
+def promote(app: str, environment: str, version: str) -> None:
+    """Propose `version`, which a job deployed to `environment` and checked,
+    to the next environment in the app's Chain; emit the pull request as
+    `pull_request`.
+
+    Null at the end of the Chain, or when main's pin for `environment` is no
+    longer `version`: another version merged while the job ran, and it hasn't
+    been checked.
+    """
     base = fetch_main()
     found = chain(app, base)
     names = [d.environment for d in found]
@@ -488,9 +588,14 @@ def promote(app: str, environment: str) -> None:
         print(f"{environment} ends {app}'s Chain: nothing to promote", file=sys.stderr)
         release.emit("pull_request", None)
         return
-    version = found[index].version
-    if version is None:
-        sys.exit(f"{found[index].path}: deployment.toml has no version")
+    if found[index].version != version:
+        print(
+            f"{app} is now at {found[index].version} in {environment}, not {version}:"
+            " not promoting it",
+            file=sys.stderr,
+        )
+        release.emit("pull_request", None)
+        return
     release.emit("pull_request", propose(found[index + 1], version, base, environments(base)))
 
 
@@ -505,12 +610,14 @@ def run_task(app: str, environment: str, task: str) -> None:
     names, and each secret in DEPLOY_SECRETS (a job's `toJSON(secrets)`) as a
     variable of its own, so a workflow hands an app its GitHub environment's
     secrets without naming them. Not `github_token`: each task brings its own
-    credentials.
+    credentials. Not PYTHONPATH either: deploy's mise env sets it for
+    deploy.py, and an app's task sets its own.
     """
     apps = release.find_apps()
     if app not in apps:
         sys.exit(f"{app} isn't an app")
     env = dict(os.environ)
+    env.pop("PYTHONPATH", None)
     secrets = json.loads(env.pop("DEPLOY_SECRETS", None) or "{}")
     env.update({name: value for name, value in secrets.items() if name != "github_token"})
     env.update(
@@ -550,11 +657,14 @@ def parser() -> argparse.ArgumentParser:
     command.add_argument("version")
     command.set_defaults(run=lambda args: open_pull_request(args.app, args.version))
     command = commands.add_parser(
-        "promote", help="open a Deploy pull request for the next environment in the app's Chain"
+        "promote",
+        help="open a Deploy pull request for the next environment in the app's Chain,"
+        " once a version has deployed to one",
     )
     command.add_argument("app")
-    command.add_argument("environment")
-    command.set_defaults(run=lambda args: promote(args.app, args.environment))
+    command.add_argument("environment", help="the environment the version deployed to")
+    command.add_argument("version", help="the version deployed and checked there")
+    command.set_defaults(run=lambda args: promote(args.app, args.environment, args.version))
     command = commands.add_parser(
         "run", help="run an app's task for an environment, with DEPLOY_SECRETS exported"
     )
