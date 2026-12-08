@@ -133,6 +133,45 @@ take their version from it in each release pull request.
 A CLI app's cross-compiled executables, built by its `binary` task and
 signed with packslip so mise can install them.
 
+## Deployments
+
+**Environment**:
+A place an app runs, such as `staging` or `production`, listed in order in
+`environments/environments.toml` with its defaults.
+_Avoid_: env, stage
+
+**Deployment**:
+An app in an environment: one `environments/<environment>/<app>/`
+directory, whose `deployment.toml` pins the released version it runs.
+_Avoid_: deploy (as a noun), instance
+
+**Deploy pull request**:
+The pull request `chore(deploy): <app> v<version> to <environment>`, on
+branch `deploy/<environment>/<app>`, that changes a Deployment's pin.
+Merging it deploys that version.
+_Avoid_: deploy PR (in prose)
+
+**Chain**:
+The environments an app deploys through, in `environments.toml`'s order:
+those where it has a Deployment.
+
+**Promotion**:
+Opening the Deploy pull request for the next environment in an app's
+Chain, with the version that just deployed and passed its smoke check.
+
+**Preview**:
+What a Deploy pull request would change, from the app's `preview` task at
+the pinned release, commented on the pull request. A failed preview fails
+`ci-ok`.
+
+**Smoke check**:
+The app's optional `smoke` task, run after a deploy. It must pass before
+Promotion.
+
+**Drift check**:
+The daily run of an app's `drift` task, which fails, and opens an issue,
+when a Deployment's live state differs from what was deployed.
+
 ## Security
 
 **Audit**:

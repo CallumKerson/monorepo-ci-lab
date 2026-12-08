@@ -16,3 +16,9 @@ Go alike.
 `apps/shop` is an app group: one app made of a Rust API, a TypeScript client
 library and a TypeScript UI, each its own project, tested together in one CI
 job. See [App groups](CONTRIBUTING.md#app-groups).
+
+Deployable apps carry their own infrastructure: the shop's Pulumi program is
+its `infra` component, released with it. `environments/` pins the released
+version each app runs in each environment, and the deploy bot in `deploy/`
+moves those pins through Deploy pull requests
+([ADR 25](adr/0025-deploy-released-apps-through-deploy-pull-requests.md)).

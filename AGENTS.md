@@ -21,8 +21,12 @@ changing it.
 - Workflow steps stay one call each: logic goes in `.github/scripts`, a
   local action or a mise task.
 - `.github/scripts/ci_plan.py` is the CI planner, treated as workflow
-  code. `scripts/` (scenario harness, benchmarks, audits) and `release/`
-  are projects with their own tests.
+  code. `scripts/` (scenario harness, benchmarks, audits), `release/` and
+  `deploy/` (the deploy bot) are projects with their own tests.
+- `environments/` holds one directory per Deployment
+  (`environments/<environment>/<app>/`), and is one project whose `test`
+  validates them all. Pins change only through Deploy pull requests
+  (ADR 25); a deployable app's Pulumi program is a component of its app.
 
 `docs/CONTRIBUTING.md` has the steps for adding a project, app group,
 declared edge, tool or release artefact. Follow it when adding any of

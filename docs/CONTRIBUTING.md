@@ -263,3 +263,33 @@ merging its pull request, whenever suits it: the others wait.
   request missed a change merged ahead of it (`mise run //release:check`), so
   a release never ships code its changelog doesn't list. The queue drops the
   pull request, the release workflow refreshes it, and it can be queued again.
+
+## Deployments
+
+A release of a deployable app is deployed through Deploy pull requests, one
+environment at a time
+([ADR 25](adr/0025-deploy-released-apps-through-deploy-pull-requests.md)).
+`deploy/deploy.py` (the deploy bot) and `.github/workflows/preview.yaml`,
+`deploy.yaml` and `drift-one.yaml` do the work; they know only the
+conventions below.
+
+- An app is deployable when it has `preview` and `deploy` tasks, or a
+  `pages` task. `smoke`, `setup` and `drift` are optional. Each task reads
+  the environment from `$DEPLOY_ENVIRONMENT` and brings its own credentials;
+  a Pulumi app extends the `pulumi:*` templates, as `apps/shop/infra` does.
+- Each Deployment is a directory, `environments/<environment>/<app>/`, with
+  a `deployment.toml` pinning a released `version` and, for a Pulumi app,
+  its stack config. `environments/environments.toml` lists the environments
+  in order with their defaults. `mise run //environments:test` checks them
+  all, and every deployable app needs at least one Deployment.
+- Don't edit pins by hand. A release opens the Deploy pull request for its
+  first environment; merging deploys, and a successful deploy opens the next
+  environment's. To roll back, revert a Deploy pull request.
+- To add a Deployment, commit its directory with the current release's
+  version, then run `mise run //deploy:setup -- <environment> <app>` locally.
+  It creates the GitHub environments `<app>-<environment>` and
+  `<app>-<environment>-preview` and runs the app's own `setup` task, which
+  for the shop needs the Cloudflare Global API Key (see
+  `apps/shop/infra/.config/mise.toml`). Rerunning it is safe.
+- `mise run //deploy:run -- <app> <environment> preview` runs a task locally
+  with your own logins.
