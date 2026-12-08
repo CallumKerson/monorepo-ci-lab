@@ -448,3 +448,39 @@ def test_with_task_is_the_created_releases_whose_package_has_the_task() -> None:
     ]
     assert release.with_task(PACKAGES, [app, other], tasks, "build") == []
     assert release.with_task(PACKAGES, [], tasks, "build") == []
+
+
+def test_emit_prints_json_without_github_output(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
+    release.emit("releases", [{"package": "app"}])
+    assert capsys.readouterr().out == '[{"package": "app"}]\n'
+
+
+def test_emit_writes_github_output_when_set(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = tmp_path / "output"
+    out.write_text("earlier=1\n")
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+    release.emit("releases", [])
+    assert capsys.readouterr().out == "[]\n"
+    assert out.read_text() == "earlier=1\nreleases=[]\n"
+
+
+def test_plan_writes_its_github_output(
+    repo: dict[str, list[str]],
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    commit("apps/app/file", "feat: first feature")
+    out = tmp_path_factory.mktemp("github") / "output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+    monkeypatch.setattr(release, "load_packages", lambda: PACKAGES)
+    monkeypatch.setattr(release, "project_graph", lambda: GRAPH)
+    monkeypatch.setattr("sys.argv", ["release.py", "plan"])
+
+    release.main()
+
+    assert out.read_text() == 'releases=[{"package": "app", "version": "0.1.0"}]\n'

@@ -869,7 +869,12 @@ def main(argv: list[str]) -> int:
     )
     args = parser.parse_args(argv)
     if args.list:
-        print(json.dumps([s.id for s in SCENARIOS]))
+        # Written to $GITHUB_OUTPUT too, so the workflow step is one call.
+        ids = json.dumps([s.id for s in SCENARIOS])
+        print(ids)
+        if out := os.environ.get("GITHUB_OUTPUT"):
+            with open(out, "a") as f:
+                f.write(f"ids={ids}\n")
         return 0
 
     args.work.mkdir(parents=True, exist_ok=True)

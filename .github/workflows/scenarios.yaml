@@ -44,7 +44,7 @@ jobs:
           cache_save: false
       - name: List the scenarios
         id: list
-        run: echo "ids=$(mise run -q //scripts:scenarios -- --list)" >> "$GITHUB_OUTPUT"
+        run: mise run -q //scripts:scenarios -- --list
 
   scenario:
     needs: list
