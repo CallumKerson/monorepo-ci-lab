@@ -5,6 +5,8 @@ Date: 2026-11-27
 ## Status
 
 Superseded by [ADR 23](0023-every-top-level-directory-in-apps-is-an-app.md).
+`infra/pulumi-py`, which it describes, was removed in
+[#230](https://github.com/CallumKerson/monorepo-ci-lab/issues/230).
 
 ## Context
 

@@ -6,7 +6,7 @@ monorepo_root = true
 # Every directory that has its own .config/mise.toml. Globs are one level deep.
 # An app group's components are one level further down. `[!.]*`, not `*`:
 # `*` also matches the group's own .config directory and makes it a project.
-config_roots = ["libs/*", "apps/*", "apps/shop/[!.]*", "infra/*", "scripts", "release"]
+config_roots = ["libs/*", "apps/*", "apps/shop/[!.]*", "scripts", "release"]
 
 # Files no task reads, so changing one selects no tier-2 jobs. Without this, a
 # file in no project selects every project. A README inside a project belongs
@@ -39,11 +39,6 @@ affected_ignore = [
 # - Go edges come from go.mod `require` lines.
 
 # --- Edges the workspace manifests cannot see -------------------------------
-# Cross-language: pulumi-py packages both Lambda apps and its tests read
-# their handler sources, so a change in either app must select pulumi-py.
-[monorepo.projects."uv:pulumi-py"]
-depends_add = ["node:@mono/ts-lambda", "uv:py-lambda"]
-
 # An app group: one app made of several projects (apps/shop/*), see
 # docs/CONTRIBUTING.md. Declared as a project so its own files (its
 # .config/mise.toml) select only it, not every project, and depending on its

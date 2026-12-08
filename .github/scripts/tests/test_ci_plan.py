@@ -13,11 +13,11 @@ def task(name: str, project: str, *dependencies: tuple[str, str]) -> dict:
     }
 
 
-PULUMI_TEST = task(
-    "//infra/pulumi-py:test",
-    "uv:pulumi-py",
-    ("//infra/pulumi-py:typecheck", "uv:pulumi-py"),
-    ("//apps/ts-lambda:typecheck", "node:@mono/ts-lambda"),
+SHOP_TEST = task(
+    "//apps/shop:test",
+    "custom:shop",
+    ("//apps/shop/api:test", "cargo:shop-api"),
+    ("//apps/shop/web:test", "node:@mono/shop-web"),
 )
 GO_CLI_TEST = task(
     "//apps/go-cli:test",
@@ -27,17 +27,17 @@ GO_CLI_TEST = task(
 
 
 def test_ecosystems_come_from_every_project_the_job_runs_tasks_in() -> None:
-    assert ci_plan.ecosystems_of(PULUMI_TEST) == "node-uv"
+    assert ci_plan.ecosystems_of(SHOP_TEST) == "cargo-custom-node"
 
 
 def test_one_job_per_project_with_its_ecosystems() -> None:
-    assert ci_plan.plan([PULUMI_TEST, GO_CLI_TEST]) == {
+    assert ci_plan.plan([SHOP_TEST, GO_CLI_TEST]) == {
         "include": [
             {"project": "apps/go-cli", "task": "//apps/go-cli:test", "ecosystems": "go"},
             {
-                "project": "infra/pulumi-py",
-                "task": "//infra/pulumi-py:test",
-                "ecosystems": "node-uv",
+                "project": "apps/shop",
+                "task": "//apps/shop:test",
+                "ecosystems": "cargo-custom-node",
             },
         ]
     }

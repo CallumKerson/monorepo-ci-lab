@@ -45,7 +45,7 @@ times.
 | mise                        | 2026.12.3                              |
 | hk / pkl                    | 2.13.0 / 0.33.1                        |
 | Python / uv / ruff / ty     | 3.14.10 / 0.13.9 / 0.17.6 / 0.0.107    |
-| pytest / pulumi             | 9 / 3.277.0                            |
+| pytest                      | 9                                      |
 | Node / pnpm                 | 26.13.1 / 12.22.0                      |
 | tsrs                        | 7.1.0-beta.tsrs5                       |
 | TypeScript (native `tsc`)   | 7.0.2                                  |
@@ -134,8 +134,8 @@ branch other than the checked-out one checks the wrong commits, and a stale
    so hk and each linter install the first time they run.
 3. **test** runs one job per affected project, named after the project's
    directory. `mise run` installs the tools of every project whose tasks it
-   runs: pulumi-py's job gets Node too, because its checks run ts-lambda's
-   type check first. A local action, `restore-caches`, restores the caches
+   runs: an app group's job gets every component's toolchain, because its
+   test runs its components' tests. A local action, `restore-caches`, restores the caches
    for the ecosystems in the task's closure; `save-caches` saves them on
    main.
 4. **ci-ok** always runs and fails if any needed job failed or was cancelled.
@@ -174,10 +174,10 @@ selection; that variant has since been removed.
 | #   | Change                                   | Expected selection                       | `--affected` selection | `--affected` mutation | `workspace_indicator` mutation |
 | --- | ---------------------------------------- | ---------------------------------------- | ---------------------- | --------------------- | ------------------------------ |
 | 1   | py-agent file                            | py-agent                                 | exact                  | caught                | caught                         |
-| 2   | py-common signature (breaks py-cli)      | py-common, py-cli, py-lambda, pulumi-py  | exact                  | caught                | **not caught**                 |
-| 3   | ts-core export (breaks web-ui, ts-cli)   | all TS projects, shop, pulumi-py (1)     | exact                  | caught                | **not caught**                 |
+| 2   | py-common signature (breaks py-cli)      | py-common, py-cli, py-lambda (1)         | exact                  | caught                | **not caught**                 |
+| 3   | ts-core export (breaks web-ui, ts-cli)   | all TS projects, shop (1)                | exact                  | caught                | **not caught**                 |
 | 4   | ts-ui-kit prop (breaks web-ui)           | ts-ui-kit, its 3 web apps, shop          | exact                  | caught                | **not caught**                 |
-| 5   | ts-lambda handler (breaks pulumi-py)     | ts-lambda, pulumi-py                     | exact                  | caught                | **not caught**                 |
+| 5   | ts-lambda handler                        | ts-lambda (1)                            | exact                  | caught                | **not caught**                 |
 | 6   | go-common signature (breaks go-cli)      | go-common, go-cli                        | exact                  | caught                | **not caught**                 |
 | 7   | rs-core signature (breaks rs-cli)        | rs-core, rs-cli                          | exact                  | caught                | **not caught**                 |
 | 8   | rs-tool failing test                     | rs-tool                                  | exact                  | caught                | caught                         |
@@ -185,18 +185,19 @@ selection; that variant has since been removed.
 | 10  | root `.config/mise.toml`                 | everything                               | exact                  | n/a                   | n/a                            |
 | 11  | ts-cli dependency bump (with the lock)   | ts-cli; all TS acceptable                | acceptable (2)         | n/a                   | n/a                            |
 | 12a | `Cargo.lock` (itoa)                      | rs-cli, rs-tool, shop                    | exact                  | n/a                   | n/a                            |
-| 12b | `uv.lock` (jmespath)                     | py-lambda, pulumi-py                     | exact                  | n/a                   | n/a                            |
+| 12b | `uv.lock` (jmespath)                     | py-lambda (1)                            | exact                  | n/a                   | n/a                            |
 | 12c | `uv.lock` (pygments, through pytest)     | every Python project                     | exact (4)              | n/a                   | n/a                            |
 | 13  | `apps/rs-tool/Cargo.toml`                | rs-tool                                  | exact                  | caught (3)            | caught                         |
 | 14  | py-agent and go-service                  | py-agent, go-service                     | exact                  | caught                | caught                         |
 | 15  | empty commit (no-op re-push)             | none                                     | exact                  | n/a                   | n/a                            |
 
-1. ts-lambda depends on ts-core, and pulumi-py on ts-lambda, so pulumi-py is a
-   real transitive dependent.
+1. When these were measured, the selection also held pulumi-py, a Pulumi
+   program that packaged both Lambda apps through declared edges, and
+   scenario 5's breaking mutation broke it. It was removed in #230, so
+   scenario 5 now checks only the harmless change.
 2. mise narrows `pnpm-lock.yaml` changes by importer, but this change moved
    an entry in the shared `packages:` section that every TS project resolves
-   through, so mise selected every TS project and, through ts-lambda,
-   pulumi-py. That is the safe answer.
+   through, so mise selected every TS project. That is the safe answer.
 3. An unparsable `Cargo.toml` stops mise from building the graph. The plan job
    fails, and so does `ci-ok`: the pipeline fails closed.
 4. pytest is in the virtual root's dev group, which no workspace member
@@ -272,6 +273,8 @@ below.
 "Tier 2" is the slowest tier-2 job; "PR total" runs from the plan job's start
 to `ci-ok`'s end. A full run on main took about 60 s with five parallel jobs.
 These PRs ran the earlier design, one tier-2 job per ecosystem group.
+pulumi-py, in four of the selections, was a Pulumi program that packaged
+the Lambda apps; it was removed in #230.
 
 ### One job per project
 
@@ -402,7 +405,7 @@ These came out of the scenarios, not the docs:
    `pnpm install` on the same workspace, and run together they failed about
    one cold run in six (`Failed to write shim file`). Chaining them with
    `depends` was not enough: a chain breaks when a link is not in the run, as
-   in pulumi-py's closure (ts-core and ts-lambda, not ts-ui-kit), which the
+   in a closure that held ts-core and ts-lambda but not ts-ui-kit, which the
    rerun found. `scripts/pnpm-install.sh` now takes a lock around the
    install. The lock was first a directory made with `mkdir`, which failed
    about one TypeScript job in four on GitHub: Ubuntu 26.04's `mkdir`
@@ -513,7 +516,6 @@ Three more details of mise worth knowing:
 
 | Edge                             | Declared in the root `.config/mise.toml`          | Why mise cannot infer it                                |
 | -------------------------------- | ------------------------------------------------- | ------------------------------------------------------- |
-| pulumi-py → ts-lambda, py-lambda | `[monorepo.projects."uv:pulumi-py"]` `depends_add` | pulumi-py reads their source files; no manifest says so |
 | shop → its components            | `[monorepo.projects."custom:shop"]` `depends_add` | the group is a directory, not a package                 |
 | shop-client → shop-api           | `[monorepo.projects."node:@mono/shop-client"]` `depends_add` | the client's tests read the API's `routes.json` |
 | ts-core → `tsconfig.base.json`   | `[monorepo.projects."node:@mono/ts-core"]` `depends_add` | not a workspace manifest; every TS project extends it |
@@ -662,10 +664,10 @@ repository-wide. A bump should cost only the projects that use the tool.
 | Bump (scenario)            | Projects selected, before | After                         |
 | -------------------------- | ------------------------- | ----------------------------- |
 | tombi or hk (18)           | 22                        | 0; tier 1 checks every file   |
-| uv (19)                    | 22                        | 7: Python, `scripts`, `release` |
+| uv (19)                    | 22                        | 6: Python, `scripts`, `release` |
 | golangci-lint (20)         | 22                        | 3: Go                         |
 | cargo-nextest              | 22                        | 7: Rust, and the shop app     |
-| pnpm                       | 22                        | 10: TypeScript, and pulumi-py |
+| pnpm                       | 22                        | 9: TypeScript                 |
 | oxlint, root config (10)   | 22                        | 22                            |
 
 What mise does, measured with the task cache:
@@ -861,8 +863,7 @@ matrix entry per language the change affects:
   toolsets too) and maps the tools they pin to languages: `python`,
   `node` (`javascript-typescript`), `rust` and `go`. A changed workflow or
   action adds `actions`. A project whose test type-checks another selects
-  that project's language as well: ts-lambda selects Python, through
-  pulumi-py.
+  that project's language as well.
 - **Pushes to main and the weekly refresh scan every language.** A pull
   request uploads nothing for a language it skips, so main's analysis stands.
 - **Build modes.** Every language uses `none` except Go, which has no `none`

@@ -1,4 +1,4 @@
-"""AWS Lambda handler. infra/pulumi-py references `handler` by name."""
+"""AWS Lambda handler."""
 
 from typing import Any
 
