@@ -247,7 +247,7 @@ def prepare(name: str, roots: list[str], root: str) -> str:
     The notes are the section's body: the release pull request's title names
     the package and version already.
     """
-    if not has_unreleased_commits(name, roots):
+    if awaiting_publish(name, root) or not has_unreleased_commits(name, roots):
         return ""
     version = next_version(name, roots)
     changelog = Path(root) / "CHANGELOG.md"
@@ -276,6 +276,21 @@ def release_commit(name: str, version: str) -> str:
     escaped = (re.escape(part) for part in (name, version))
     title = r"chore\(release\): {} v?{}".format(*escaped)
     return run("git", "log", "-1", "--format=%H", "-E", f"--grep=^{title}( |$)").strip()
+
+
+def awaiting_publish(name: str, root: str) -> bool:
+    """Whether a merged release pull request recorded the version, untagged yet.
+
+    The release workflow can merge a release pull request between planning and
+    preparing. Until `publish` tags it, git-cliff counts its commits as
+    unreleased, and preparing again would open a second pull request for the
+    same version. The next run publishes it, then prepares what came after.
+    """
+    version = recorded_version(root)
+    if not version or not release_commit(name, version):
+        return False
+    tags = run("git", "tag", "--list", tag(name, version), legacy_tag(name, version))
+    return not tags.strip()
 
 
 def releases(packages: Mapping[str, str]) -> list[dict[str, str]]:
