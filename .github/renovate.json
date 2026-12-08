@@ -17,6 +17,12 @@
       "description": "Language floors (go.mod's go directive, requires-python) are minimums, not dependencies: toolsets/ pins the toolchains, and a go directive above go.work's breaks the workspace",
       "matchDepTypes": ["golang", "requires-python"],
       "enabled": false
+    },
+    {
+      "description": "workers-rs: worker-build must match the worker crate it builds",
+      "matchDatasources": ["crate"],
+      "matchPackageNames": ["worker", "worker-build"],
+      "groupName": "workers-rs"
     }
   ]
 }
