@@ -92,7 +92,8 @@ def emit(key: str, value: Any) -> None:
 
 def github(path: str, body: Mapping[str, Any] | None = None, method: str | None = None) -> Any:
     """Call GitHub's API: GET, or POST with `body`, unless `method` says
-    otherwise. None when it answers 404 or with no content."""
+    otherwise. None when it answers with no content, or a GET answers 404;
+    a write that answers 404 raises, as it changed nothing."""
     request = urllib.request.Request(
         os.environ.get("GITHUB_API_URL", "https://api.github.com") + path,
         data=None if body is None else json.dumps(body).encode(),
@@ -107,7 +108,7 @@ def github(path: str, body: Mapping[str, Any] | None = None, method: str | None 
             text = response.read()
             return json.loads(text) if text else None
     except urllib.error.HTTPError as error:
-        if error.code == 404:
+        if error.code == 404 and request.get_method() == "GET":
             return None
         raise
 
