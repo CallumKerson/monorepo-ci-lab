@@ -24,6 +24,7 @@ import argparse
 import csv
 import json
 import os
+import re
 import shutil
 import statistics
 import subprocess
@@ -38,14 +39,24 @@ REPO = Path(__file__).resolve().parents[1]
 ALL = "ALL"
 
 # --- Edits -------------------------------------------------------------------
-# An edit is data: ("replace", path, old, new), ("append", path, text),
-# ("restore", path, ref) or ("cmd", argv...). apply_edit interprets it.
+# An edit is data: ("replace", path, old, new), ("pin", path, tool, version),
+# ("append", path, text), ("restore", path, ref) or ("cmd", argv...).
+# apply_edit interprets it.
 
 Edit = tuple
 
 
 def replace(path: str, old: str, new: str) -> Edit:
     return ("replace", path, old, new)
+
+
+def pin(path: str, tool: str, version: str) -> Edit:
+    """Set a tool's version in a mise config, whatever it is now.
+
+    Tool bump scenarios use this rather than replace, so Renovate bumping the
+    tool doesn't break them. Pick an old version: Renovate only moves forward.
+    """
+    return ("pin", path, tool, version)
 
 
 def append(path: str, text: str) -> Edit:
@@ -387,20 +398,14 @@ SCENARIOS = (
         "18",
         "lint tool bump (tombi)",
         frozenset(),  # .config/mise/** is in affected_ignore
-        harmless=(
-            replace(
-                ".config/mise/conf.d/lint.toml",
-                'tombi = { version = "1.11.3"',
-                'tombi = { version = "1.11.1"',
-            ),
-        ),
+        harmless=(pin(".config/mise/conf.d/lint.toml", "tombi", "1.11.1"),),
     ),
     Scenario(
         "19",
         "Python toolset bump (uv)",
         # The projects whose config includes toolsets/python.toml.
         PY_ALL | {"custom:scripts", "custom:release"},
-        harmless=(replace("toolsets/python.toml", 'uv = "0.13.9"', 'uv = "0.13.8"'),),
+        harmless=(pin("toolsets/python.toml", "uv", "0.13.8"),),
     ),
     Scenario(
         "20",
@@ -412,9 +417,7 @@ SCENARIOS = (
                 "go:github.com/CallumKerson/monorepo-ci-lab/apps/go-service",
             }
         ),
-        harmless=(
-            replace("toolsets/go.toml", 'golangci-lint = "2.15.0"', 'golangci-lint = "2.14.0"'),
-        ),
+        harmless=(pin("toolsets/go.toml", "golangci-lint", "2.14.0"),),
     ),
     Scenario(
         "24",
@@ -472,6 +475,15 @@ def apply_edit(root: Path, edit: Edit) -> None:
             if old not in text:
                 raise ValueError(f"{path}: text to replace not found: {old!r}")
             (root / path).write_text(text.replace(old, new, 1))
+        case "pin":
+            path, tool, version = rest
+            text = (root / path).read_text()
+            # Matches `tool = "1.0"` and `tool = { version = "1.0", ... }`.
+            pattern = rf'^({re.escape(tool)} = (?:\{{ version = )?")[^"]+"'
+            text, count = re.subn(pattern, rf'\g<1>{version}"', text, count=1, flags=re.M)
+            if not count:
+                raise ValueError(f"{path}: no version found for {tool}")
+            (root / path).write_text(text)
         case "append":
             path, text = rest
             with (root / path).open("a") as f:
