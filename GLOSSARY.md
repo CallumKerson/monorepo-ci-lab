@@ -137,7 +137,8 @@ signed with packslip so mise can install them.
 
 **Environment**:
 A place an app runs, such as `staging` or `production`, listed in order in
-`environments/environments.toml` with its defaults.
+`environments/environments.toml` with its defaults. Not a GitHub
+environment: each Deployment has its own, `<app>-<environment>`.
 _Avoid_: env, stage
 
 **Deployment**:
@@ -160,9 +161,9 @@ Opening the Deploy pull request for the next environment in an app's
 Chain, with the version that just deployed and passed its smoke check.
 
 **Preview**:
-What a Deploy pull request would change, from the app's `preview` task at
-the pinned release, commented on the pull request. A failed preview fails
-`ci-ok`.
+What a Deploy pull request would change, from the app's `preview` task, or
+`pages`, for a Pages app, at the pinned release, commented on the pull
+request. A failed preview fails `ci-ok`.
 
 **Smoke check**:
 The app's optional `smoke` task, run after a deploy. It must pass before

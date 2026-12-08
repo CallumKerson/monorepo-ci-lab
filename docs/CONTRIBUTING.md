@@ -270,8 +270,8 @@ A release of a deployable app is deployed through Deploy pull requests, one
 environment at a time
 ([ADR 25](adr/0025-deploy-released-apps-through-deploy-pull-requests.md)).
 `deploy/deploy.py` (the deploy bot) and `.github/workflows/preview.yaml`,
-`deploy.yaml` and `drift-one.yaml` do the work; they know only the
-conventions below.
+`deploy.yaml`, `deploy-one.yaml` and `drift-one.yaml` do the work; they know
+only the conventions below.
 
 - An app is deployable when it has `preview` and `deploy` tasks, or a
   `pages` task. `smoke`, `setup` and `drift` are optional. Each task reads
@@ -282,14 +282,26 @@ conventions below.
   its stack config. `environments/environments.toml` lists the environments
   in order with their defaults. `mise run //environments:test` checks them
   all, and every deployable app needs at least one Deployment.
-- Don't edit pins by hand. A release opens the Deploy pull request for its
-  first environment; merging deploys, and a successful deploy opens the next
-  environment's. To roll back, revert a Deploy pull request.
-- To add a Deployment, commit its directory with the current release's
-  version, then run `mise run //deploy:setup -- <environment> <app>` locally.
-  It creates the GitHub environments `<app>-<environment>` and
-  `<app>-<environment>-preview` and runs the app's own `setup` task, which
-  for the shop needs the Cloudflare Global API Key (see
-  `apps/shop/infra/.config/mise.toml`). Rerunning it is safe.
+- Don't edit pins by hand, except a new Deployment's first pin. A release
+  opens the Deploy pull request for its first environment; merging deploys,
+  and a successful deploy opens the next environment's. To roll back, revert
+  a Deploy pull request.
+- To add a Deployment, first run
+  `mise run //deploy:setup -- <environment> <app>` locally; it doesn't need
+  the Deployment's directory. It creates the GitHub environment
+  `<app>-<environment>`, and `<app>-<environment>-preview` for an app with a
+  `preview` task (a Pages app gets only the first; its preview runs in no
+  environment), then runs the app's own `setup` task, which for the shop
+  needs the Cloudflare Global API Key (see
+  `apps/shop/infra/.config/mise.toml`). Rerunning it is safe. Then commit the
+  directory, pinning the current release's version: a new directory counts
+  as a changed pin, so its pull request previews it and merging deploys it.
 - `mise run //deploy:run -- <app> <environment> preview` runs a task locally
-  with your own logins.
+  with your own logins. It runs this checkout's app code: to preview the
+  pinned release, add a worktree of its tag with
+  `mise run //deploy:checkout -- <app>-v<version> <directory>` and pass
+  `--checkout <directory>` (an absolute path). The shop's tasks also need
+  that environment's parent `CLOUDFLARE_API_TOKEN`, set from your own
+  secrets by running under `fnox exec` or `op run`: its `fnox.toml` declares
+  the token with `env = false`, and `FNOX_IF_MISSING=error` fails the task
+  without it.

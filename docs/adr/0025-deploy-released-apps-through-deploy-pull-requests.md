@@ -88,7 +88,7 @@ to `main`, or through pull requests that change a pinned version.
   deployed. It opens the Deploy pull request for the next environment in
   the Chain, and does nothing at the end of the Chain, when `main` has moved
   on since the deploy, or when the next environment is already at or ahead
-  of that version. Failure opens an issue naming the stage, Deployment,
+  of that version. Failure opens an issue naming the step, Deployment,
   version and run, and is fixed forward by a new pull request.
 - Rollback is reverting a Deploy pull request. A production rollback
   reverts production's own Deploy pull request; `promote` won't move
@@ -123,8 +123,9 @@ to `main`, or through pull requests that change a pinned version.
   deploys, with the branch policy from `environments.toml`, and
   `<app>-<environment>-preview` for previews and drift checks, with no
   protection rules and `deployment: false`, so GitHub's Deployments view
-  lists only real deploys. One local command,
-  `mise run //deploy:setup -- <environment> <app>`, creates both
+  lists only real deploys. A Pages app has only `<app>-<environment>`: its
+  preview runs in no environment. One local command,
+  `mise run //deploy:setup -- <environment> <app>`, creates them
   idempotently and runs the app's own `setup` task.
 - **Pulumi.** Stacks live in the Pulumi organisation `kerson` and are named
   after environments, qualified as `kerson/<environment>` so a local login
@@ -196,9 +197,10 @@ Pages itself.
   from `main` on every release, so this is accepted until it proves wrong.
 - Environment separation in Cloudflare is by convention and GitHub
   environment, not by account; see above.
-- Adding a Deployment needs the maintainer, once: OIDC on the Pulumi
-  organisation, `//deploy:setup` locally with the Global API Key, then
-  rotating that key.
+- Deploying needs the maintainer once, for the repository: the Pulumi OIDC
+  issuer on `kerson`, and auto-merge allowed. Each new Deployment needs the
+  maintainer to run `//deploy:setup` locally, and a Cloudflare app's needs
+  the Global API Key for it, rotated afterwards.
 
 ## Links
 

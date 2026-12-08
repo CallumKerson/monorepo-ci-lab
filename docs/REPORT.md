@@ -891,7 +891,7 @@ version through a Chain of environments
 ([ADR 25](adr/0025-deploy-released-apps-through-deploy-pull-requests.md)).
 The shop deploys to Cloudflare Workers with Pulumi, in `staging` then
 `production`; pages-site deploys to GitHub Pages, in `production` only. It
-was built as a 9-layer stack (#243 to #251, then this section's layer), each
+was built as a 9-layer stack (#243, #244, #246–#251, then this layer), each
 building and passing on its own.
 
 How it fits the pipeline:
@@ -921,12 +921,13 @@ The scenarios that prove the shortcuts (one run each, warm caches):
 | --- | ------------------------------------------ | ----------------------------------- | --------- | -------- | ------ |
 | 27  | staging's shop pin (a Deploy pull request) | `custom:environments`               | exact     | caught   | 1.2 s  |
 | 28  | shop's `infra` component                   | shop-infra, shop                    | exact     | caught   | 8.7 s  |
-| 29  | `libs/cloudflare-worker`                   | cloudflare-worker, shop-infra, shop | exact     | n/a      | 10.0 s |
+| 29  | `libs/cloudflare-worker`                   | cloudflare-worker, shop-infra, shop | exact     | caught   | 10.0 s |
 
 Scenario 27's mutation pins a version with no release tag, which the
 environments check fails. Scenario 28's binds the web Worker to itself
 instead of its environment's API, which the shop's infra tests (Pulumi's
-mock runtime) fail.
+mock runtime) fail. Scenario 29's makes every Worker version drop the
+bindings it is given, which those tests fail too.
 
 What had to be worked out:
 
