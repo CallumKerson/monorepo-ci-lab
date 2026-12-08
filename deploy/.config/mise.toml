@@ -10,6 +10,26 @@ PYTHONPATH = "{{ config_root }}:{{ config_root }}/../release"
 description = "Fail, naming each problem, if environments/ isn't valid"
 run = "uv run --no-project deploy.py check"
 
+[tasks.open]
+description = "Open a Deploy pull request for an app's release, to its first environment (needs GH_TOKEN)"
+run = "uv run --no-project deploy.py open"
+
+[tasks.promote]
+description = "Open a Deploy pull request for the next environment in an app's Chain (needs GH_TOKEN)"
+run = "uv run --no-project deploy.py promote"
+
+[tasks.changed]
+description = "List the Deployments whose pin changed between two commits, as JSON"
+run = "uv run --no-project deploy.py changed"
+
+[tasks.list]
+description = "List every Deployment, or those whose app has a task, as JSON"
+run = "uv run --no-project deploy.py list"
+
+[tasks.run]
+description = "Run an app's task for an environment, exporting the secrets in DEPLOY_SECRETS"
+run = "uv run --no-project deploy.py run"
+
 [tasks.test]
 description = "Tests for deploy.py, against throwaway repositories"
 run = "uv run --no-project --with pytest==9.2.0 pytest -q --junit-xml=reports/pytest.junit.xml tests"
