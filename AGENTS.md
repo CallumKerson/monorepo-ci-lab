@@ -15,8 +15,8 @@ changing it.
   program. Apps share code only through `libs/`; hk's
   `project_boundaries` step fails an app-to-app dependency.
 - Every top-level directory in `apps/` is an app with its own release
-  (ADR 23). Until #208 lands, also list a new app in
-  `release/packages.toml`.
+  (ADR 23), so code that shouldn't be released doesn't go there. `infra/`
+  isn't released until #217 decides how it should be.
 - A language's tools go in `toolsets/<language>.toml`, tools only hk runs
   in `.config/mise/conf.d/lint.toml`, and linter configs in `.config/`.
 - Workflow steps stay one call each: logic goes in `.github/scripts`, a

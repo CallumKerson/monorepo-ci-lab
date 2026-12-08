@@ -189,8 +189,9 @@ libraries in `libs/` like any other project. The group adds:
 
 ## Releases
 
-Each app (and `infra/pulumi-py`) has its own release pull request, as with
-release-please's separate pull requests, from
+Every top-level directory in `apps/` is an app, named after its directory,
+and has its own release pull request, as with release-please's separate pull
+requests, from
 `.github/workflows/release.yaml` and `release/release.py`. Release an app by
 merging its pull request, whenever suits it: the others wait.
 
@@ -208,6 +209,9 @@ merging its pull request, whenever suits it: the others wait.
   `version.workspace`), or `package.json`'s `version`. The release pull
   request also updates the app's entry in `uv.lock` or `Cargo.lock`. An app
   with no manifest (Go modules, app groups) records it in `.release-version`.
+  That file is an app group's version, and its release pull request writes
+  the same version into every component's manifest (so each needs its own
+  version field, as `apps/shop/api` has).
   Only a version a merged release pull request set is released, matched by
   its title, so a manifest's version before the first release isn't one.
 - `feat`, `fix`, `perf` and `revert` commits release an app; other types
@@ -216,8 +220,13 @@ merging its pull request, whenever suits it: the others wait.
   [Keep `--affected` correct](#keep---affected-correct) also decide releases:
   a fix in `libs/ts-core` updates the release pull request of every app that
   uses it.
-- To release a new app, add it to `release/packages.toml`. Its libraries need
-  no entry.
+- A new directory in `apps/` is released as soon as it has releasable
+  commits; there is no list to add it to, and no opt-out. An app group is one
+  app, released as a whole, and its components aren't released on their own.
+  Nothing outside `apps/` is released: `infra/pulumi-py` stopped at
+  `pulumi-py-v0.2.0` until
+  [#217](https://github.com/CallumKerson/monorepo-ci-lab/issues/217) decides
+  how `infra/` is released.
 - To attach build artefacts to an app's releases, give it a task that writes
   them to its `dist/` directory, which is gitignored. When the release
   workflow publishes a release, its `assets` job checks out the release's

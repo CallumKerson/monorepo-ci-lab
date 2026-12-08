@@ -76,4 +76,4 @@ Pull requests, issues and report sections behind the decision.
 | [20](0020-run-codeql-for-affected-languages.md) | Run CodeQL only for the languages a change affects | Accepted |
 | [21](0021-libraries-are-shared-apps-are-not.md) | Libraries are shared, apps are not | Accepted |
 | [22](0022-sign-cli-releases-with-packslip.md) | Sign CLI releases with packslip, so mise can install them | Accepted |
-| [23](0023-every-top-level-directory-in-apps-is-an-app.md) | Every top-level directory in `apps/` is an app | Accepted, not yet implemented |
+| [23](0023-every-top-level-directory-in-apps-is-an-app.md) | Every top-level directory in `apps/` is an app | Accepted |
