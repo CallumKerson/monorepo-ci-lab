@@ -43,6 +43,10 @@ the pull request and the release workflow refreshes it.
 GH_TOKEN, for the repository in GITHUB_REPOSITORY (`owner/name`, as Actions
 sets it). `prepare` links the release from the changelog with it too, or with
 the `origin` remote's repository when it isn't set.
+
+`publish` and `plan` also write their JSON to $GITHUB_OUTPUT when it is set,
+as `published` and `releases`, so each workflow step is one call that fails
+when the script does.
 """
 
 import json
@@ -71,6 +75,15 @@ def run(*args: str, env: Mapping[str, str] | None = None) -> str:
     return subprocess.run(
         args, check=True, capture_output=True, text=True, env={**os.environ, **(env or {})}
     ).stdout
+
+
+def emit(key: str, value: Any) -> None:
+    """Print `value` as JSON, and write it to $GITHUB_OUTPUT as `key` when set."""
+    text = json.dumps(value)
+    print(text)
+    if out := os.environ.get("GITHUB_OUTPUT"):
+        with open(out, "a") as f:
+            f.write(f"{key}={text}\n")
 
 
 def github(path: str, body: Mapping[str, Any] | None = None) -> Any:
@@ -458,7 +471,7 @@ def main() -> None:
             with_task(packages, created, tasks, task) for task in ("build", "binary", "pages")
         )
         # Both kinds of build attach what they leave in dist/ to the release.
-        print(json.dumps({"assets": build + binary, "binary": binary, "pages": pages}))
+        emit("published", {"assets": build + binary, "binary": binary, "pages": pages})
     elif command == "plan" and args in ([], ["--skip-queued"]):
         # A release pull request in the merge queue is left alone: pushing to
         # its branch would take it out of the queue. Changes after it go into
@@ -466,7 +479,7 @@ def main() -> None:
         queued = queued_branches() if args else set()
         roots = package_roots(project_graph(), packages)
         pending = {n: roots[n] for n in roots if f"release/{n}" not in queued}
-        print(json.dumps([{"package": n, "version": v} for n, v in plan(pending).items()]))
+        emit("releases", [{"package": n, "version": v} for n, v in plan(pending).items()])
     elif command == "prepare" and len(args) == 1 and args[0] in packages:
         name = args[0]
         roots = package_roots(project_graph(), {name: packages[name]})[name]

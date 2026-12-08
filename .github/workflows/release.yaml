@@ -116,12 +116,12 @@ jobs:
         id: publish
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
-        run: echo "published=$(mise run -q //release:publish)" >> "$GITHUB_OUTPUT"
+        run: mise run -q //release:publish
       - name: List packages with changes to release
         id: plan
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
-        run: echo "releases=$(mise run -q //release:plan --skip-queued)" >> "$GITHUB_OUTPUT"
+        run: mise run -q //release:plan --skip-queued
 
   pull-request:
     needs: plan
