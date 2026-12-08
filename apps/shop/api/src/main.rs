@@ -1,14 +1,13 @@
-mod catalogue;
-mod routes;
+//! The shop API as a CLI: `shop-api [products | product <sku> | stats | routes]`.
 
-use serde_json::json;
+use serde_json::{Value, json};
+use shop_api::{handle, routes};
 
-fn respond(route: &str, arg: Option<&str>) -> Option<serde_json::Value> {
-    let products = catalogue::catalogue();
+fn respond(route: &str, arg: Option<&str>) -> Option<Value> {
     match route {
-        "products" => Some(json!(products)),
-        "product" => catalogue::find(&products, arg?).map(|p| json!(p)),
-        "stats" => Some(json!(catalogue::price_stats(&products))),
+        "products" => handle("GET", "/products"),
+        "product" => handle("GET", &format!("/products/{}", arg?)),
+        "stats" => handle("GET", "/stats"),
         "routes" => Some(json!(routes::ROUTES)),
         _ => None,
     }
@@ -33,6 +32,7 @@ mod tests {
     #[test]
     fn unknown_routes_are_not_found() {
         assert!(respond("basket", None).is_none());
+        assert!(respond("product", None).is_none());
         assert!(respond("product", Some("NOPE")).is_none());
     }
 

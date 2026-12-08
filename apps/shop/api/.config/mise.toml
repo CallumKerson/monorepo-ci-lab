@@ -8,3 +8,17 @@ extends = "rs:lint"
 
 [tasks.test]
 extends = "rs:test"
+
+# The API Worker's bundle, for the shop's `build` (../.config/mise.toml):
+# worker-build compiles the library for wasm32 and writes its main module,
+# index.js, and the Wasm module it imports to build/, which it gitignores.
+# Not cached, like the root's release builds.
+[tasks.build]
+description = "Build the API Worker bundle into dist/"
+tools = { "cargo:worker-build" = "0.9.0" }
+run = """
+rustup target add wasm32-unknown-unknown
+rm -rf build dist
+worker-build --release
+mkdir dist && cp build/index.js build/index_bg.wasm dist/
+"""
