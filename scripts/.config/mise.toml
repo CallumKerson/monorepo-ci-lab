@@ -17,16 +17,15 @@ description = "Run the PR pipeline against each scenario (see scenarios.py; .git
 run = "uv run --no-project scenarios.py"
 
 [tasks.test-planner]
-description = "Unit tests for CI's scripts: the planner and sarif.py"
+description = "Unit tests for CI's planner"
 dir = "{{ config_root }}/../.github/scripts"
 run = "uv run --no-project --with pytest==9.2.0 pytest -q tests"
 env = { PYTHONPATH = "." }
 
 # --- Security audits, uploaded to code scanning by .github/workflows/audit.yaml
-# Each task writes one SARIF file, findings or not. Dependencies and tools run
-# one step each of hk's audit hook (.config/hk.pkl), so each keeps its own
-# code scanning category; workflows go through .github/scripts/sarif.py. The
-# scanners are lazy tools in .config/mise/conf.d/lint.toml.
+# Each task writes one SARIF file, findings or not, by running one step of
+# hk's audit hook (.config/hk.pkl), so each keeps its own code scanning
+# category. The scanners are lazy tools in .config/mise/conf.d/lint.toml.
 #
 # The hk steps set `allow_failure`, as their scanners exit 1 on findings. A
 # scanner that fails without printing SARIF makes hk fail and write no
@@ -55,11 +54,11 @@ cache = { enabled = true }
 [tasks.audit-actions]
 description = "Check the workflows with jactionlint, online checks included (needs GITHUB_TOKEN)"
 dir = "{{ config_root }}/.."
-# The default profile, which hk already enforces, plus the checks that query
-# GitHub: known-vulnerable actions, impostor commits, lock drift and so on.
-# strict: fail rather than skip a lookup, so a rate limit cannot hide one.
-run = "uv run --no-project .github/scripts/sarif.py reports/audit/actions.sarif -- jactionlint --format sarif --online=strict --online-token-env=GITHUB_TOKEN"
-sources = [".github/workflows/**", ".github/actions/**", ".github/scripts/sarif.py"]
+run = """
+mkdir -p reports/audit
+hk run audit --all --no-fail-fast --step jactionlint_online --sarif reports/audit/actions.sarif
+"""
+sources = [".github/workflows/**", ".github/actions/**", ".config/hk.pkl"]
 outputs = ["reports/audit/actions.sarif"]
 cache = { enabled = true }
 

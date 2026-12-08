@@ -169,6 +169,30 @@ local audits = new Mapping<String, Step> {
   ["osv_scanner"] = (Builtins.osv_scanner) {
     allow_failure = true
   }
+  // The workflows, with the checks that query GitHub on top of the default
+  // profile hk's jactionlint step already enforces: known-vulnerable actions,
+  // impostor commits, lock drift and so on. strict: fail rather than skip a
+  // lookup, so a rate limit cannot hide one. Needs GITHUB_TOKEN. jactionlint
+  // finds the workflows itself, so it takes no file arguments.
+  ["jactionlint_online"] {
+    glob = List(".github/workflows/**", ".github/actions/**")
+    check = new CommandSpec {
+      command = new Command {
+        argv =
+          List(
+            "jactionlint",
+            "--format",
+            "sarif",
+            "--online=strict",
+            "--online-token-env=GITHUB_TOKEN",
+          )
+      }
+      effect = "read"
+    }
+    diagnostic_format = "sarif"
+    // jactionlint exits 1 on findings, as the scanners above do.
+    allow_failure = true
+  }
 }
 
 hooks {

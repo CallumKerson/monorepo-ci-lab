@@ -11,7 +11,8 @@
 # - dependencies: osv-scanner on every lockfile and go.mod, through hk's
 #   osv_scanner step. Findings sit at line 1 of their lockfile.
 # - actions: jactionlint's online checks of the workflows (known-vulnerable
-#   actions, impostor commits and the like) on top of the default profile.
+#   actions, impostor commits and the like) on top of the default profile,
+#   through hk's jactionlint_online step.
 # - tools: mise audit of every project's tools, through hk's mise_audit step.
 #
 # Findings never fail a job: advisories appear without any code changing, so

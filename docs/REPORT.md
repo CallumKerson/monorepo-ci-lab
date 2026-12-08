@@ -723,7 +723,7 @@ project, so `mise run //scripts:audit-<name>` runs one locally and writes
 | Category     | Scanner                                          | Reads                              |
 | ------------ | ------------------------------------------------ | ---------------------------------- |
 | dependencies | `osv-scanner scan source --format sarif`, through hk | every lockfile and `go.mod`    |
-| actions      | `jactionlint --format sarif --online=strict`     | the workflows and actions          |
+| actions      | `jactionlint --format sarif --online=strict`, through hk | the workflows and actions  |
 | tools        | `mise audit --monorepo --format sarif`, through hk | every project's mise toolset     |
 
 What had to be worked out:
@@ -741,7 +741,7 @@ What had to be worked out:
 - **Dependency findings are at line 1 of their lockfile.** osv-scanner
   reports a vulnerable package against its lockfile with no line, so code
   scanning puts each finding at line 1 and doesn't comment on a pull
-  request's diff. Until hk 2.16.0, `.github/scripts/sarif.py` found the line
+  request's diff. Until hk 2.16.0, a script (`.github/scripts/sarif.py`) found the line
   that pins the vulnerable version (`lodash@4.17.20:`, `version = "2.25.0"`
   under its `name`, or `require golang.org/x/text v0.3.0`). On #155, which
   planted lodash 4.17.15 and requests 2.19.0, all 43 findings landed on their
@@ -761,8 +761,9 @@ What had to be worked out:
   change, so failing would block unrelated pull requests. Code scanning
   reports new alerts on a pull request through its own check and comments,
   and the jobs are not part of `ci-ok`. Each task writes its report and
-  succeeds whatever it finds (hk's `allow_failure`, or `sarif.py` for
-  jactionlint), and fails only when its scanner does.
+  succeeds whatever it finds (`allow_failure` on its hk step), and fails
+  only when its scanner does: hk writes no report and fails when a SARIF
+  step fails without printing one (jdx/hk#2006).
 - **Pull requests scan only what they change.** Each task is cached on the
   files its scanner reads (its `sources`). Main and the daily run always scan
   (`--task-cache write-only`) and main saves the report; a pull request runs
