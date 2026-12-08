@@ -1,0 +1,134 @@
+# Glossary
+
+The terms the docs, scripts and ADRs use, and the words to avoid for them.
+
+## The repository
+
+**Project**:
+A directory mise treats as one unit, with its own `.config/mise.toml` or a
+`custom:` declaration in the root config. It has an ID such as
+`uv:py-cli` or `node:@mono/ts-core`, and every project from a workspace
+manifest has a `test` task.
+_Avoid_: package (except for a language's own packages), module, workspace
+
+**Library**:
+A project in `libs/`, shared by any number of other projects and never
+released on its own.
+_Avoid_: lib (in prose), shared app
+
+**App**:
+A top-level directory in `apps/`, released on its own. No project depends
+on an app, except within its own app group.
+_Avoid_: service, package, binary
+
+**App group**:
+An app made of several projects, its components, one level down in its
+directory, possibly in different languages. Declared as a `custom:`
+project that depends on its components, and tested in one CI job.
+`apps/shop` is one.
+_Avoid_: multi-module app, sub-app, workspace
+
+**Component**:
+A project inside an app group.
+
+**Toolset**:
+A language's tool versions, in `toolsets/<language>.toml`, which each of
+that language's projects includes.
+_Avoid_: toolchain (for the file)
+
+**Lint-only tools**:
+The tools only hk runs, in `.config/mise/conf.d/lint.toml`. Bumping one
+selects no projects.
+
+**Task template**:
+A shared task in the root `.config/mise.toml` (`py:test`, `rs:lint`) that
+projects extend.
+
+## Selection
+
+**Project graph**:
+The projects and the edges between them, as mise builds it from the
+workspace manifests and the root config (`mise tasks graph`).
+
+**Edge**:
+A dependency of one project on another in the project graph.
+A **declared edge** is one added with `depends_add` because no manifest
+shows it.
+
+**Affected**:
+Selected by `mise run --affected`: a project with a changed file, or one
+that depends on such a project, transitively.
+_Avoid_: changed (for dependents), impacted
+
+**Selection**:
+The set of projects a change makes affected, or the act of choosing it.
+
+**Tier 1**:
+The file-local checks hk's `ci` hook runs on the changed files
+(`mise run lint`). Also called tier-1 lint.
+
+**Tier 2**:
+The project-level checks: each affected project's `test` task, with its
+type checks and lint.
+
+**Plan**:
+The CI job that runs the planner (`.github/scripts/ci_plan.py`), which
+turns the affected `test` tasks into one matrix entry per project.
+
+**Full run**:
+A run that selects every project: pushes to `main`, the weekly refresh,
+or a change to a file outside every project.
+
+**`ci-ok`**:
+The CI job that is the only required check. It fails unless every job
+the plan needs succeeded.
+
+**Scenario**:
+A test of the pipeline in `scripts/scenarios.py`: a harmless change that
+must select exactly the expected projects and pass, and a mutation that
+must fail.
+
+**Mutation**:
+A scenario's breaking change, which only the selected projects' checks
+can catch.
+
+## Caches
+
+**Task cache**:
+mise's cache of task results, keyed on each task's sources, config, tools
+and dependencies. Written only on `main`.
+_Avoid_: build cache
+
+**Build cache**:
+A compiler's own state between runs: cargo's `target/`, Go's `GOCACHE`.
+
+**Weekly refresh**:
+The scheduled full run on `main` that keeps every current task cache
+entry in use, so pruning doesn't remove it.
+
+## Releases
+
+**Release**:
+A version of an app, published as a GitHub release tagged
+`<app>-v<version>`, from a merged release pull request.
+_Avoid_: tag, version (for the published thing)
+
+**Release pull request**:
+The pull request `chore(release): <app> v<version>`, on branch
+`release/<app>`, that proposes an app's next version and changelog.
+Merging it makes the release.
+
+**Release version file**:
+`.release-version`, which records the version of an app that has no
+manifest version field: Go apps and app groups.
+
+**Binary**:
+A CLI app's cross-compiled executables, built by its `binary` task and
+signed with packslip so mise can install them.
+
+## Security
+
+**Audit**:
+A scan of dependencies, workflows or mise tools, run through hk's `audit`
+hook and reported to code scanning. Findings never fail CI.
+_Avoid_: lint (for audits)
