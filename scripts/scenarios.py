@@ -816,6 +816,10 @@ def prepare_origin(work: Path) -> Path:
     if origin.exists():
         shutil.rmtree(origin)
     git(work, "clone", "--quiet", "--no-local", str(REPO), str(origin))
+    # Scenario commits would start git's background maintenance, which writes
+    # commit-graph lock files while a checkout clones the object directory.
+    git(origin, "config", "maintenance.auto", "false")
+    git(origin, "config", "gc.auto", "0")
     # Test the commit this script runs from, whatever branch it is on: the
     # scenarios' "main" is that commit.
     git(origin, "checkout", "--quiet", "-B", "main", git(REPO, "rev-parse", "HEAD"))
