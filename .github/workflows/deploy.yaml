@@ -13,10 +13,11 @@
 #   failure opens an issue.
 #
 # Daily, or when run by hand:
-# - drift-plan: every Deployment whose app has a `drift` task.
-# - drift: per Deployment, in its <app>-<environment>-preview environment
-#   with no deployment, run the app's `drift` task at the pinned release; when
-#   it fails, open an issue, or comment on the open one.
+# - drift-plan: every Deployment whose app has a `drift` task on main.
+# - drift: per Deployment, drift-one.yaml runs the app's `drift` task at the
+#   pinned release, in its <app>-<environment>-preview environment with no
+#   deployment, passing when that release has no `drift` task yet; when the
+#   job fails, it opens an issue, or comments on the open one.
 #
 # The workflows name no app, platform or credential: each app's tasks bring
 # their own, from the job's GitHub environment's secrets (DEPLOY_SECRETS)
@@ -99,6 +100,7 @@ jobs:
       version: ${{ matrix.version }}
       tag: ${{ matrix.tag }}
       kind: ${{ matrix.kind }}
+      root: ${{ matrix.root }}
     secrets: inherit
 
   drift-plan:
@@ -126,55 +128,21 @@ jobs:
     needs: drift-plan
     if: needs.drift-plan.outputs.deployments != '[]'
     name: drift ${{ matrix.app }} ${{ matrix.environment }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # What drift-one.yaml's jobs need between them.
     permissions:
       contents: read
       id-token: write # the app's tasks may log in with the job's OIDC token
       issues: write # report drift
-    environment:
-      name: ${{ matrix.app }}-${{ matrix.environment }}-preview
-      deployment: false
-    concurrency:
-      group: deploy-${{ matrix.app }}-${{ matrix.environment }}
-      cancel-in-progress: false
-      queue: max
     strategy:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.drift-plan.outputs.deployments) }}
-    steps:
-      # What the Deployment runs: the pinned release, with main's
-      # environments/ (at the tag, it's as it was at release).
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: refs/tags/${{ matrix.tag }}
-      - name: Fetch main
-        env:
-          COMMIT: ${{ github.sha }}
-        run: git fetch --quiet --no-tags --depth 1 origin "$COMMIT"
-      - name: Use its environments/
-        run: git checkout FETCH_HEAD -- environments
-      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
-        with:
-          version: ${{ env.MISE_VERSION }}
-          monorepo: false # `mise run` installs the app's tools
-          cache: false # the job holds the environment's secrets
-      - name: Check for drift
-        id: drift
-        env:
-          APP: ${{ matrix.app }}
-          ENVIRONMENT: ${{ matrix.environment }}
-          # The environment's secrets, for deploy.py run to hand the task.
-          # jactionlint ignore=overprovisioned-secrets
-          DEPLOY_SECRETS: ${{ toJSON(secrets) }}
-          GITHUB_TOKEN: ${{ github.token }}
-        run: mise run -q //deploy:run "$APP" "$ENVIRONMENT" drift
-      - name: Open an issue
-        if: failure() && steps.drift.outcome == 'failure'
-        env:
-          APP: ${{ matrix.app }}
-          ENVIRONMENT: ${{ matrix.environment }}
-          VERSION: ${{ matrix.version }}
-          GH_TOKEN: ${{ github.token }}
-        run: mise run -q //deploy:issue drift "$APP" "$ENVIRONMENT" "$VERSION"
+    # secrets: inherit, as for deploy above.
+    # jactionlint ignore=secrets-inherit
+    uses: ./.github/workflows/drift-one.yaml
+    with:
+      app: ${{ matrix.app }}
+      environment: ${{ matrix.environment }}
+      version: ${{ matrix.version }}
+      tag: ${{ matrix.tag }}
+    secrets: inherit

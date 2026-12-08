@@ -47,9 +47,12 @@ on:
         options: ["on", "off"]
         default: "on"
 
+# A pull request's new push cancels its older run, except on a Deploy pull
+# request (branch deploy/...), whose run may be part-way through a Pulumi
+# preview: cancelling that can leave the stack locked. Its runs queue instead.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && !startsWith(github.head_ref, 'deploy/') }}
 
 permissions:
   contents: read

@@ -1,0 +1,107 @@
+# Checks one Deployment for drift: deploy.yaml calls this daily once per
+# Deployment whose app has a `drift` task, with the entry deploy.py's `list`
+# gave it. A workflow of its own so each Deployment's report depends on its
+# own check alone, as in deploy-one.yaml.
+#
+# - drift: in the Deployment's <app>-<environment>-preview environment with
+#   no deployment, run the app's `drift` task at the pinned release, from a
+#   worktree of its tag, with the deploy tooling and the Deployment's config
+#   from main (as deploy-one.yaml's deploy job does). A release from before
+#   the app had a `drift` task passes, checking nothing.
+# - report: when the drift job fails, at any step, open an issue, or comment
+#   on the open one. A job of its own, so the job that runs the app's task
+#   can't write issues.
+name: Drift one
+
+on:
+  workflow_call:
+    inputs:
+      app:
+        type: string
+        required: true
+      environment:
+        type: string
+        required: true
+      version:
+        type: string
+        required: true
+      tag:
+        description: The release tag of `version`
+        type: string
+        required: true
+
+permissions: {}
+
+env:
+  # renovate: datasource=github-releases depName=jdx/mise extractVersion=^v(?<version>.+)$
+  MISE_VERSION: "2026.12.3"
+  CLICOLOR_FORCE: "1"
+
+jobs:
+  drift:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read # the release, for the app's tasks
+      id-token: write # the app's tasks may log in with the job's OIDC token
+    environment:
+      name: ${{ inputs.app }}-${{ inputs.environment }}-preview
+      deployment: false
+    # One job at a time per Deployment, across previews, deploys and drift
+    # checks. Each waits its turn.
+    concurrency:
+      group: deploy-${{ inputs.app }}-${{ inputs.environment }}
+      cancel-in-progress: false
+      queue: max
+    steps:
+      # The deploy tooling and the Deployment's pin and config, from main.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # the app's tasks run in this job
+      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        with:
+          version: ${{ env.MISE_VERSION }}
+          monorepo: false # `mise run` installs the app's tools
+          cache: false # the job holds the environment's secrets
+      # The app's tasks and program as released, never main's.
+      - name: Check out the release
+        env:
+          TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ github.token }} # to fetch the tag, kept out of the clone
+        run: mise run -q //deploy:checkout "$TAG" "$RUNNER_TEMP/release"
+      - name: Check for drift
+        env:
+          APP: ${{ inputs.app }}
+          ENVIRONMENT: ${{ inputs.environment }}
+          # The environment's secrets, for deploy.py run to hand the task.
+          # jactionlint ignore=overprovisioned-secrets
+          DEPLOY_SECRETS: ${{ toJSON(secrets) }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: >-
+          mise run -q //deploy:run "$APP" "$ENVIRONMENT" drift --if-present
+          --checkout "$RUNNER_TEMP/release"
+
+  report:
+    needs: drift
+    if: failure()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        with:
+          version: ${{ env.MISE_VERSION }}
+          monorepo: false
+          cache_key_prefix: mise-v6-deploy
+      - name: Open an issue
+        env:
+          APP: ${{ inputs.app }}
+          ENVIRONMENT: ${{ inputs.environment }}
+          VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: mise run -q //deploy:issue drift "$APP" "$ENVIRONMENT" "$VERSION"
