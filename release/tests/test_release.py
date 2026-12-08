@@ -463,15 +463,15 @@ def test_a_release_tagged_before_tags_took_a_v_is_not_published_again(
 def test_with_task_is_the_created_releases_whose_package_has_the_task() -> None:
     app = {"package": "app", "version": "0.2.0", "tag": "app-v0.2.0"}
     other = {"package": "other", "version": "0.1.0", "tag": "other-v0.1.0"}
-    tasks = {"//apps/app:test", "//apps/app:binary", "//apps/other:pages"}
+    tasks = {"//apps/app:test", "//apps/app:binary", "//apps/other:build"}
 
     assert release.with_task(PACKAGES, [app, other], tasks, "binary") == [
         {**app, "root": "apps/app", "task": "binary"}
     ]
-    assert release.with_task(PACKAGES, [app, other], tasks, "pages") == [
-        {**other, "root": "apps/other", "task": "pages"}
+    assert release.with_task(PACKAGES, [app, other], tasks, "build") == [
+        {**other, "root": "apps/other", "task": "build"}
     ]
-    assert release.with_task(PACKAGES, [app, other], tasks, "build") == []
+    assert release.with_task(PACKAGES, [app, other], tasks, "deploy") == []
     assert release.with_task(PACKAGES, [], tasks, "build") == []
 
 

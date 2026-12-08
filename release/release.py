@@ -7,9 +7,9 @@
                                      the notes
     release.py publish               create a GitHub release for each merged
                                      release that has none; print the new ones
-                                     with a build, binary or pages task, as
-                                     JSON: "assets" (build and binary),
-                                     "binary" and "pages"
+                                     to build or deploy, as JSON: "assets"
+                                     (build and binary), "binary" and
+                                     "deployable"
     release.py check BASE            fail if a release since BASE missed changes
 
 Every top-level directory in apps/ with files in git is an app, named after
@@ -52,8 +52,7 @@ the `origin` remote's repository when it isn't set.
 `publish` and `plan` also write their JSON to $GITHUB_OUTPUT when it is set,
 as `published` and `releases`, so each workflow step is one call that fails
 when the script does. `published` lists the new releases to build (`assets`,
-`binary`), deploy straight to GitHub Pages (`pages`), and offer to the deploy
-tooling (`deployable`).
+`binary`) and offer to the deploy tooling (`deployable`).
 """
 
 import json
@@ -410,8 +409,7 @@ def with_task(
     The release workflow runs the task at each one's tag: `build` leaves
     artefacts in the package's dist/ to attach to the release, `binary`
     leaves an executable there on each platform the workflow builds for, to
-    attach and sign with packslip, and `pages` leaves the GitHub Pages site
-    there to deploy.
+    attach and sign with packslip.
     """
     return [
         {**r, "root": packages[r["package"]], "task": task}
@@ -525,16 +523,13 @@ def main() -> None:
     if command == "publish" and not args:
         created = publish(packages)
         tasks = task_names() if created else set()
-        build, binary, pages = (
-            with_task(packages, created, tasks, task) for task in ("build", "binary", "pages")
-        )
+        build, binary = (with_task(packages, created, tasks, task) for task in ("build", "binary"))
         # Both kinds of build attach what they leave in dist/ to the release.
         emit(
             "published",
             {
                 "assets": build + binary,
                 "binary": binary,
-                "pages": pages,
                 "deployable": deployable(packages, created, tasks),
             },
         )
