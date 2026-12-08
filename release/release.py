@@ -215,6 +215,8 @@ def cliff(name: str, roots: list[str], *args: str, heading: str = "") -> str:
             # A package's first version must match its tag pattern too.
             "GIT_CLIFF__BUMP__INITIAL_TAG": tag(name, "0.1.0"),
             "RELEASE_HEADING": heading,
+            # Its own scope is left out of its changelog (see cliff.toml).
+            "RELEASE_PACKAGE": name,
         },
     )
 
