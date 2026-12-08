@@ -17,9 +17,7 @@ config_roots = ["libs/*", "apps/*", "apps/shop/[!.]*", "infra/*", "scripts", "re
 # linters only hk runs: CI's test jobs disable those tools, and
 # `mise run lint --base` checks every file when any of these change.
 affected_ignore = [
-  "README.md",
-  "AGENTS.md",
-  "GLOSSARY.md",
+  "/*.md",  # root Markdown only: a leading / anchors it, `*.md` matches at any depth
   "LICENSE",
   "docs/**",
   ".github/renovate.json",
