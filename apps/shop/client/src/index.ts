@@ -11,7 +11,10 @@ export interface Product {
   pence: number;
 }
 
-/** The API's base URL, as SHOP_API_URL in the shop's group config gives it. */
+/**
+ * The API's base URL, as SHOP_API_URL in the shop's group config gives it,
+ * for the CLI and the scenarios. The web app calls the API on its own origin.
+ */
 export function apiBase(value: string | undefined): string {
   if (value === undefined || !/^https?:\/\/[^/]+/.test(value)) {
     throw new Error(`not an http(s) URL: ${value}`);

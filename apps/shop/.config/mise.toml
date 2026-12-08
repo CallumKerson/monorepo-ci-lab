@@ -12,6 +12,9 @@
 # Node; put settings the whole app shares here.
 
 [env]
+# The API's URL for the CLI and the scenarios (scripts/scenarios.py checks
+# that the client's tests see it). The web app calls the API on its own
+# origin, at /api, so doesn't use it.
 SHOP_API_URL = "http://localhost:8080"
 
 [tasks.test]

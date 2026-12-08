@@ -17,8 +17,7 @@ export function ProductList(products: readonly Product[]): HTMLUListElement {
 
 export async function loadProducts(
   fetcher: (url: string) => Promise<{ json(): Promise<unknown> }> = fetch,
-  base: string = API_BASE,
 ): Promise<HTMLUListElement> {
-  const response = await fetcher(urlFor(base, "GET /products"));
+  const response = await fetcher(urlFor(API_BASE, "GET /products"));
   return ProductList(parseProducts(await response.json()));
 }
