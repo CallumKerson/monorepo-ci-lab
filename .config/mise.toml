@@ -18,6 +18,8 @@ config_roots = ["libs/*", "apps/*", "apps/shop/[!.]*", "infra/*", "scripts", "re
 # `mise run lint --base` checks every file when any of these change.
 affected_ignore = [
   "README.md",
+  "AGENTS.md",
+  "GLOSSARY.md",
   "LICENSE",
   "docs/**",
   ".github/renovate.json",
