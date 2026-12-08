@@ -182,6 +182,23 @@ def test_prepare_with_nothing_to_release_writes_nothing(repo: dict[str, list[str
     assert git("status", "--porcelain") == ""
 
 
+def test_prepare_waits_for_a_merged_release_to_be_published(
+    repo: dict[str, list[str]],
+) -> None:
+    commit("apps/app/file", "feat: first feature")
+    prepare_on_branch(repo, "app")
+    # Merged after the plan, before the prepare: no tag yet.
+    squash_merge("app")
+    commit("apps/app/file", "fix: after the release")
+
+    assert release.prepare("app", repo["app"], PACKAGES["app"]) == ""
+    assert git("status", "--porcelain") == ""
+
+    tag_releases()  # the next run publishes it
+    assert "After the release" in release.prepare("app", repo["app"], PACKAGES["app"])
+    assert release.recorded_version(PACKAGES["app"]) == "0.1.1"
+
+
 def test_a_toolset_fix_releases_every_package_that_uses_it(repo: dict[str, list[str]]) -> None:
     commit("toolsets/python.toml", "fix(deps): patch python")
 
