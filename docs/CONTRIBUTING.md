@@ -51,7 +51,9 @@ Nothing else is needed for these.
   now selects every project that depends on it, and the dependent's
   `typecheck` task runs the upstream project's `typecheck` first (`^typecheck`),
   which also puts the upstream project's sources into the dependent's cache
-  key.
+  key. When the upstream project has no `typecheck` task, list the files the
+  dependent reads in its `sources` too, as the shop client does with
+  `../api/routes.json` in `apps/shop/client/.config/mise.toml`.
 
 ### Check your edge
 

@@ -135,9 +135,9 @@ branch other than the checked-out one checks the wrong commits, and a stale
 3. **test** runs one job per affected project, named after the project's
    directory. `mise run` installs the tools of every project whose tasks it
    runs: an app group's job gets every component's toolchain, because its
-   test runs its components' tests. A local action, `restore-caches`, restores the caches
-   for the ecosystems in the task's closure; `save-caches` saves them on
-   main.
+   test runs its components' tests. A local action, `restore-caches`,
+   restores the caches for the ecosystems in the task's closure;
+   `save-caches` saves them on main.
 4. **ci-ok** always runs and fails if any needed job failed or was cancelled.
    It is the only required check, so skipped jobs never block a merge. On
    main it first merges every job's task cache into one entry.
@@ -177,7 +177,7 @@ selection; that variant has since been removed.
 | 2   | py-common signature (breaks py-cli)      | py-common, py-cli, py-lambda (1)         | exact                  | caught                | **not caught**                 |
 | 3   | ts-core export (breaks web-ui, ts-cli)   | all TS projects, shop (1)                | exact                  | caught                | **not caught**                 |
 | 4   | ts-ui-kit prop (breaks web-ui)           | ts-ui-kit, its 3 web apps, shop          | exact                  | caught                | **not caught**                 |
-| 5   | ts-lambda handler                        | ts-lambda (1)                            | exact                  | caught                | **not caught**                 |
+| 5   | ts-lambda handler                        | ts-lambda (1)                            | exact                  | n/a (removed in #230) | n/a (removed in #230)          |
 | 6   | go-common signature (breaks go-cli)      | go-common, go-cli                        | exact                  | caught                | **not caught**                 |
 | 7   | rs-core signature (breaks rs-cli)        | rs-core, rs-cli                          | exact                  | caught                | **not caught**                 |
 | 8   | rs-tool failing test                     | rs-tool                                  | exact                  | caught                | caught                         |
@@ -194,7 +194,10 @@ selection; that variant has since been removed.
 1. When these were measured, the selection also held pulumi-py, a Pulumi
    program that packaged both Lambda apps through declared edges, and
    scenario 5's breaking mutation broke it. It was removed in #230, so
-   scenario 5 now checks only the harmless change.
+   scenario 5 now checks only the harmless change. The mutation counts in
+   the summary and under [Comparisons](#comparisons) are as measured, so
+   they include scenario 5's: `--affected` caught it and
+   `workspace_indicator` did not.
 2. mise narrows `pnpm-lock.yaml` changes by importer, but this change moved
    an entry in the shared `packages:` section that every TS project resolves
    through, so mise selected every TS project. That is the safe answer.
@@ -664,11 +667,15 @@ repository-wide. A bump should cost only the projects that use the tool.
 | Bump (scenario)            | Projects selected, before | After                         |
 | -------------------------- | ------------------------- | ----------------------------- |
 | tombi or hk (18)           | 22                        | 0; tier 1 checks every file   |
-| uv (19)                    | 22                        | 6: Python, `scripts`, `release` |
+| uv (19)                    | 22                        | 7: Python, `scripts`, `release` (1) |
 | golangci-lint (20)         | 22                        | 3: Go                         |
 | cargo-nextest              | 22                        | 7: Rust, and the shop app     |
-| pnpm                       | 22                        | 9: TypeScript                 |
+| pnpm                       | 22                        | 10: TypeScript, and pulumi-py (1) |
 | oxlint, root config (10)   | 22                        | 22                            |
+
+1. These counts, and the 22 projects, include pulumi-py, a Pulumi program
+   that packaged both Lambda apps, which was in the measured run. It was
+   removed in #230.
 
 What mise does, measured with the task cache:
 
