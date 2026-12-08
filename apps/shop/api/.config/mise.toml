@@ -1,10 +1,26 @@
 include = ["../../../../toolsets/rust.toml"]
 
+# The toolset's Rust plus the wasm32 target the Worker (src/worker.rs)
+# compiles for. mise replaces a tool's options rather than merging them, so
+# this repeats the toolset's: keep it in step with toolsets/rust.toml.
+[tools]
+rust = { version = "1.100.1", profile = "minimal", components = "clippy,rustfmt", targets = "wasm32-unknown-unknown" }
+
 [tasks.fmt]
 extends = "rs:fmt"
 
+# rs:lint builds for the host, where the library leaves out the Worker, so
+# lint-wasm checks the library as worker-build compiles it.
 [tasks.lint]
 extends = "rs:lint"
+depends = ["^lint", "lint-wasm"]
+
+[tasks.lint-wasm]
+description = "Lint the library, Worker included, for wasm32"
+run = "cargo clippy --lib --target wasm32-unknown-unknown --locked -- -D warnings"
+sources = ["src/**", "Cargo.toml", "@group:rs"]
+outputs = []
+cache = { enabled = true }
 
 [tasks.test]
 extends = "rs:test"
@@ -12,13 +28,16 @@ extends = "rs:test"
 # The API Worker's bundle, for the shop's `build` (../.config/mise.toml):
 # worker-build compiles the library for wasm32 and writes its main module,
 # index.js, and the Wasm module it imports to build/, which it gitignores.
-# Not cached, like the root's release builds.
+# Arguments after the crate's path go to `cargo build`. Not cached, like the
+# root's release builds.
 [tasks.build]
 description = "Build the API Worker bundle into dist/"
+# worker-build publishes no prebuilt binaries, so mise compiles it. It must
+# match the `worker` crate's version in the root Cargo.toml (Renovate groups
+# the two).
 tools = { "cargo:worker-build" = "0.9.0" }
 run = """
-rustup target add wasm32-unknown-unknown
 rm -rf build dist
-worker-build --release
+worker-build --release . --locked
 mkdir dist && cp build/index.js build/index_bg.wasm dist/
 """
