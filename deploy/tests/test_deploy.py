@@ -146,6 +146,39 @@ def test_a_version_with_no_release_tag_fails(
     ]
 
 
+def origin_with_tag(repo: Path, tmp_path: Path, tag: str) -> None:
+    """Give the repository an origin, a bare clone with `tag` added."""
+    origin = tmp_path / "origin.git"
+    git("clone", "-q", "--bare", str(repo), str(origin))
+    git("-C", str(origin), "tag", tag, "main")
+    git("remote", "add", "origin", str(origin))
+
+
+def test_local_tags_need_no_origin(
+    repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # Every pin's tag is local, so the check never reads the origin.
+    git("remote", "add", "origin", str(tmp_path / "nowhere.git"))
+
+    assert check(monkeypatch, capsys) == []
+
+
+def test_an_unreachable_origin_is_reported(
+    repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    git("remote", "add", "origin", str(tmp_path / "nowhere.git"))
+    deployment("staging", "shop", "1.2.0")
+
+    [line] = check(monkeypatch, capsys)
+    assert line.startswith("couldn't read origin's tags: fatal: ")
+
+
 def test_a_tag_only_the_origin_has_counts(
     repo: Path,
     tmp_path: Path,
@@ -153,13 +186,30 @@ def test_a_tag_only_the_origin_has_counts(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     # CI's test jobs check out one commit, without tags.
-    origin = tmp_path / "origin.git"
-    git("clone", "-q", "--bare", str(repo), str(origin))
-    git("-C", str(origin), "tag", "shop-v1.2.0", "main")
-    git("remote", "add", "origin", str(origin))
+    origin_with_tag(repo, tmp_path, "shop-v1.2.0")
     deployment("staging", "shop", "1.2.0")
 
     assert check(monkeypatch, capsys) == []
+
+
+def test_a_legacy_tag_only_the_origin_has_counts(
+    repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    origin_with_tag(repo, tmp_path, "shop-1.2.0")
+    deployment("staging", "shop", "1.2.0")
+
+    assert check(monkeypatch, capsys) == []
+
+
+def test_a_deployment_without_deployment_toml_fails(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    Path("environments/staging/shop/deployment.toml").unlink()
+
+    assert check(monkeypatch, capsys) == ["environments/staging/shop: deployment.toml is missing"]
 
 
 def test_a_deployment_without_a_version_fails(
@@ -185,6 +235,16 @@ def test_a_deployable_app_with_no_deployment_fails(
     ]
 
 
+def test_a_pages_app_with_no_deployment_passes_for_now(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # The site has a `pages` task and no Deployment: the release workflow
+    # deploys Pages apps until #238 moves them onto the deploy flow.
+    assert not Path("environments/staging/site").exists()
+
+    assert check(monkeypatch, capsys) == []
+
+
 def test_every_problem_is_reported(
     repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -195,3 +255,86 @@ def test_every_problem_is_reported(
         "environments/qa/shop: environment qa isn't in environments.toml's order",
         "environments/staging/shpo: shpo isn't an app",
     ]
+
+
+def test_an_unknown_command_fails(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr("sys.argv", ["deploy.py", "undeploy"])
+    with pytest.raises(SystemExit) as exit:
+        deploy.main()
+
+    assert exit.value.code == 2
+    assert "invalid choice: 'undeploy'" in capsys.readouterr().err
+
+
+def test_deployments_hold_their_settings(repo: Path) -> None:
+    write(
+        "environments/staging/shop/deployment.toml",
+        'version = "1.1.0"\nauto_merge = false\n',
+    )
+
+    assert deploy.deployments() == [
+        deploy.Deployment("shop", "production", {"version": "1.0.0"}),
+        deploy.Deployment("shop", "staging", {"version": "1.1.0", "auto_merge": False}),
+    ]
+
+
+def test_deployments_read_from_a_git_ref(repo: Path) -> None:
+    git("tag", "before")
+    deployment("staging", "shop", "1.2.0")
+    deployment("staging", "site", "2.0.0", stack=False)
+    commit_all("chore: bump the shop and add the site")
+    deployment("production", "shop", "1.1.0")  # not committed
+
+    assert deploy.deployments("before") == [
+        deploy.Deployment("shop", "production", {"version": "1.0.0"}),
+        deploy.Deployment("shop", "staging", {"version": "1.1.0"}),
+    ]
+    assert deploy.deployments("HEAD") == [
+        deploy.Deployment("shop", "production", {"version": "1.0.0"}),
+        deploy.Deployment("shop", "staging", {"version": "1.2.0"}),
+        deploy.Deployment("site", "staging", {"version": "2.0.0"}),
+    ]
+
+
+def test_auto_merge_takes_the_environment_default(repo: Path) -> None:
+    config = deploy.environments()
+    staging, production = (
+        deploy.Deployment("shop", environment, {"version": "1.0.0"})
+        for environment in ("staging", "production")
+    )
+
+    assert deploy.auto_merge(staging, config) is True
+    assert deploy.auto_merge(production, config) is False
+
+
+def test_a_deployment_can_override_auto_merge(repo: Path) -> None:
+    config = deploy.environments()
+    staging = deploy.Deployment("shop", "staging", {"version": "1.0.0", "auto_merge": False})
+    production = deploy.Deployment("shop", "production", {"version": "1.0.0", "auto_merge": True})
+
+    assert deploy.auto_merge(staging, config) is False
+    assert deploy.auto_merge(production, config) is True
+
+
+def test_a_deployment_describes_how_it_deploys(repo: Path) -> None:
+    apps = release.find_apps()
+    tags = {"shop-v1.1.0", "shop-1.0.0", "site-v2.0.0"}
+    shop = deploy.Deployment("shop", "production", {"version": "1.0.0"})
+    site = deploy.Deployment("site", "staging", {"version": "2.0.0"})
+
+    assert deploy.describe(shop, apps, TASKS, tags) == {
+        "app": "shop",
+        "environment": "production",
+        "version": "1.0.0",
+        "tag": "shop-1.0.0",
+        "kind": "pulumi",
+    }
+    assert deploy.describe(site, apps, TASKS, tags) == {
+        "app": "site",
+        "environment": "staging",
+        "version": "2.0.0",
+        "tag": "site-v2.0.0",
+        "kind": "pages",
+    }
