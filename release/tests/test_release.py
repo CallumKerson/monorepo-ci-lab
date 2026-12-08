@@ -484,3 +484,15 @@ def test_plan_writes_its_github_output(
     release.main()
 
     assert out.read_text() == 'releases=[{"package": "app", "version": "0.1.0"}]\n'
+
+
+def test_the_package_s_own_scope_is_left_out_of_its_changelog(
+    repo: dict[str, list[str]],
+) -> None:
+    commit("apps/app/file", "feat(app): own scope")
+    commit("apps/app/file", "fix(cli): other scope")
+
+    notes = release_and_merge(repo, "app")
+
+    assert "- Own scope (" in notes
+    assert "- **cli:** Other scope (" in notes
