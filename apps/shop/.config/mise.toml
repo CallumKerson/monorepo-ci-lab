@@ -1,9 +1,11 @@
 # The shop app: one app made of three projects, each with its own config.
 #
-# - api: the Rust backend, built on the repository-wide rs-core.
+# - api: the Rust backend, built on the repository-wide rs-core: a library
+#   with the API's logic, a CLI and a Cloudflare Worker.
 # - client: a TypeScript library only this app uses, tested against the API's
 #   routes.json contract.
-# - web: the TypeScript UI, built on client and the repository-wide ts-ui-kit.
+# - web: the TypeScript UI, built on client and the repository-wide ts-ui-kit,
+#   and the Cloudflare Worker that serves it.
 #
 # Each component inherits this file's [env] and [tools]. Keep language
 # toolchains in the components (toolsets/), so a Rust-only run doesn't install
@@ -16,3 +18,17 @@ SHOP_API_URL = "http://localhost:8080"
 description = "Test the whole shop app: every component's checks and tests"
 depends = ["//apps/shop/api:test", "//apps/shop/client:test", "//apps/shop/web:test"]
 run = "echo 'shop: every component passed'"
+
+# The release workflow attaches everything in dist/ to each shop release
+# (ADR 18): one archive per Cloudflare Worker, holding its main module,
+# index.js, the modules it imports and, for the web Worker, its static assets
+# in assets/. The web Worker serves the page and forwards /api/* to the API
+# Worker through a service binding, SHOP_API.
+[tasks.build]
+description = "Build the shop's Worker bundles into dist/, for releases"
+depends = ["//apps/shop/api:build", "//apps/shop/web:build"]
+run = """
+rm -rf dist && mkdir dist
+tar -czf dist/shop-api.tar.gz -C api/dist .
+tar -czf dist/shop-web.tar.gz -C web/dist .
+"""
