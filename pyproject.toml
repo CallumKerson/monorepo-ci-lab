@@ -26,4 +26,5 @@ members = [
   "apps/py-cli",
   "apps/py-lambda",
   "apps/py-agent",
+  "apps/shop/infra",
 ]

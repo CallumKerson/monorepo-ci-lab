@@ -1,0 +1,11 @@
+# The shop's Workers. Stacks are named after environments (staging,
+# production), and each stack's config lives with its Deployment, in
+# environments/<environment>/shop/Pulumi.<environment>.yaml.
+name: shop
+description: The shop's API and web Workers on Cloudflare
+runtime:
+  name: python
+  options:
+    # The uv workspace's environment, which this project's uv provider syncs.
+    toolchain: uv
+    virtualenv: ../../../.venv

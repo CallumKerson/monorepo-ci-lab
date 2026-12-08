@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+# The pulumi:* task templates (root .config/mise.toml): run Pulumi for one
+# Deployment, from the Pulumi program's directory, apps/<app>/<component>.
+#
+# Usage: pulumi-task.sh setup|preview|deploy|drift
+#
+# - setup: create the stack named after $DEPLOY_ENVIRONMENT, if missing.
+#   `stack init` can't take --config-file, so it deletes the stack file it
+#   leaves beside the program; the real one is the Deployment's.
+# - preview, deploy: download the assets of the release that
+#   environments/<environment>/<app>/deployment.toml pins, unpack each
+#   <name>.tar.gz into <name>/ beside it, and run `pulumi preview` or
+#   `pulumi up` with them in $DEPLOY_ASSETS (.cache/deploy-assets, relative
+#   to the program).
+# - drift: `pulumi refresh --preview-only --expect-no-changes`, which reads
+#   the live state (plain `preview --expect-no-changes` doesn't).
+#
+# Each logs in to Pulumi Cloud first: through GitHub OIDC when the job can
+# request a token (a personal token for $PULUMI_ORG), otherwise with the
+# user's own login. GitHub releases download with GITHUB_TOKEN in CI and the
+# user's `gh` login locally.
+#
+# An app wraps its credentials around Pulumi through two variables, so these
+# templates know no cloud: each Pulumi command of preview, deploy and drift
+# runs under $PULUMI_EXEC (a command prefix, such as `fnox exec --`), and
+# $PULUMI_AFTER runs afterwards whatever Pulumi's result, its own exit code
+# ignored.
+set -euo pipefail
+
+die() {
+  echo "pulumi-task: $*" >&2
+  exit 1
+}
+
+action=${1:?usage: pulumi-task.sh setup|preview|deploy|drift}
+: "${DEPLOY_ENVIRONMENT:?set DEPLOY_ENVIRONMENT to the environment to act on}"
+stack=$DEPLOY_ENVIRONMENT
+
+root=$(git rev-parse --show-toplevel)
+program=${PWD#"$root"/}
+[[ $program == apps/*/* ]] || die "run from an app's Pulumi program (apps/<app>/<component>), not $program"
+app=${program#apps/}
+app=${app%%/*}
+deployment=$root/environments/$DEPLOY_ENVIRONMENT/$app
+# Absolute: Pulumi reads a relative --config-file from the program's
+# directory, and a missing file as empty config.
+config=$deployment/Pulumi.$DEPLOY_ENVIRONMENT.yaml
+
+login() {
+  if [[ -n ${ACTIONS_ID_TOKEN_REQUEST_URL:-} && -n ${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-} ]]; then
+    local token
+    token=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+      "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=urn:pulumi:org:$PULUMI_ORG" | jq -r .value)
+    pulumi login https://api.pulumi.com --oidc-token "$token" \
+      --oidc-org "$PULUMI_ORG" --oidc-user "$PULUMI_ORG"
+  fi
+}
+
+download() {
+  [[ -f $deployment/deployment.toml ]] || die "no Deployment of $app in $DEPLOY_ENVIRONMENT"
+  local version archive
+  version=$(sed -n 's/^version *= *"\(.*\)"$/\1/p' "$deployment/deployment.toml")
+  [[ -n $version ]] || die "$deployment/deployment.toml pins no version"
+  # Relative to the program, so the paths Pulumi records for the bundles'
+  # files are the same on every machine and run, and an unchanged release
+  # previews as no change.
+  export DEPLOY_ASSETS=.cache/deploy-assets
+  rm -rf "$DEPLOY_ASSETS"
+  mkdir -p "$DEPLOY_ASSETS"
+  trap 'rm -rf "$DEPLOY_ASSETS"' EXIT
+  gh release download "$app-v$version" --dir "$DEPLOY_ASSETS"
+  for archive in "$DEPLOY_ASSETS"/*.tar.gz; do
+    [[ -e $archive ]] || continue
+    mkdir "${archive%.tar.gz}"
+    tar -xzf "$archive" -C "${archive%.tar.gz}"
+  done
+}
+
+require_config() {
+  [[ -f $config ]] || die "missing stack config $config"
+}
+
+# Pulumi under the app's credentials, then its clean-up.
+run_pulumi() {
+  local status=0
+  # shellcheck disable=SC2086 # each is a command line, split into words
+  ${PULUMI_EXEC:-} pulumi "$@" --stack "$stack" --config-file "$config" --non-interactive || status=$?
+  if [[ -n ${PULUMI_AFTER:-} ]]; then
+    # shellcheck disable=SC2086
+    $PULUMI_AFTER || true
+  fi
+  return "$status"
+}
+
+case $action in
+  setup)
+    login
+    pulumi stack select "$stack" --non-interactive >/dev/null 2>&1 ||
+      pulumi stack init "$stack" --non-interactive
+    rm -f "Pulumi.$stack.yaml"
+    ;;
+  preview)
+    require_config
+    login
+    download
+    run_pulumi preview --diff
+    ;;
+  deploy)
+    require_config
+    login
+    download
+    run_pulumi up --yes --diff
+    ;;
+  drift)
+    require_config
+    login
+    run_pulumi refresh --preview-only --expect-no-changes
+    ;;
+  *) die "unknown action $action" ;;
+esac

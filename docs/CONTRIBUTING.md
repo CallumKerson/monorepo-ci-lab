@@ -124,8 +124,9 @@ Nothing else is needed for these.
 
 An app group is one app made of several projects, such as a backend, a UI and
 a library only that app uses, in any mix of languages. `apps/shop` is one: a
-Rust API (`api`), a TypeScript client library (`client`) and a TypeScript UI
-(`web`). Each component is an ordinary project with its own
+Rust API (`api`), a TypeScript client library (`client`), a TypeScript UI
+(`web`) and the Pulumi program that deploys them (`infra`, Python). Each
+component is an ordinary project with its own
 `.config/mise.toml`, tools and tasks, and can use the repository-wide
 libraries in `libs/` like any other project. The group adds:
 

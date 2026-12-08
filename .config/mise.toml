@@ -45,7 +45,12 @@ affected_ignore = [
 # components so a change in any of them selects the whole app.
 [monorepo.projects."custom:shop"]
 root = "apps/shop"
-depends_add = ["cargo:shop-api", "node:@mono/shop-client", "node:@mono/shop-web"]
+depends_add = [
+  "cargo:shop-api",
+  "node:@mono/shop-client",
+  "node:@mono/shop-web",
+  "uv:shop-infra",
+]
 
 # The shop client's tests read the API's contract (apps/shop/api/routes.json).
 [monorepo.projects."node:@mono/shop-client"]
@@ -314,3 +319,51 @@ run = "rm -rf dist && uv build --out-dir dist"
 # per repository, so only one app has one.
 [task_templates."ts:pages"]
 run = "rm -rf dist && vite build"
+
+# --- Deploying ----------------------------------------------------------------
+# An app is deployable when it has `preview` and `deploy` tasks (or a `pages`
+# task). The deploy tooling runs an app's tasks with DEPLOY_ENVIRONMENT set to
+# the environment to act on, and DEPLOY_GITHUB_ENVIRONMENT and
+# DEPLOY_PREVIEW_GITHUB_ENVIRONMENT to its Deployment's two GitHub
+# environments, <app>-<environment> and <app>-<environment>-preview:
+#
+# - `preview`: show what `deploy` would change. No writes.
+# - `deploy`: deploy to the environment.
+# - `smoke` (optional): check the deployed app; must pass before promotion.
+# - `setup` (optional): prepare the app's platform for the environment,
+#   idempotently, storing any credentials the other tasks need as secrets in
+#   the two GitHub environments. Never prints or writes a secret.
+# - `drift` (optional): fail when the live state differs from what was
+#   deployed. No writes.
+#
+# Each task brings its own credentials. These templates are the Pulumi side,
+# for a Pulumi program in apps/<app>/<component>: they run in the program's
+# directory, log in to Pulumi Cloud, and use the stack named after the
+# environment, with the config in
+# environments/<environment>/<app>/Pulumi.<environment>.yaml.
+# `preview` and `deploy` first download the release that
+# environments/<environment>/<app>/deployment.toml pins and unpack its
+# assets for the program, in $DEPLOY_ASSETS. See scripts/pulumi-task.sh.
+[task_templates."pulumi:setup"]
+description = "Create this environment's Pulumi stack"
+tools = { pulumi = "3.279.0", gh = "2.106.1", jq = "1.8.2" }
+env = { PULUMI_ORG = "Calaquendi" }
+run = '"$(git rev-parse --show-toplevel)/scripts/pulumi-task.sh" setup'
+
+[task_templates."pulumi:preview"]
+description = "Show what deploy would change in $DEPLOY_ENVIRONMENT"
+tools = { pulumi = "3.279.0", gh = "2.106.1", jq = "1.8.2" }
+env = { PULUMI_ORG = "Calaquendi" }
+run = '"$(git rev-parse --show-toplevel)/scripts/pulumi-task.sh" preview'
+
+[task_templates."pulumi:deploy"]
+description = "Deploy the pinned release to $DEPLOY_ENVIRONMENT"
+tools = { pulumi = "3.279.0", gh = "2.106.1", jq = "1.8.2" }
+env = { PULUMI_ORG = "Calaquendi" }
+run = '"$(git rev-parse --show-toplevel)/scripts/pulumi-task.sh" deploy'
+
+[task_templates."pulumi:drift"]
+description = "Fail when $DEPLOY_ENVIRONMENT's live state differs from its stack"
+tools = { pulumi = "3.279.0", gh = "2.106.1", jq = "1.8.2" }
+env = { PULUMI_ORG = "Calaquendi" }
+run = '"$(git rev-parse --show-toplevel)/scripts/pulumi-task.sh" drift'

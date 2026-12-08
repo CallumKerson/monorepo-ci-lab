@@ -13,6 +13,7 @@ members = [
     "py-cli",
     "py-common",
     "py-lambda",
+    "shop-infra",
 ]
 
 [manifest.dependency-groups]
@@ -461,6 +462,17 @@ sdist = { url = "https://files.pythonhosted.org/packages/1c/4c/2a055b8b795e8df3c
 wheels = [
     { url = "https://files.pythonhosted.org/packages/3f/13/2c23d0ff6afa5e70478bf372a5e2e6289aafb45d9719c4bdaaf5763d25c1/semver-3.2.1-py3-none-any.whl", hash = "sha256:51f2a9e3d7104549ee62a6e8951a9bcec81d4b9b99b4525b268ce2d42f137278", size = 20346, upload-time = "2026-12-06T07:29:11.247Z" },
 ]
+
+[[package]]
+name = "shop-infra"
+version = "0.2.0"
+source = { editable = "apps/shop/infra" }
+dependencies = [
+    { name = "cloudflare-worker" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "cloudflare-worker", editable = "libs/cloudflare-worker" }]
 
 [[package]]
 name = "typing-extensions"
