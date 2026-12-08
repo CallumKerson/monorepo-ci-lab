@@ -44,6 +44,12 @@ selects no projects.
 A shared task in the root `.config/mise.toml` (`py:test`, `rs:lint`) that
 projects extend.
 
+**Shared tooling**:
+Code that works across projects: the CI planner, the release and deploy
+tooling, workflows, hk steps and task templates. It works by convention,
+never by naming a project (ADR 24).
+_Avoid_: infra code, platform code
+
 ## Selection
 
 **Project graph**:
