@@ -1,6 +1,7 @@
-# Releases through one release pull request per package, as release-please
-# does with separate pull requests, using git-cliff (release/release.py) so a
-# library change releases the apps that depend on it. Each package is
+# Releases through one release pull request per app, as release-please does
+# with separate pull requests, using git-cliff (release/release.py) so a
+# library change releases the apps that depend on it. Every top-level
+# directory in apps/ is an app; nothing else is released. Each app is
 # released when its own pull request is merged, at whatever pace suits it.
 #
 # On every push to main:

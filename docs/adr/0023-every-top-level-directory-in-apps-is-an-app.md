@@ -5,7 +5,6 @@ Date: 2026-12-08
 ## Status
 
 Accepted. Supersedes [ADR 15](0015-list-released-apps-in-packages-toml.md).
-Not yet implemented: [#208](https://github.com/CallumKerson/monorepo-ci-lab/issues/208).
 
 ## Context
 
@@ -27,10 +26,13 @@ and `release/packages.toml` goes.
   apps of their own.
 - Versions stay where [ADR 18](0018-versions-live-in-manifests-and-releases-make-tags.md)
   puts them: the manifest when the app root has one, `.release-version`
-  otherwise.
-- Whether `infra/pulumi-py`, released today but not in `apps/`, moves
-  into `apps/`, stays as an explicit extra or stops being released is
-  decided in #208.
+  otherwise. An app group's `.release-version` is its version, and each
+  release writes it into every component's manifest too, so the
+  components can't drift from the app.
+- Nothing outside `apps/` is released. `infra/pulumi-py`, released
+  under ADR 15, stops at `pulumi-py-v0.2.0` until
+  [#217](https://github.com/CallumKerson/monorepo-ci-lab/issues/217)
+  decides how `infra/` is released and deployed.
 
 ## Consequences
 
@@ -39,8 +41,12 @@ and `release/packages.toml` goes.
 - Code that shouldn't be released doesn't belong in `apps/`.
 - The release tooling and its tests change to find apps from the
   directory layout.
+- `infra/pulumi-py` gets no release pull requests in the meantime, though
+  its changes still run CI.
 
 ## Links
 
 - [#208](https://github.com/CallumKerson/monorepo-ci-lab/issues/208):
   release every top-level directory in `apps/` as an app
+- [#217](https://github.com/CallumKerson/monorepo-ci-lab/issues/217):
+  decide how `infra/` is released and deployed

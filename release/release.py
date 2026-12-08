@@ -12,19 +12,24 @@
                                      "binary" and "pages"
     release.py check BASE            fail if a release since BASE missed changes
 
-packages.toml names the projects released on their own. A package's release
-covers commits under its root and under the roots of every project it depends
-on in mise's project graph (`mise tasks graph --json`), so a library change
-releases the apps that use it. Tags are `<name>-v<version>`, and each release
-is titled `<name> v<version>`; its notes are its changelog section's body, as
-is its release pull request's description. Each changelog section is headed
+Every top-level directory in apps/ with files in git is an app, named after
+its directory, and is released on its own (docs/adr/0023). An app group such
+as apps/shop is one app; its components aren't apps of their own. Nothing
+outside apps/ is released. An app's release covers commits under its root and
+under the roots of every project it depends on in mise's project graph
+(`mise tasks graph --json`), so a library change releases the apps that use
+it. Tags are `<name>-v<version>`, and each release is titled `<name>
+v<version>`; its notes are its changelog section's body, as is its release
+pull request's description. Each changelog section is headed
 `## <name> [v<version>](<release URL>) (<date>)`. Tags and pull request titles
 from before the `v` (`<name>-<version>`) still count as releases.
 
 Each package records its version in its manifest's own version field
 (pyproject.toml, Cargo.toml or package.json), also updating the version that
-uv.lock or Cargo.lock records for it. A package with no manifest (Go modules,
-app groups) uses a `.release-version` file in its root instead. `prepare`
+uv.lock or Cargo.lock records for it. A package with no manifest at its root
+(Go modules, app groups) uses a `.release-version` file there instead, and
+`prepare` also writes that version into every manifest below it, so an app
+group's components carry their app's version. `prepare`
 writes the version in the package's release pull request, titled
 `chore(release): <name> v<version>`. After the merge, `publish` creates a
 GitHub release for the commit that pull request merged as, and GitHub creates
@@ -54,7 +59,6 @@ import os
 import re
 import subprocess
 import sys
-import tomllib
 import urllib.error
 import urllib.request
 from collections.abc import Iterable, Mapping
@@ -62,8 +66,8 @@ from pathlib import Path
 from typing import Any
 
 HERE = Path(__file__).resolve().parent
-PACKAGES = HERE / "packages.toml"
 CLIFF_CONFIG = HERE / "cliff.toml"
+APPS = "apps"
 VERSION_FILE = ".release-version"
 # Manifests with a version field, in the order they're looked for, and the
 # lockfile at the repository root that records each package's version too.
@@ -105,9 +109,15 @@ def github(path: str, body: Mapping[str, Any] | None = None) -> Any:
         raise
 
 
-def load_packages() -> dict[str, str]:
-    """Package name to project root."""
-    return tomllib.loads(PACKAGES.read_text())["packages"]
+def find_apps() -> dict[str, str]:
+    """App name to project root: each top-level directory in apps/ that git tracks.
+
+    Tracked files only, so a directory left behind with just ignored files
+    (node_modules, say) isn't an app.
+    """
+    files = run("git", "ls-files", "--", APPS).splitlines()
+    names = sorted({f.split("/")[1] for f in files if f.count("/") > 1})
+    return {name: f"{APPS}/{name}" for name in names}
 
 
 def version_path(root: str) -> Path:
@@ -147,10 +157,27 @@ def recorded_version(root: str, rev: str | None = None) -> str | None:
 
 
 def write_version(root: str, version: str) -> None:
+    """Record the package's version.
+
+    An app with no manifest at its root (an app group) records it in
+    .release-version, and every manifest in its components follows it.
+    """
     path = version_path(root)
     if path.name == VERSION_FILE:
         path.write_text(f"{version}\n")
-        return
+        for manifest in component_manifests(root):
+            write_manifest_version(manifest, version)
+    else:
+        write_manifest_version(path, version)
+
+
+def component_manifests(root: str) -> list[Path]:
+    """The manifests git tracks below `root`, at any depth."""
+    files = run("git", "ls-files", "--", root).splitlines()
+    return [Path(f) for f in files if Path(f).name in MANIFESTS]
+
+
+def write_manifest_version(path: Path, version: str) -> None:
     text = path.read_text()
     match = version_match(path, text)
     path.write_text(text[: match.start(1)] + version + text[match.end(1) :])
@@ -465,7 +492,7 @@ def stale_releases(
 def main() -> None:
     os.chdir(run("git", "rev-parse", "--show-toplevel").strip())
     command, *args = sys.argv[1:] or [""]
-    packages = load_packages()
+    packages = find_apps()
     if command == "publish" and not args:
         created = publish(packages)
         tasks = task_names() if created else set()

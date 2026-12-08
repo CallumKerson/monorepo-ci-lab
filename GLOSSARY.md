@@ -120,7 +120,8 @@ Merging it makes the release.
 
 **Release version file**:
 `.release-version`, which records the version of an app that has no
-manifest version field: Go apps and app groups.
+manifest version field: Go apps and app groups. An app group's components
+take their version from it in each release pull request.
 
 **Binary**:
 A CLI app's cross-compiled executables, built by its `binary` task and

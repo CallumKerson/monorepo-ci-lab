@@ -379,6 +379,31 @@ def test_a_package_with_a_manifest_records_its_version_there(
     assert release.plan({"pkg": ["apps/pkg"]}) == {}
 
 
+def test_an_app_group_s_components_follow_its_release_version(
+    repo: dict[str, list[str]],
+) -> None:
+    """.release-version holds an app group's version; its components' manifests follow."""
+    for manifest, (content, _, lockfile, lock) in MANIFESTS.items():
+        component = Path("apps/group", manifest.split(".")[0])
+        component.mkdir(parents=True)
+        (component / manifest).write_text(content)
+        if lockfile:
+            Path(lockfile).write_text(lock)
+    git("add", "-A")
+    git("commit", "-q", "-m", "chore: add group")
+    commit("apps/group/package/file", "feat: first feature")
+
+    prepare_package_on_branch("group", ["apps/group"], "apps/group")
+    git("switch", "-q", "release/group")
+    assert Path("apps/group/.release-version").read_text() == "0.1.0\n"
+    for manifest, (content, _, lockfile, _) in MANIFESTS.items():
+        component = Path("apps/group", manifest.split(".")[0])
+        assert (component / manifest).read_text() == content.replace("0.0.0", "0.1.0", 1)
+        if lockfile:
+            assert '"pkg"\nversion = "0.1.0"' in Path(lockfile).read_text()
+    git("switch", "-q", "main")
+
+
 def test_a_cargo_workspace_version_is_refused(repo: dict[str, list[str]]) -> None:
     Path("apps/pkg").mkdir(parents=True)
     Path("apps/pkg/Cargo.toml").write_text('[package]\nname = "pkg"\nversion.workspace = true\n')
@@ -477,7 +502,6 @@ def test_plan_writes_its_github_output(
     commit("apps/app/file", "feat: first feature")
     out = tmp_path_factory.mktemp("github") / "output"
     monkeypatch.setenv("GITHUB_OUTPUT", str(out))
-    monkeypatch.setattr(release, "load_packages", lambda: PACKAGES)
     monkeypatch.setattr(release, "project_graph", lambda: GRAPH)
     monkeypatch.setattr("sys.argv", ["release.py", "plan"])
 
@@ -496,3 +520,14 @@ def test_the_package_s_own_scope_is_left_out_of_its_changelog(
 
     assert "- Own scope (" in notes
     assert "- **cli:** Other scope (" in notes
+
+
+def test_every_top_level_directory_in_apps_is_an_app(repo: dict[str, list[str]]) -> None:
+    # An app group's components, files at the top of apps/ and directories
+    # with only untracked files aren't apps of their own.
+    commit("apps/group/part/file", "chore: add group")
+    commit("apps/README.md", "docs: describe apps")
+    Path("apps/leftover/node_modules").mkdir(parents=True)
+    Path("apps/leftover/node_modules/file").write_text("ignored\n")
+
+    assert release.find_apps() == {**PACKAGES, "group": "apps/group"}
