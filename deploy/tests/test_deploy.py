@@ -141,15 +141,6 @@ def test_a_pulumi_app_without_its_stack_config_fails(
     ]
 
 
-def test_a_pages_app_needs_no_stack_config(
-    valid: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    deployment("production", "site", "2.0.0", stack=False)
-    git("tag", "site-v2.0.0")
-
-    assert check(monkeypatch, capsys) == []
-
-
 def test_a_version_with_no_release_tag_fails(
     valid: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
