@@ -1,5 +1,12 @@
 # Changelog
 
+## shop [v0.3.0](https://github.com/CallumKerson/monorepo-ci-lab/releases/tag/shop-v0.3.0) (2026-12-08)
+
+### Features
+
+- **release:** Release every top-level directory in apps/ (#218) (1d8bcaf)
+
+
 ## shop [v0.2.0](https://github.com/CallumKerson/monorepo-ci-lab/releases/tag/shop-v0.2.0) (2026-12-01)
 
 ### Features
