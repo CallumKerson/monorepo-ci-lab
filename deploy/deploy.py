@@ -36,12 +36,20 @@ step is one call:
   deploy.py list [--task <task>]                  every Deployment, or those with a task
   deploy.py open <app> <version>                  the Deploy pull request for a release
   deploy.py promote <app> <environment> <version> the next one, after `version` deployed
-  deploy.py run <app> <environment> <task> [--secrets deploy|preview]
+  deploy.py checkout <tag> <directory>            a worktree of a release, for `run`
+  deploy.py run <app> <environment> <task> [--checkout <directory>] [--secrets <profile>]
                                                   an app's task for an environment
-  deploy.py comment <app> <environment> <pr> <outcome> <log>
+  deploy.py comment <app> <environment> <pr> <log>
                                                   a preview's output on its pull request
-  deploy.py issue deploy|drift <app> <environment> <version>
-                                                  an issue about a failed deploy or drift
+  deploy.py issue deploy|smoke|promote|drift <app> <environment> <version>
+                                                  an issue about a failed stage or drift
+
+The workflows run this tooling from the checkout that pins the release
+(main, or a pull request's merge commit), and only the app's task from a
+worktree of the release's tag (`checkout`, then `run --checkout`): the
+tooling's fixes reach every app at once, and an older release still deploys
+with today's tooling. The task finds the Deployment's pin and config in
+$DEPLOY_DEPLOYMENT_DIR, the pinning checkout's environments/<environment>/<app>.
 """
 
 import argparse
@@ -199,13 +207,15 @@ def describe(
     deployment: Deployment, apps: Mapping[str, str], tasks: set[str], tags: set[str]
 ) -> dict[str, str | None]:
     """The Deployment as a workflow matrix entry: app, environment, version,
-    tag and kind ("pulumi" or "pages")."""
+    tag, kind ("pulumi" or "pages") and the app's project root."""
+    root = app_root(deployment, apps)
     return {
         "app": deployment.app,
         "environment": deployment.environment,
         "version": deployment.version,
         "tag": release_tag(deployment, tags),
-        "kind": kind(app_root(deployment, apps), tasks),
+        "kind": kind(root, tasks),
+        "root": root,
     }
 
 
@@ -498,12 +508,18 @@ def push_env(url: str, token: str) -> dict[str, str]:
     }
 
 
+def origin_env() -> dict[str, str]:
+    """git's environment for talking to origin: as GH_TOKEN when it's set,
+    else with origin's own credentials (none, for a public repository)."""
+    if token := os.environ.get("GH_TOKEN"):
+        return push_env(release.run("git", "remote", "get-url", "origin").strip(), token)
+    return {}
+
+
 def push(commit: str, branch: str) -> None:
     """Force-push `commit` to origin's `branch`: as GH_TOKEN when it's set,
     else with origin's own credentials."""
-    env = {}
-    if token := os.environ.get("GH_TOKEN"):
-        env = push_env(release.run("git", "remote", "get-url", "origin").strip(), token)
+    env = origin_env()
     try:
         release.run(
             "git", "push", "-q", "--force", "origin", f"{commit}:refs/heads/{branch}", env=env
@@ -609,6 +625,23 @@ def promote(app: str, environment: str, version: str) -> None:
     release.emit("pull_request", propose(found[index + 1], version, base, environments(base)))
 
 
+def checkout(tag: str, directory: Path) -> None:
+    """Fetch the release `tag` from origin, as GH_TOKEN when it's set, and
+    add a detached worktree of it at `directory`, for `run --checkout`.
+
+    Through git's environment, so a job's checkout needn't keep the token in
+    the clone's config, which a worktree shares and the app's tasks could read.
+    """
+    try:
+        release.run(
+            "git", "fetch", "-q", "--no-tags", "--depth", "1", "origin",
+            f"+refs/tags/{tag}:refs/tags/{tag}", env=origin_env(),
+        )  # fmt: skip
+    except subprocess.CalledProcessError as error:
+        sys.exit(f"couldn't fetch {tag} from origin: {error.stderr.strip()}")
+    release.run("git", "worktree", "add", "-q", "--detach", str(directory), f"refs/tags/{tag}")
+
+
 def task_command(root: str, task: str) -> list[str]:
     return ["mise", "run", f"//{root}:{task}"]
 
@@ -697,19 +730,37 @@ def masker(secrets: Iterable[str]) -> Any:
     return mask
 
 
-def run_masked(command: list[str], env: Mapping[str, str], secrets: Iterable[str]) -> int:
-    """Run `command`, passing its output, stderr included, to stdout with
-    every secret masked; its exit code.
+def write_log(log: Path, output: str, code: int) -> None:
+    """`run --log`'s directory: the output, and how the task ended."""
+    log.mkdir(parents=True, exist_ok=True)
+    (log / "output.log").write_text(output)
+    (log / "outcome").write_text(("success" if code == 0 else "failure") + "\n")
 
-    The secrets come from a file, not GitHub's secrets, so Actions doesn't
-    know to mask them. They aren't registered with `::add-mask::`: that
-    means printing each value, which CodeQL flags, and masking the task's
-    output here covers everything it prints anyway.
+
+def tee(
+    command: list[str],
+    env: Mapping[str, str],
+    cwd: Path,
+    log: Path | None,
+    secrets: Iterable[str],
+) -> int:
+    """Run `command` in `cwd`, passing its output, stderr included, to
+    stdout with every secret masked, and to `log` too when given; its exit
+    code.
+
+    The secrets come from the Deployment's secrets file, not GitHub's
+    secrets, so Actions doesn't know to mask them. They aren't registered
+    with `::add-mask::`: that means printing each value, which CodeQL
+    flags, and masking the task's output here covers everything it prints
+    anyway, including the log `comment` posts, where no Actions masking
+    reaches.
     """
     mask = masker(secrets)
+    lines = []
     with subprocess.Popen(
         command,
         env=env,
+        cwd=cwd,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
@@ -717,30 +768,12 @@ def run_masked(command: list[str], env: Mapping[str, str], secrets: Iterable[str
     ) as process:
         assert process.stdout is not None
         for line in process.stdout:
-            sys.stdout.write(mask(line))
+            masked = mask(line)
+            sys.stdout.write(masked)
             sys.stdout.flush()
-    return process.returncode
-
-
-def tee(command: list[str], env: Mapping[str, str], log: Path) -> int:
-    """Run `command`, copying its output, stderr included, to `log` as well
-    as stdout; its exit code."""
-    with (
-        log.open("w") as out,
-        subprocess.Popen(
-            command,
-            env=env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            errors="replace",
-        ) as process,
-    ):
-        assert process.stdout is not None
-        for line in process.stdout:
-            sys.stdout.write(line)
-            sys.stdout.flush()
-            out.write(line)
+            lines.append(masked)
+    if log is not None:
+        write_log(log, "".join(lines), process.returncode)
     return process.returncode
 
 
@@ -751,33 +784,52 @@ def run_task(
     secrets: str | None = None,
     log: Path | None = None,
     if_present: bool = False,
+    checkout: Path | None = None,
 ) -> None:
     """Run the app's task for the environment, and exit as it does.
 
     The task gets the environment's name and its two GitHub environments'
-    names. With `secrets`, a profile (`deploy` or `preview`, as the job's
-    GitHub environment is), also each of that profile's secrets in the
-    Deployment's secrets file as a variable of its own, so a workflow hands
-    an app its secrets without naming them, and masked in its output.
-    FNOX_AGE_KEY, which decrypts them, isn't in the task's environment: each
-    task brings its own credentials. Not PYTHONPATH
-    either: deploy's mise env sets it for deploy.py, and an app's task sets
-    its own.
+    names, the Deployment's directory in this checkout as
+    DEPLOY_DEPLOYMENT_DIR, and, with `secrets`, a profile (`deploy` or
+    `preview`, as the job's GitHub environment is), each of that profile's
+    secrets in the Deployment's secrets file as a variable of its own, so
+    a workflow hands an app its secrets without naming them, masked in
+    its output. FNOX_AGE_KEY, which decrypts them, isn't in the task's
+    environment: each task brings its own credentials. Not PYTHONPATH either: deploy's mise env sets it for
+    deploy.py, and an app's task sets its own.
 
-    With `log`, the task's output also goes to that file, for `comment`.
-    With `if_present`, an app without the task passes, running nothing.
+    With `checkout`, the app and its task are found in, and run from, that
+    directory (a release's worktree), not this checkout. With `log`, a
+    directory: the task's output, secrets masked, also goes to its
+    output.log and how it ended to its outcome, for `comment`. With
+    `if_present`, an app without the task passes, running nothing.
     """
+    deployment_dir = (ENVIRONMENTS / environment / app).resolve()
+    where = Path.cwd() if checkout is None else checkout
+    os.chdir(where)
+    place = "" if checkout is None else f" in {checkout}"
+
+    def fail(message: str) -> None:
+        if log is not None:
+            write_log(log, message + "\n", 1)
+        sys.exit(message)
+
     apps = release.find_apps()
     if app not in apps:
-        sys.exit(f"{app} isn't an app")
-    if if_present and f"//{apps[app]}:{task}" not in release.task_names():
-        print(f"{app} has no {task} task: nothing to run", file=sys.stderr)
-        sys.exit(0)
-    found = (
-        {}
-        if secrets is None
-        else deployment_secrets(app, environment, secrets, ENVIRONMENTS / environment / app)
-    )
+        fail(f"{app} isn't an app{place}")
+    if f"//{apps[app]}:{task}" not in release.task_names():
+        if if_present:
+            print(f"{app} has no {task} task{place}: nothing to run", file=sys.stderr)
+            sys.exit(0)
+        if checkout is not None:
+            fail(f"{app} has no {task} task{place}: is its release too old to deploy?")
+    found: dict[str, str] = {}
+    if secrets is not None:
+        try:
+            found = deployment_secrets(app, environment, secrets, deployment_dir)
+        except SystemExit as error:
+            # In the log too, so a preview's comment says why it failed.
+            fail(str(error.code))
     env = dict(os.environ)
     env.pop("PYTHONPATH", None)
     env.pop("FNOX_AGE_KEY", None)
@@ -787,14 +839,13 @@ def run_task(
             "DEPLOY_ENVIRONMENT": environment,
             "DEPLOY_GITHUB_ENVIRONMENT": f"{app}-{environment}",
             "DEPLOY_PREVIEW_GITHUB_ENVIRONMENT": f"{app}-{environment}-preview",
+            "DEPLOY_DEPLOYMENT_DIR": str(deployment_dir),
         }
     )
     command = task_command(apps[app], task)
-    if log is None:
-        if found:
-            sys.exit(run_masked(command, env, found.values()))
-        sys.exit(subprocess.run(command, env=env).returncode)
-    sys.exit(tee(command, env, log))
+    if log is None and not found:
+        sys.exit(subprocess.run(command, env=env, cwd=where).returncode)
+    sys.exit(tee(command, env, where, log, found.values()))
 
 
 # GitHub's limit on a comment's body is 65,536 characters; leave room for
@@ -819,17 +870,23 @@ def every_page(path: str) -> list[Any]:
     return items
 
 
-def comment(app: str, environment: str, number: int, outcome: str, log: Path) -> None:
-    """Post the Deployment's preview, the output in `log`, on pull request
-    `number`, or update the comment an earlier run posted there; emit it as
-    `comment`.
+def read_or(path: Path, default: str) -> str:
+    return path.read_text(errors="replace") if path.is_file() else default
 
-    `outcome` is the preview step's (success, failure, ...). The output loses
-    its colour codes, and its start when it's too long for a comment.
+
+def comment(app: str, environment: str, number: int, log: Path) -> None:
+    """Post the Deployment's preview on pull request `number`, or update the
+    comment an earlier run posted there; emit it as `comment`.
+
+    `log` is the directory `run --log` wrote: the output, and the outcome
+    (success or failure). Without it, the preview never ran, which is a
+    failure. The output loses its colour codes, and its start when it's too
+    long for a comment.
     """
     repo = release.repository()
     marker = f"<!-- deploy preview: {app}/{environment} -->"
-    text = ANSI.sub("", log.read_text(errors="replace") if log.exists() else "")
+    outcome = read_or(log / "outcome", "failure").strip()
+    text = ANSI.sub("", read_or(log / "output.log", ""))
     if len(text) > MAX_LOG:
         text = "[... the start is cut: see the run for the whole output]\n" + text[-MAX_LOG:]
     fence = "`" * max(3, 1 + max((len(m) for m in re.findall(r"`+", text)), default=0))
@@ -853,18 +910,29 @@ def issue(kind: str, app: str, environment: str, version: str) -> None:
     """Open an issue about the Deployment, or comment on the open one with
     the same title, linking this run; emit it as `issue`.
 
-    `kind` is `deploy`, when deploying `version` failed, or `drift`, when
-    the drift check failed.
+    `kind` is the stage that failed: `deploy`, deploying `version`; `smoke`,
+    its smoke check; `promote`, proposing it to the next environment; or
+    `drift`, the drift check.
     """
     repo = release.repository()
+    run = f"see [the run]({run_url()})"
     if kind == "deploy":
         title = f"Deploy failed: {app} v{version} to {environment}"
-        text = f"Deploying {app} v{version} to {environment} failed: see [the run]({run_url()})."
+        text = f"Deploying {app} v{version} to {environment} failed: {run}."
+    elif kind == "smoke":
+        title = f"Smoke check failed: {app} v{version} in {environment}"
+        text = f"{app} v{version} deployed to {environment}, but its smoke check failed: {run}."
+    elif kind == "promote":
+        title = f"Promote failed: {app} v{version} from {environment}"
+        text = (
+            f"{app} v{version} deployed to {environment}, but opening its Deploy pull request"
+            f" for the next environment failed: {run}."
+        )
     else:
         title = f"Drift check failed: {app} in {environment}"
         text = (
             f"{app}'s live state in {environment} (v{version}) differs from its stack,"
-            f" or the check couldn't run: see [the run]({run_url()})."
+            f" or the check couldn't run: {run}."
         )
     found = every_page(f"/repos/{repo}/issues?state=open")
     same = next((i for i in found if i["title"] == title and "pull_request" not in i), None)
@@ -1170,6 +1238,11 @@ def setup(environment: str, app: str, new_keys: bool = False) -> None:
         run_task(app, environment, "setup")
 
 
+def absolute(path: str) -> Path:
+    """A path argument, absolute before `main` moves to the repository's root."""
+    return Path(path).resolve()
+
+
 def parser() -> argparse.ArgumentParser:
     """The command line: one subcommand each, whose `run` takes the parsed arguments."""
     cli = argparse.ArgumentParser(
@@ -1206,18 +1279,33 @@ def parser() -> argparse.ArgumentParser:
     command.add_argument("version", help="the version deployed and checked there")
     command.set_defaults(run=lambda args: promote(args.app, args.environment, args.version))
     command = commands.add_parser(
+        "checkout", help="fetch a release's tag and add a worktree of it, for run --checkout"
+    )
+    command.add_argument("tag")
+    command.add_argument("directory", type=absolute)
+    command.set_defaults(run=lambda args: checkout(args.tag, args.directory))
+    command = commands.add_parser(
         "run", help="run an app's task for an environment, with its Deployment's secrets"
     )
     command.add_argument("app")
     command.add_argument("environment")
     command.add_argument("task")
     command.add_argument(
+        "--checkout",
+        type=absolute,
+        help="find and run the task in this checkout (a release's worktree)",
+    )
+    command.add_argument(
         "--secrets",
         choices=PROFILES,
         help="export this profile's secrets from the Deployment's secrets file,"
         " decrypted with $FNOX_AGE_KEY",
     )
-    command.add_argument("--log", type=Path, help="also write the task's output to this file")
+    command.add_argument(
+        "--log",
+        type=absolute,
+        help="also write the task's output, secrets masked, and outcome to this directory",
+    )
     command.add_argument(
         "--if-present",
         action="store_true",
@@ -1231,6 +1319,7 @@ def parser() -> argparse.ArgumentParser:
             secrets=args.secrets,
             log=args.log,
             if_present=args.if_present,
+            checkout=args.checkout,
         )
     )
     command = commands.add_parser(
@@ -1240,18 +1329,15 @@ def parser() -> argparse.ArgumentParser:
     command.add_argument("app")
     command.add_argument("environment")
     command.add_argument("pull_request", type=int)
-    command.add_argument("outcome", help="how the preview ended: success, failure, ...")
-    command.add_argument("log", type=Path, help="the preview's output, from run --log")
+    command.add_argument("log", type=absolute, help="the preview's directory, from run --log")
     command.set_defaults(
-        run=lambda args: comment(
-            args.app, args.environment, args.pull_request, args.outcome, args.log
-        )
+        run=lambda args: comment(args.app, args.environment, args.pull_request, args.log)
     )
     command = commands.add_parser(
         "issue",
-        help="open an issue about a failed deploy or drift, or comment on the open one",
+        help="open an issue about a failed stage or drift, or comment on the open one",
     )
-    command.add_argument("kind", choices=["deploy", "drift"])
+    command.add_argument("kind", choices=["deploy", "smoke", "promote", "drift"])
     command.add_argument("app")
     command.add_argument("environment")
     command.add_argument("version")
