@@ -641,6 +641,8 @@ def task(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     script = (
         "import json, os, sys\n"
         f"json.dump({{'task': sys.argv[1], 'env': dict(os.environ)}}, open({str(record)!r}, 'w'))\n"
+        "print('ran', sys.argv[1])\n"
+        "print('\\x1b[1mwarned\\x1b[0m', file=sys.stderr)\n"
         "sys.exit(3 if 'FAIL' in os.environ else 0)\n"
     )
     monkeypatch.setattr(
@@ -922,6 +924,158 @@ def test_run_masks_decrypted_secrets_in_the_task_s_output(
     assert "pem ***" in text
     for value in ("deploy-token", "first", "second"):
         assert value not in text
+
+
+def test_run_logs_the_task_s_output(
+    repo: Path, task: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    log = tmp_path / "preview.log"
+    monkeypatch.setenv("FAIL", "1")
+
+    assert run_task(monkeypatch, "shop", "staging", "preview", "--log", str(log)) == 3
+
+    # Both streams; their order is the stand-in's buffering.
+    assert sorted(log.read_text().splitlines()) == ["\x1b[1mwarned\x1b[0m", "ran apps/shop:preview"]
+
+
+def test_run_if_present_runs_a_task_the_app_has(
+    repo: Path, task: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert run_task(monkeypatch, "shop", "staging", "deploy", "--if-present") == 0
+
+    assert json.loads(task.read_text())["task"] == "apps/shop:deploy"
+
+
+def test_run_if_present_passes_without_the_task(
+    repo: Path, task: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert run_task(monkeypatch, "shop", "staging", "smoke", "--if-present") == 0
+
+    assert not task.exists()
+
+
+class FakeIssues:
+    """Stands in for release.github for `comment` and `issue`: serves
+    `comments` and `issues` a page at a time, and records each request."""
+
+    def __init__(self) -> None:
+        self.requests: list[tuple[str, object, str | None]] = []
+        self.comments: list[dict[str, object]] = []
+        self.issues: list[dict[str, object]] = []
+
+    def __call__(self, path: str, body: object = None, method: str | None = None) -> object:
+        self.requests.append((path, body, method))
+        if body is None:
+            listed = self.comments if "/comments?" in path else self.issues
+            page = int(path.rsplit("page=", 1)[1])
+            return listed[(page - 1) * 100 : page * 100]
+        if path == "/repos/owner/lab/issues":
+            return {"number": 9, "html_url": "https://github.com/owner/lab/issues/9"}
+        return {"id": 5, "html_url": "https://github.com/owner/lab/pull/7#issuecomment-5"}
+
+    def writes(self) -> list[tuple[str, object, str | None]]:
+        return [request for request in self.requests if request[1] is not None]
+
+
+@pytest.fixture
+def issues(repo: Path, monkeypatch: pytest.MonkeyPatch) -> FakeIssues:
+    monkeypatch.setenv("GITHUB_REPOSITORY", "owner/lab")
+    monkeypatch.setenv("GITHUB_RUN_ID", "42")
+    fake = FakeIssues()
+    monkeypatch.setattr(release, "github", fake)
+    return fake
+
+
+def preview_log(tmp_path: Path, text: str) -> str:
+    log = tmp_path / "preview.log"
+    log.write_text(text)
+    return str(log)
+
+
+def test_comment_posts_the_preview(
+    issues: FakeIssues, tmp_path: Path, output: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    log = preview_log(tmp_path, "\x1b[32m+ create\x1b[0m worker\n")
+
+    cli(monkeypatch, "comment", "shop", "staging", "7", "success", log)
+
+    [(path, body, method)] = issues.writes()
+    assert (path, method) == ("/repos/owner/lab/issues/7/comments", None)
+    assert isinstance(body, dict)
+    text = body["body"]
+    assert text.startswith("<!-- deploy preview: shop/staging -->\n")
+    assert "Preview of shop in staging: success" in text
+    assert "+ create worker" in text
+    assert "\x1b" not in text
+    assert "https://github.com/owner/lab/actions/runs/42" in text
+    assert outputs(output)["comment"] == {
+        "id": 5,
+        "url": "https://github.com/owner/lab/pull/7#issuecomment-5",
+    }
+
+
+def test_comment_updates_its_own_comment(
+    issues: FakeIssues, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    issues.comments = [{"id": n, "body": "other"} for n in range(100)] + [
+        {"id": 200, "body": "<!-- deploy preview: shop/production -->\nold"},
+        {"id": 300, "body": "<!-- deploy preview: shop/staging -->\nold"},
+    ]
+
+    cli(monkeypatch, "comment", "shop", "staging", "7", "failure", preview_log(tmp_path, "boom"))
+
+    [(path, body, method)] = issues.writes()
+    assert (path, method) == ("/repos/owner/lab/issues/comments/300", "PATCH")
+    assert isinstance(body, dict)
+    assert "Preview of shop in staging: failure" in body["body"]
+
+
+def test_comment_keeps_the_end_of_a_long_preview(
+    issues: FakeIssues, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    log = preview_log(tmp_path, "first line\n" + "x" * deploy.MAX_LOG + "\n```\nthe end\n")
+
+    cli(monkeypatch, "comment", "shop", "staging", "7", "success", log)
+
+    [(_, body, _)] = issues.writes()
+    assert isinstance(body, dict)
+    text = body["body"]
+    assert "first line" not in text
+    assert "the start is cut" in text
+    assert "````text\n" in text  # a fence longer than any in the output
+    assert text.index("the end") < text.rindex("````")
+    assert len(text) < 65_536
+
+
+def test_issue_opens_one_for_a_failed_deploy(
+    issues: FakeIssues, output: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cli(monkeypatch, "issue", "deploy", "shop", "staging", "1.2.0")
+
+    [(path, body, _)] = issues.writes()
+    assert path == "/repos/owner/lab/issues"
+    assert isinstance(body, dict)
+    assert body["title"] == "Deploy failed: shop v1.2.0 to staging"
+    assert "https://github.com/owner/lab/actions/runs/42" in body["body"]
+    assert outputs(output)["issue"] == {"number": 9, "url": "https://github.com/owner/lab/issues/9"}
+
+
+def test_issue_comments_on_the_open_one(
+    issues: FakeIssues, output: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    drift = {"number": 4, "title": "Drift check failed: shop in production", "html_url": "u4"}
+    issues.issues = [
+        {**drift, "number": 3, "pull_request": {}},  # a pull request with the same title
+        drift,
+    ]
+
+    cli(monkeypatch, "issue", "drift", "shop", "production", "1.0.0")
+
+    [(path, body, _)] = issues.writes()
+    assert path == "/repos/owner/lab/issues/4/comments"
+    assert isinstance(body, dict)
+    assert "differs from its stack" in body["body"]
+    assert outputs(output)["issue"] == {"number": 4, "url": "u4"}
 
 
 CHANGELOG = """\

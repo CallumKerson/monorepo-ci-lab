@@ -29,7 +29,8 @@ origin's own credentials. It never moves a pin back: a rollback reverts the
 environment's own Deploy pull request.
 
 Commands that feed a workflow also write their JSON to $GITHUB_OUTPUT when
-it is set (`deployments`, or `pull_request`), so each step is one call:
+it is set (`deployments`, `pull_request`, `comment` or `issue`), so each
+step is one call:
 
   deploy.py changed <before> <after>              the Deployments whose pin changed
   deploy.py list [--task <task>]                  every Deployment, or those with a task
@@ -37,6 +38,10 @@ it is set (`deployments`, or `pull_request`), so each step is one call:
   deploy.py promote <app> <environment> <version> the next one, after `version` deployed
   deploy.py run <app> <environment> <task> [--secrets deploy|preview]
                                                   an app's task for an environment
+  deploy.py comment <app> <environment> <pr> <outcome> <log>
+                                                  a preview's output on its pull request
+  deploy.py issue deploy|drift <app> <environment> <version>
+                                                  an issue about a failed deploy or drift
 """
 
 import argparse
@@ -717,7 +722,36 @@ def run_masked(command: list[str], env: Mapping[str, str], secrets: Iterable[str
     return process.returncode
 
 
-def run_task(app: str, environment: str, task: str, secrets: str | None = None) -> None:
+def tee(command: list[str], env: Mapping[str, str], log: Path) -> int:
+    """Run `command`, copying its output, stderr included, to `log` as well
+    as stdout; its exit code."""
+    with (
+        log.open("w") as out,
+        subprocess.Popen(
+            command,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            errors="replace",
+        ) as process,
+    ):
+        assert process.stdout is not None
+        for line in process.stdout:
+            sys.stdout.write(line)
+            sys.stdout.flush()
+            out.write(line)
+    return process.returncode
+
+
+def run_task(
+    app: str,
+    environment: str,
+    task: str,
+    secrets: str | None = None,
+    log: Path | None = None,
+    if_present: bool = False,
+) -> None:
     """Run the app's task for the environment, and exit as it does.
 
     The task gets the environment's name and its two GitHub environments'
@@ -729,10 +763,16 @@ def run_task(app: str, environment: str, task: str, secrets: str | None = None) 
     task brings its own credentials. Not PYTHONPATH
     either: deploy's mise env sets it for deploy.py, and an app's task sets
     its own.
+
+    With `log`, the task's output also goes to that file, for `comment`.
+    With `if_present`, an app without the task passes, running nothing.
     """
     apps = release.find_apps()
     if app not in apps:
         sys.exit(f"{app} isn't an app")
+    if if_present and f"//{apps[app]}:{task}" not in release.task_names():
+        print(f"{app} has no {task} task: nothing to run", file=sys.stderr)
+        sys.exit(0)
     found = (
         {}
         if secrets is None
@@ -750,9 +790,90 @@ def run_task(app: str, environment: str, task: str, secrets: str | None = None) 
         }
     )
     command = task_command(apps[app], task)
-    if found:
-        sys.exit(run_masked(command, env, found.values()))
-    sys.exit(subprocess.run(command, env=env).returncode)
+    if log is None:
+        if found:
+            sys.exit(run_masked(command, env, found.values()))
+        sys.exit(subprocess.run(command, env=env).returncode)
+    sys.exit(tee(command, env, log))
+
+
+# GitHub's limit on a comment's body is 65,536 characters; leave room for
+# the rest of it.
+MAX_LOG = 60_000
+ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+
+
+def run_url() -> str:
+    """This workflow run's page, from the variables Actions sets."""
+    server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
+    return f"{server}/{release.repository()}/actions/runs/{os.environ.get('GITHUB_RUN_ID', '')}"
+
+
+def every_page(path: str) -> list[Any]:
+    """Every item of a paged GitHub list, `path` having a query already."""
+    items: list[Any] = []
+    page = 1
+    while batch := release.github(f"{path}&per_page=100&page={page}"):
+        items.extend(batch)
+        page += 1
+    return items
+
+
+def comment(app: str, environment: str, number: int, outcome: str, log: Path) -> None:
+    """Post the Deployment's preview, the output in `log`, on pull request
+    `number`, or update the comment an earlier run posted there; emit it as
+    `comment`.
+
+    `outcome` is the preview step's (success, failure, ...). The output loses
+    its colour codes, and its start when it's too long for a comment.
+    """
+    repo = release.repository()
+    marker = f"<!-- deploy preview: {app}/{environment} -->"
+    text = ANSI.sub("", log.read_text(errors="replace") if log.exists() else "")
+    if len(text) > MAX_LOG:
+        text = "[... the start is cut: see the run for the whole output]\n" + text[-MAX_LOG:]
+    fence = "`" * max(3, 1 + max((len(m) for m in re.findall(r"`+", text)), default=0))
+    body = (
+        f"{marker}\n### Preview of {app} in {environment}: {outcome}\n\n"
+        f"<details><summary>Output</summary>\n\n{fence}text\n{text.rstrip()}\n{fence}\n\n"
+        f"</details>\n\n[The run]({run_url()})\n"
+    )
+    comments = every_page(f"/repos/{repo}/issues/{number}/comments?sort=created")
+    mine = next((c for c in comments if c["body"].startswith(marker)), None)
+    if mine is None:
+        posted = release.github(f"/repos/{repo}/issues/{number}/comments", {"body": body})
+    else:
+        posted = release.github(
+            f"/repos/{repo}/issues/comments/{mine['id']}", {"body": body}, method="PATCH"
+        )
+    release.emit("comment", {"id": posted["id"], "url": posted["html_url"]})
+
+
+def issue(kind: str, app: str, environment: str, version: str) -> None:
+    """Open an issue about the Deployment, or comment on the open one with
+    the same title, linking this run; emit it as `issue`.
+
+    `kind` is `deploy`, when deploying `version` failed, or `drift`, when
+    the drift check failed.
+    """
+    repo = release.repository()
+    if kind == "deploy":
+        title = f"Deploy failed: {app} v{version} to {environment}"
+        text = f"Deploying {app} v{version} to {environment} failed: see [the run]({run_url()})."
+    else:
+        title = f"Drift check failed: {app} in {environment}"
+        text = (
+            f"{app}'s live state in {environment} (v{version}) differs from its stack,"
+            f" or the check couldn't run: see [the run]({run_url()})."
+        )
+    found = every_page(f"/repos/{repo}/issues?state=open")
+    same = next((i for i in found if i["title"] == title and "pull_request" not in i), None)
+    if same is None:
+        made = release.github(f"/repos/{repo}/issues", {"title": title, "body": text})
+    else:
+        release.github(f"/repos/{repo}/issues/{same['number']}/comments", {"body": text})
+        made = same
+    release.emit("issue", {"number": made["number"], "url": made["html_url"]})
 
 
 def github_environments(app: str, environment: str) -> tuple[str, str]:
@@ -1096,8 +1217,46 @@ def parser() -> argparse.ArgumentParser:
         help="export this profile's secrets from the Deployment's secrets file,"
         " decrypted with $FNOX_AGE_KEY",
     )
+    command.add_argument("--log", type=Path, help="also write the task's output to this file")
+    command.add_argument(
+        "--if-present",
+        action="store_true",
+        help="pass, running nothing, if the app has no such task",
+    )
     command.set_defaults(
-        run=lambda args: run_task(args.app, args.environment, args.task, args.secrets)
+        run=lambda args: run_task(
+            args.app,
+            args.environment,
+            args.task,
+            secrets=args.secrets,
+            log=args.log,
+            if_present=args.if_present,
+        )
+    )
+    command = commands.add_parser(
+        "comment",
+        help="post a Deployment's preview on its pull request, or update the earlier one",
+    )
+    command.add_argument("app")
+    command.add_argument("environment")
+    command.add_argument("pull_request", type=int)
+    command.add_argument("outcome", help="how the preview ended: success, failure, ...")
+    command.add_argument("log", type=Path, help="the preview's output, from run --log")
+    command.set_defaults(
+        run=lambda args: comment(
+            args.app, args.environment, args.pull_request, args.outcome, args.log
+        )
+    )
+    command = commands.add_parser(
+        "issue",
+        help="open an issue about a failed deploy or drift, or comment on the open one",
+    )
+    command.add_argument("kind", choices=["deploy", "drift"])
+    command.add_argument("app")
+    command.add_argument("environment")
+    command.add_argument("version")
+    command.set_defaults(
+        run=lambda args: issue(args.kind, args.app, args.environment, args.version)
     )
     command = commands.add_parser(
         "setup",

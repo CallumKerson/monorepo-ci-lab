@@ -33,6 +33,14 @@ description = "Run an app's task for an environment, with its Deployment's secre
 tools = { fnox = "1.52.0" }
 run = "uv run --no-project deploy.py run"
 
+[tasks.comment]
+description = "Post a Deployment's preview on its pull request, or update the earlier one: <app> <environment> <pr> <outcome> <log> (needs GH_TOKEN)"
+run = "uv run --no-project deploy.py comment"
+
+[tasks.issue]
+description = "Open an issue about a failed deploy or drift, or comment on the open one: deploy|drift <app> <environment> <version> (needs GH_TOKEN)"
+run = "uv run --no-project deploy.py issue"
+
 # Run locally: `DEPLOY_OP_VAULT=<vault> mise run //deploy:setup -- <environment>
 # <app>`. GitHub calls use the user's `gh` login. For an app with a `setup`
 # task, new FNOX_AGE_KEYs (age-keygen) go to the 1Password vault
