@@ -11,7 +11,9 @@
 #   environments/<environment>/<app>/deployment.toml pins, unpack each
 #   <name>.tar.gz into <name>/ beside it, and run `pulumi preview` or
 #   `pulumi up` with them in $DEPLOY_ASSETS (.cache/deploy-assets, relative
-#   to the program).
+#   to the program). A Pulumi app may export `url`; deploy passes it to the
+#   workflow as the step output `url` (in $GITHUB_OUTPUT, when set), so a
+#   job can show it as its environment's URL. Apps without it set none.
 # - drift: `pulumi refresh --preview-only --expect-no-changes`, which reads
 #   the live state (plain `preview --expect-no-changes` doesn't).
 #
@@ -104,6 +106,18 @@ run_pulumi() {
   return "$status"
 }
 
+# After a deploy, the stack's `url` output as the step output `url`, if the
+# app exports one. Outputs come from Pulumi Cloud's state, so this needs the
+# Pulumi login but not the app's credentials ($PULUMI_EXEC).
+output_url() {
+  [[ -n ${GITHUB_OUTPUT:-} ]] || return 0
+  local url
+  if url=$(pulumi stack output url --stack "$qualified" --non-interactive 2>/dev/null) &&
+    [[ -n $url ]]; then
+    echo "url=$url" >>"$GITHUB_OUTPUT"
+  fi
+}
+
 case $action in
   setup)
     login
@@ -122,6 +136,7 @@ case $action in
     login
     download
     run_pulumi up --yes --diff
+    output_url
     ;;
   drift)
     require_config
