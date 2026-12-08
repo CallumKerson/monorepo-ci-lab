@@ -1,0 +1,12 @@
+[project]
+name = "cloudflare-worker"
+version = "0.1.0"
+requires-python = ">=3.14"
+dependencies = ["pulumi==3.279.0", "pulumi-cloudflare==6.25.0"]
+
+[project.scripts]
+cloudflare-worker-setup = "cloudflare_worker.setup:main"
+
+[build-system]
+requires = ["uv_build==0.13.10"]
+build-backend = "uv_build"

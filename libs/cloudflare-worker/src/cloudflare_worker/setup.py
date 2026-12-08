@@ -1,0 +1,152 @@
+"""Prepare a Cloudflare account for an app's Workers in one environment.
+
+    cloudflare-worker-setup [--account-id ID] WORKER...
+
+An app's `setup` task runs this locally (see the task contract in the root
+.config/mise.toml). It is idempotent:
+
+1. It creates each named Worker that doesn't exist yet, with its workers.dev
+   subdomain on. Pulumi (WorkerDeployment) then manages what runs on it, but
+   never the Worker itself, so per-Worker tokens keep working.
+2. It mints two account-owned parent tokens, each holding `Account API Tokens
+   Write`, so fnox can lease short-lived children from it, plus a role on
+   exactly these Workers: `Individual Workers Editor` for deploys, and
+   `Individual Workers Content Read-Only` for previews and drift checks.
+3. It pipes each straight into `gh secret set CLOUDFLARE_API_TOKEN --env`, for
+   $DEPLOY_GITHUB_ENVIRONMENT and $DEPLOY_PREVIEW_GITHUB_ENVIRONMENT, then
+   deletes the parents an earlier run made for those environments.
+
+A token created with an API token can't hold `Account API Tokens Write`, so
+this authenticates with the account's Global API Key, from CLOUDFLARE_EMAIL and
+CLOUDFLARE_API_KEY. It never prints or writes a token.
+
+The account defaults to the one the Cloudflare lease names in ./fnox.toml, the
+app's only copy of it (fnox can't read a lease's account from anywhere else).
+"""
+
+import argparse
+import json
+import os
+import subprocess
+import tomllib
+import urllib.error
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+API = "https://api.cloudflare.com/client/v4"
+TOKEN_PREFIX = "cloudflare-worker-setup "
+TOKENS_WRITE = "Account API Tokens Write"
+DEPLOY_ROLE = "Individual Workers Editor"
+PREVIEW_ROLE = "Individual Workers Content Read-Only"
+SECRET = "CLOUDFLARE_API_TOKEN"
+
+
+def cloudflare(method: str, path: str, body: Any = None) -> Any:
+    """Call Cloudflare's API with the Global API Key; return the result, every page of a list."""
+    results: list[Any] = []
+    page = 1
+    while True:
+        separator = "&" if "?" in path else "?"
+        url = f"{API}{path}{separator}page={page}" if method == "GET" else f"{API}{path}"
+        request = urllib.request.Request(
+            url,
+            method=method,
+            data=None if body is None else json.dumps(body).encode(),
+            headers={
+                "X-Auth-Email": os.environ["CLOUDFLARE_EMAIL"],
+                "X-Auth-Key": os.environ["CLOUDFLARE_API_KEY"],
+                "Content-Type": "application/json",
+            },
+        )
+        try:
+            with urllib.request.urlopen(request) as response:
+                reply = json.load(response)
+        except urllib.error.HTTPError as error:
+            # The error body names what failed; it never holds a token.
+            raise SystemExit(f"{method} {path}: {error.code} {error.read().decode()}") from None
+        result = reply["result"]
+        if not isinstance(result, list):
+            return result
+        results += result
+        info = reply.get("result_info") or {}
+        if page >= info.get("total_pages", 1):
+            return results
+        page += 1
+
+
+def lease_account_id(fnox_config: Path) -> str:
+    """The account ID of the Cloudflare lease in a fnox config."""
+    leases = tomllib.loads(fnox_config.read_text()).get("leases", {})
+    ids = [lease["account_id"] for lease in leases.values() if lease.get("type") == "cloudflare"]
+    if len(ids) != 1:
+        raise SystemExit(f"{fnox_config} must have exactly one Cloudflare lease")
+    return ids[0]
+
+
+def ensure_workers(account: str, names: list[str]) -> dict[str, str]:
+    """Each Worker's tag (its immutable ID), creating the ones that are missing."""
+    workers = f"/accounts/{account}/workers/workers"
+    existing = {w["name"]: w["id"] for w in cloudflare("GET", workers)}
+    for name in names:
+        if name not in existing:
+            body = {"name": name, "subdomain": {"enabled": True}}
+            existing[name] = cloudflare("POST", workers, body)["id"]
+    return {name: existing[name] for name in names}
+
+
+def parent_policies(account: str, tags: list[str], groups: dict[str, str], role: str) -> list:
+    account_key = f"com.cloudflare.api.account.{account}"
+    workers = {f"com.cloudflare.edge.worker.script.{tag}": "*" for tag in tags}
+    return [
+        {
+            "effect": "allow",
+            "resources": {account_key: "*"},
+            "permission_groups": [{"id": groups[TOKENS_WRITE]}],
+        },
+        {
+            "effect": "allow",
+            "resources": {account_key: workers},
+            "permission_groups": [{"id": groups[role]}],
+        },
+    ]
+
+
+def replace_parent(account: str, environment: str, policies: list) -> None:
+    """Mint a parent for `environment`, store it there, then delete the ones it replaces."""
+    name = f"{TOKEN_PREFIX}{environment}"
+    tokens = f"/accounts/{account}/tokens"
+    earlier = [t["id"] for t in cloudflare("GET", tokens) if t["name"] == name]
+    token = cloudflare("POST", tokens, {"name": name, "policies": policies})
+    subprocess.run(
+        ["gh", "secret", "set", SECRET, "--env", environment],
+        input=token["value"],
+        text=True,
+        check=True,
+        stdout=subprocess.DEVNULL,
+    )
+    for id_ in earlier:
+        cloudflare("DELETE", f"{tokens}/{id_}")
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--account-id", help="the Cloudflare account (default: ./fnox.toml's)")
+    parser.add_argument("workers", nargs="+", metavar="WORKER", help="the app's Workers")
+    args = parser.parse_args(argv)
+    try:
+        deploy = os.environ["DEPLOY_GITHUB_ENVIRONMENT"]
+        preview = os.environ["DEPLOY_PREVIEW_GITHUB_ENVIRONMENT"]
+    except KeyError as missing:
+        raise SystemExit(f"{missing} is not set") from None
+    account = args.account_id or lease_account_id(Path("fnox.toml"))
+
+    tags = list(ensure_workers(account, args.workers).values())
+    permission_groups = cloudflare("GET", f"/accounts/{account}/tokens/permission_groups")
+    groups = {g["name"]: g["id"] for g in permission_groups}
+    replace_parent(account, deploy, parent_policies(account, tags, groups, DEPLOY_ROLE))
+    replace_parent(account, preview, parent_policies(account, tags, groups, PREVIEW_ROLE))
+
+
+if __name__ == "__main__":
+    main()

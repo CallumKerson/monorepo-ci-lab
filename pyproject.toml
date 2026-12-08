@@ -20,4 +20,10 @@ package = false
 
 # Virtual uv workspace root: no [project], so it is not a project in mise's graph.
 [tool.uv.workspace]
-members = ["libs/py-common", "apps/py-cli", "apps/py-lambda", "apps/py-agent"]
+members = [
+  "libs/py-common",
+  "libs/cloudflare-worker",
+  "apps/py-cli",
+  "apps/py-lambda",
+  "apps/py-agent",
+]

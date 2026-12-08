@@ -1,0 +1,21 @@
+include = ["../../../toolsets/python.toml"]
+
+# Shared code for apps deployed as Cloudflare Workers: a Pulumi component that
+# deploys a bundle to an existing Worker, and `cloudflare-worker-setup`, which
+# creates an app's Workers and the parent tokens its deploys mint leases from.
+
+[tasks.typecheck]
+extends = "py:typecheck"
+
+[tasks.test]
+extends = "py:test"
+
+# Installs the whole uv workspace before this project's tasks run. Defined per
+# project (not at the root) so only runs that touch Python install it.
+[deps.uv]
+auto = true
+dir = "../.."
+# The provider takes its tools from the root config (its dir), which has no
+# Python, so on a machine with a global one uv would build the venv with it.
+# Pass this project's pinned Python explicitly.
+run = "uv sync --all-packages --frozen --python \"$(mise -C '{{ config_root }}' which python)\""
