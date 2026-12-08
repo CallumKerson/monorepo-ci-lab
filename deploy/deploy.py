@@ -787,20 +787,10 @@ def apply_github_environment(repo: str, name: str, branches: list[str] | None) -
             print(f"{name}: removed {p['type']} {p['name']}")
 
 
-def run_setup_task(root: str, variables: Mapping[str, str]) -> None:
-    """Run the app's `setup` task with the Deployment's variables.
-
-    A stand-in for the `run` command (#234): once that lands, `setup` runs
-    the task through it instead.
-    """
-    task = subprocess.run(["mise", "run", f"//{root}:setup"], env={**os.environ, **variables})
-    if task.returncode:
-        sys.exit(task.returncode)
-
-
 def setup(environment: str, app: str) -> None:
     """Prepare the Deployment of `app` in `environment`: its GitHub
-    environments, then whatever the app's own `setup` task does.
+    environments, then whatever the app's own `setup` task does, run as
+    `run` runs a task, exiting as it does.
 
     Runs locally with the user's `gh` login. Safe to rerun.
     """
@@ -830,14 +820,7 @@ def setup(environment: str, app: str) -> None:
     if f"//{root}:preview" in tasks:
         apply_github_environment(repo, preview, None)
     if f"//{root}:setup" in tasks:
-        run_setup_task(
-            root,
-            {
-                "DEPLOY_ENVIRONMENT": environment,
-                "DEPLOY_GITHUB_ENVIRONMENT": deploy,
-                "DEPLOY_PREVIEW_GITHUB_ENVIRONMENT": preview,
-            },
-        )
+        run_task(app, environment, "setup")
 
 
 def parser() -> argparse.ArgumentParser:

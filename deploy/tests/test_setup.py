@@ -183,7 +183,10 @@ def test_the_app_s_setup_task_runs_with_the_deployment_s_variables(
 ) -> None:
     monkeypatch.setattr(release, "task_names", lambda: TASKS | {"//apps/shop:setup"})
 
-    setup(monkeypatch, "staging", "shop")
+    with pytest.raises(SystemExit) as exit:
+        setup(monkeypatch, "staging", "shop")
+
+    assert exit.value.code == 0
 
     assert (tmp_path / "mise.log").read_text().splitlines() == [
         "run //apps/shop:setup",
