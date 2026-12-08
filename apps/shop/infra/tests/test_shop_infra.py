@@ -1,5 +1,6 @@
 from pathlib import Path
 
+import pulumi
 import pytest
 import shop_infra
 from cloudflare_worker.testing import (
@@ -52,6 +53,17 @@ def test_the_web_worker_reaches_its_own_environments_api(environment, assets):
         {"name": "ASSETS", "type": "assets"},
     ]
     assert web.inputs["assets"]["directory"] == str(assets / "shop-web" / "assets")
+
+
+@pytest.mark.parametrize("environment", ENVIRONMENTS)
+def test_exports_the_web_workers_url(environment, assets, monkeypatch):
+    exported = {}
+    monkeypatch.setattr(pulumi, "export", exported.__setitem__)
+    mock_runtime(stack=environment)
+
+    declare(shop_infra.main)
+
+    assert exported == {"url": f"https://shop-web-{environment}.cold-lab-14d9.workers.dev"}
 
 
 def test_uses_the_account_its_fnox_lease_names(assets):
