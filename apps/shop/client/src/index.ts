@@ -32,7 +32,9 @@ export function urlFor(base: string, route: Route, params: Record<string, string
     if (value === undefined) throw new Error(`missing parameter: ${key}`);
     return encodeURIComponent(value);
   });
-  return base.replace(/\/+$/, "") + path;
+  let end = base.length;
+  while (end > 0 && base[end - 1] === "/") end--;
+  return base.slice(0, end) + path;
 }
 
 export function parseProducts(body: unknown): Product[] {
