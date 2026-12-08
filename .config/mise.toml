@@ -343,27 +343,27 @@ run = "rm -rf dist && vite build"
 # environments/<environment>/<app>/Pulumi.<environment>.yaml.
 # `preview` and `deploy` first download the release that
 # environments/<environment>/<app>/deployment.toml pins and unpack its
-# assets for the program, in $DEPLOY_ASSETS. See scripts/pulumi-task.sh.
+# assets for the program, in $DEPLOY_ASSETS. See .config/pulumi-task.sh,
+# which lives beside these templates rather than in scripts/: there it would
+# belong to the scripts project, and a change to it would select only that.
+# Outside every project, it selects every project, as a change to the
+# templates does (ADR 13), so each app that deploys with it is checked.
 [task_templates."pulumi:setup"]
 description = "Create this environment's Pulumi stack"
 tools = { pulumi = "3.279.0", gh = "2.106.1", jq = "1.8.2" }
-env = { PULUMI_ORG = "Calaquendi" }
-run = '"$(git rev-parse --show-toplevel)/scripts/pulumi-task.sh" setup'
+run = '"$(git rev-parse --show-toplevel)/.config/pulumi-task.sh" setup'
 
 [task_templates."pulumi:preview"]
 description = "Show what deploy would change in $DEPLOY_ENVIRONMENT"
 tools = { pulumi = "3.279.0", gh = "2.106.1", jq = "1.8.2" }
-env = { PULUMI_ORG = "Calaquendi" }
-run = '"$(git rev-parse --show-toplevel)/scripts/pulumi-task.sh" preview'
+run = '"$(git rev-parse --show-toplevel)/.config/pulumi-task.sh" preview'
 
 [task_templates."pulumi:deploy"]
 description = "Deploy the pinned release to $DEPLOY_ENVIRONMENT"
 tools = { pulumi = "3.279.0", gh = "2.106.1", jq = "1.8.2" }
-env = { PULUMI_ORG = "Calaquendi" }
-run = '"$(git rev-parse --show-toplevel)/scripts/pulumi-task.sh" deploy'
+run = '"$(git rev-parse --show-toplevel)/.config/pulumi-task.sh" deploy'
 
 [task_templates."pulumi:drift"]
 description = "Fail when $DEPLOY_ENVIRONMENT's live state differs from its stack"
 tools = { pulumi = "3.279.0", gh = "2.106.1", jq = "1.8.2" }
-env = { PULUMI_ORG = "Calaquendi" }
-run = '"$(git rev-parse --show-toplevel)/scripts/pulumi-task.sh" drift'
+run = '"$(git rev-parse --show-toplevel)/.config/pulumi-task.sh" drift'

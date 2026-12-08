@@ -1,7 +1,6 @@
 include = ["../../toolsets/python.toml"]
 
-# The lab's measurement harness (scenarios.py, bench.py), pnpm-install.sh and
-# pulumi-task.sh, which the root pulumi:* task templates run.
+# The lab's measurement harness (scenarios.py, bench.py) and pnpm-install.sh.
 
 # CI's planner lives in .github/scripts, with the workflows: a change to it
 # selects every project, as a workflow change does, so the pull request's plan

@@ -28,6 +28,11 @@ extends = "pulumi:drift"
 extends = "pulumi:setup"
 depends = ["setup-workers"]
 
+# Only the maintainer runs this, locally, through the app's `setup`: they run
+# `mise run //deploy:setup -- <environment> shop` under `fnox exec` or
+# `op run`, with CLOUDFLARE_EMAIL and CLOUDFLARE_API_KEY (the account's Global
+# API Key) set from their own secrets. They can't be in this project's
+# fnox.toml, which CI reads and whose only secret is the parent token.
 [tasks.setup-workers]
 description = "Create the environment's Workers and its two parent Cloudflare tokens (needs CLOUDFLARE_EMAIL and CLOUDFLARE_API_KEY)"
 run = 'uv run --frozen --no-sync cloudflare-worker-setup "shop-api-$DEPLOY_ENVIRONMENT" "shop-web-$DEPLOY_ENVIRONMENT"'
