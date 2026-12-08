@@ -33,6 +33,14 @@ description = "Run an app's task for an environment, with its Deployment's secre
 tools = { fnox = "1.52.0" }
 run = "uv run --no-project deploy.py run"
 
+# Run locally: `mise run //deploy:setup -- <environment> <app>`. GitHub calls
+# use the user's `gh` login; the app's own `setup` task may need more (see
+# its description).
+[tasks.setup]
+description = "Create or update a Deployment's GitHub environments, then run the app's setup task"
+tools = { gh = "2.106.1" }
+run = "uv run --no-project deploy.py setup"
+
 [tasks.test]
 description = "Tests for deploy.py, against throwaway repositories"
 # Real fnox and age, with throwaway keys, for the secrets files.

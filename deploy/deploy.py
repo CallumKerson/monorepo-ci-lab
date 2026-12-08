@@ -48,6 +48,7 @@ import subprocess
 import sys
 import tempfile
 import tomllib
+import urllib.parse
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -751,6 +752,86 @@ def run_task(app: str, environment: str, task: str, secrets: str | None = None) 
     sys.exit(subprocess.run(command, env=env).returncode)
 
 
+def github_environments(app: str, environment: str) -> tuple[str, str]:
+    """The Deployment's GitHub environments: deploy, then preview (and drift)."""
+    return f"{app}-{environment}", f"{app}-{environment}-preview"
+
+
+# A GitHub environment's deployment_branch_policy that lets only the branches
+# its branch policies name deploy from it.
+BRANCHES_ONLY = {"protected_branches": False, "custom_branch_policies": True}
+
+
+def apply_github_environment(repo: str, name: str, branches: list[str] | None) -> None:
+    """Create or update GitHub environment `name` so that only `branches` may
+    deploy from it, or any branch when None. Changes only what differs."""
+    path = f"/repos/{repo}/environments/{urllib.parse.quote(name, safe='')}"
+    policy = None if branches is None else BRANCHES_ONLY
+    current = release.github(path)
+    if current is None or current.get("deployment_branch_policy") != policy:
+        release.github(path, {"deployment_branch_policy": policy}, method="PUT")
+        print(f"{name}: {'created' if current is None else 'set its branch policy'}")
+    if branches is None:
+        return
+    policies = release.github(f"{path}/deployment-branch-policies?per_page=100")["branch_policies"]
+    have = {p["name"] for p in policies if p["type"] == "branch"}
+    for branch in branches:
+        if branch not in have:
+            release.github(f"{path}/deployment-branch-policies", {"name": branch, "type": "branch"})
+            print(f"{name}: allowed branch {branch}")
+    for p in policies:
+        if p["type"] != "branch" or p["name"] not in branches:
+            release.github(f"{path}/deployment-branch-policies/{p['id']}", method="DELETE")
+            print(f"{name}: removed {p['type']} {p['name']}")
+
+
+def run_setup_task(root: str, variables: Mapping[str, str]) -> None:
+    """Run the app's `setup` task with the Deployment's variables.
+
+    A stand-in for the `run` command (#234): once that lands, `setup` runs
+    the task through it instead.
+    """
+    task = subprocess.run(["mise", "run", f"//{root}:setup"], env={**os.environ, **variables})
+    if task.returncode:
+        sys.exit(task.returncode)
+
+
+def setup(environment: str, app: str) -> None:
+    """Prepare the Deployment of `app` in `environment`: its GitHub
+    environments, then whatever the app's own `setup` task does.
+
+    Runs locally with the user's `gh` login. Safe to rerun.
+    """
+    config = environments()
+    if environment not in config["order"]:
+        sys.exit(f"environment {environment} isn't in environments.toml's order")
+    apps = release.find_apps()
+    if app not in apps:
+        sys.exit(f"{app} isn't an app")
+    root = apps[app]
+    tasks = release.task_names()
+    if kind(root, tasks) is None:
+        sys.exit(
+            f"{app} isn't deployable (it needs `preview` and `deploy` tasks, or a `pages` task)"
+        )
+    if "GH_TOKEN" not in os.environ:
+        os.environ["GH_TOKEN"] = release.run("gh", "auth", "token").strip()
+    repo = release.repository()
+    deploy, preview = github_environments(app, environment)
+    apply_github_environment(repo, deploy, config.get(environment, {}).get("branches"))
+    if f"//{root}:preview" in tasks:
+        apply_github_environment(repo, preview, None)
+    if f"//{root}:setup" in tasks:
+        run_setup_task(
+            root,
+            {
+                "DEPLOY_ENVIRONMENT": environment,
+                "DEPLOY_GITHUB_ENVIRONMENT": deploy,
+                "DEPLOY_PREVIEW_GITHUB_ENVIRONMENT": preview,
+            },
+        )
+
+
 def parser() -> argparse.ArgumentParser:
     """The command line: one subcommand each, whose `run` takes the parsed arguments."""
     cli = argparse.ArgumentParser(
@@ -801,6 +882,13 @@ def parser() -> argparse.ArgumentParser:
     command.set_defaults(
         run=lambda args: run_task(args.app, args.environment, args.task, args.secrets)
     )
+    command = commands.add_parser(
+        "setup",
+        help="create or update a Deployment's GitHub environments, then run the app's `setup` task",
+    )
+    command.add_argument("environment")
+    command.add_argument("app")
+    command.set_defaults(run=lambda args: setup(args.environment, args.app))
     return cli
 
 
