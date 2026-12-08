@@ -15,5 +15,5 @@ CLOUDFLARE_API_TOKEN = { env = false, description = "Parent token from the GitHu
 [leases.cloudflare]
 type = "cloudflare"
 token_type = "account"
-account_id = "00000000000000000000000000000000"
+account_id = "e5aca98d9898918048472bd06d7cd012"
 duration = "30m"
