@@ -474,6 +474,11 @@ SCENARIOS = (
         "cloudflare-worker library (shared Pulumi code)",
         frozenset({"uv:cloudflare-worker", "uv:shop-infra", "custom:shop"}),
         harmless=(append(CLOUDFLARE_WORKER, "\n\n# Used by every Worker app's Pulumi program.\n"),),
+        # Every Worker version dropped the bindings it was given, so the
+        # shop's web Worker lost its environment's API (shop-infra's tests).
+        breaking=(
+            replace(CLOUDFLARE_WORKER, "all_bindings = list(bindings)", "all_bindings = []"),
+        ),
     ),
 )
 
