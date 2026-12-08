@@ -769,6 +769,8 @@ def apply_github_environment(repo: str, name: str, branches: list[str] | None) -
     policy = None if branches is None else BRANCHES_ONLY
     current = release.github(path)
     if current is None or current.get("deployment_branch_policy") != policy:
+        # The PUT sets the environment's whole protection config: anything it
+        # leaves out, such as required reviewers or a wait timer, is reset.
         release.github(path, {"deployment_branch_policy": policy}, method="PUT")
         print(f"{name}: {'created' if current is None else 'set its branch policy'}")
     if branches is None:
@@ -816,9 +818,15 @@ def setup(environment: str, app: str) -> None:
         )
     if "GH_TOKEN" not in os.environ:
         os.environ["GH_TOKEN"] = release.run("gh", "auth", "token").strip()
+    branches = config.get(environment, {}).get("branches")
+    if branches == []:
+        sys.exit(
+            f"{environment}'s `branches` in environments.toml is empty, so no branch could"
+            " deploy: list at least one, or remove the key to let any branch deploy"
+        )
     repo = release.repository()
     deploy, preview = github_environments(app, environment)
-    apply_github_environment(repo, deploy, config.get(environment, {}).get("branches"))
+    apply_github_environment(repo, deploy, branches)
     if f"//{root}:preview" in tasks:
         apply_github_environment(repo, preview, None)
     if f"//{root}:setup" in tasks:

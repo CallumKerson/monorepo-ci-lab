@@ -231,3 +231,21 @@ def test_setup_refuses_what_it_can_t_deploy(
 
     assert exit.value.code == message
     assert github.requests == []
+
+
+def test_setup_refuses_an_empty_branch_list(
+    github: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write(
+        "environments/environments.toml",
+        ENVIRONMENTS.replace('branches = ["main"]', "branches = []"),
+    )
+
+    with pytest.raises(SystemExit) as exit:
+        setup(monkeypatch, "production", "shop")
+
+    assert exit.value.code == (
+        "production's `branches` in environments.toml is empty, so no branch could deploy:"
+        " list at least one, or remove the key to let any branch deploy"
+    )
+    assert github.requests == []
