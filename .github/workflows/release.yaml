@@ -20,8 +20,6 @@
 # - packslip, packslip-upload: per release of a package with a `binary`
 #   task (a CLI), sign a packslip for its binaries and attach it, so
 #   `mise use packslip:github.com/<repo>/<name>` installs and verifies it.
-# - pages: the same for a package with a `pages` task, deploying what it
-#   leaves in dist/ to GitHub Pages.
 # - open: per release of a deployable package (one with a `deploy` or
 #   `pages` task), once its assets are attached, open or update the Deploy
 #   pull request to the first environment in its Chain (deploy/deploy.py
@@ -95,7 +93,6 @@ jobs:
       releases: ${{ steps.plan.outputs.releases }}
       assets: ${{ toJSON(fromJSON(steps.publish.outputs.published).assets) }}
       binaries: ${{ toJSON(fromJSON(steps.publish.outputs.published).binary) }}
-      pages: ${{ toJSON(fromJSON(steps.publish.outputs.published).pages) }}
       deployable: ${{ toJSON(fromJSON(steps.publish.outputs.published).deployable) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -119,7 +116,8 @@ jobs:
           permission-pull-requests: write
       # Creates a GitHub release, and so its tag, for every merged release
       # that has none, at the commit its pull request merged as, and lists the
-      # new ones with a build, binary or pages task for the jobs below.
+      # new ones with a build or binary task, or that can be deployed, for the
+      # jobs below.
       - name: Publish merged releases
         id: publish
         env:
@@ -326,44 +324,3 @@ jobs:
           TAG: ${{ matrix.tag }}
           BUNDLE: packslip/packslip.${{ matrix.package }}.sigstore.json
         run: gh release upload "$TAG" "$BUNDLE" --clobber --repo "$REPO"
-
-  pages:
-    # Deploys the site at its release's tag, as the assets job builds.
-    needs: plan
-    if: needs.plan.outputs.pages != '[]'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: read
-      pages: write # deploy to GitHub Pages
-      id-token: write # deploy-pages proves the deployment came from this run
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
-    # One deployment at a time; a newer release waits rather than cancels.
-    concurrency:
-      group: pages
-      cancel-in-progress: false
-    strategy:
-      matrix:
-        include: ${{ fromJSON(needs.plan.outputs.pages) }}
-    name: pages ${{ matrix.tag }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: refs/tags/${{ matrix.tag }}
-          persist-credentials: false
-      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
-        with:
-          version: ${{ env.MISE_VERSION }}
-          monorepo: false # `mise run //<root>:pages` installs the project's tools
-          cache: false # a published site: install tools fresh
-      - name: Build the site
-        env:
-          ROOT: ${{ matrix.root }}
-        run: mise run -q "//$ROOT:pages"
-      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
-        with:
-          path: ${{ matrix.root }}/dist
-      - id: deploy
-        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
