@@ -72,7 +72,7 @@ some projects need.
   template or library is the fix once two projects share them, not
   shared tooling.
 - Known exceptions today:
-  - The release workflow's `pages` job runs `actions/deploy-pages`, which
+  - The deploy workflow runs `actions/deploy-pages` for a Pages app, which
     has to be a workflow step. It is keyed on the `pages` task, not on an
     app.
   - Declared edges in the root `.config/mise.toml` name projects, because

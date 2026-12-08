@@ -57,7 +57,7 @@ def commit_all(message: str) -> None:
 
 @pytest.fixture
 def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A repository whose environments pass `check`: the shop in both environments."""
+    """A repository with the shop in both environments (see `valid`)."""
     root = tmp_path / "repo"
     root.mkdir()
     monkeypatch.chdir(root)
@@ -76,6 +76,15 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return root
 
 
+@pytest.fixture
+def valid(repo: Path) -> Path:
+    """`repo` with the site in production too, so every deployable app has a
+    Deployment and `check` passes."""
+    deployment("production", "site", "1.0.0", stack=False)
+    git("tag", "site-v1.0.0")
+    return repo
+
+
 def check(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> list[str]:
     """Run `deploy.py check`; the problems it prints, none when it passes."""
     monkeypatch.setattr("sys.argv", ["deploy.py", "check"])
@@ -87,13 +96,13 @@ def check(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -
 
 
 def test_a_valid_tree_passes(
-    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    valid: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     assert check(monkeypatch, capsys) == []
 
 
 def test_an_environment_not_in_order_fails(
-    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    valid: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     deployment("qa", "shop", "1.1.0")
 
@@ -103,7 +112,7 @@ def test_an_environment_not_in_order_fails(
 
 
 def test_a_directory_for_something_that_isn_t_an_app_fails(
-    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    valid: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     deployment("staging", "shpo", "1.1.0")
 
@@ -111,7 +120,7 @@ def test_a_directory_for_something_that_isn_t_an_app_fails(
 
 
 def test_an_app_that_isn_t_deployable_fails(
-    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    valid: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     deployment("staging", "tool", "1.0.0")
     git("tag", "tool-v1.0.0")
@@ -123,7 +132,7 @@ def test_an_app_that_isn_t_deployable_fails(
 
 
 def test_a_pulumi_app_without_its_stack_config_fails(
-    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    valid: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     Path("environments/production/shop/Pulumi.production.yaml").unlink()
 
@@ -133,7 +142,7 @@ def test_a_pulumi_app_without_its_stack_config_fails(
 
 
 def test_a_pages_app_needs_no_stack_config(
-    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    valid: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     deployment("production", "site", "2.0.0", stack=False)
     git("tag", "site-v2.0.0")
@@ -142,7 +151,7 @@ def test_a_pages_app_needs_no_stack_config(
 
 
 def test_a_version_with_no_release_tag_fails(
-    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    valid: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     deployment("staging", "shop", "1.2.0")
 
@@ -160,7 +169,7 @@ def origin_with_tag(repo: Path, tmp_path: Path, tag: str) -> None:
 
 
 def test_local_tags_need_no_origin(
-    repo: Path,
+    valid: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -172,7 +181,7 @@ def test_local_tags_need_no_origin(
 
 
 def test_an_unreachable_origin_is_reported(
-    repo: Path,
+    valid: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -185,32 +194,32 @@ def test_an_unreachable_origin_is_reported(
 
 
 def test_a_tag_only_the_origin_has_counts(
-    repo: Path,
+    valid: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     # CI's test jobs check out one commit, without tags.
-    origin_with_tag(repo, tmp_path, "shop-v1.2.0")
+    origin_with_tag(valid, tmp_path, "shop-v1.2.0")
     deployment("staging", "shop", "1.2.0")
 
     assert check(monkeypatch, capsys) == []
 
 
 def test_a_legacy_tag_only_the_origin_has_counts(
-    repo: Path,
+    valid: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    origin_with_tag(repo, tmp_path, "shop-1.2.0")
+    origin_with_tag(valid, tmp_path, "shop-1.2.0")
     deployment("staging", "shop", "1.2.0")
 
     assert check(monkeypatch, capsys) == []
 
 
 def test_a_deployment_without_deployment_toml_fails(
-    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    valid: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     Path("environments/staging/shop/deployment.toml").unlink()
 
@@ -218,7 +227,7 @@ def test_a_deployment_without_deployment_toml_fails(
 
 
 def test_a_deployment_without_a_version_fails(
-    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    valid: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     write("environments/staging/shop/deployment.toml", "auto_merge = false\n")
 
@@ -228,7 +237,7 @@ def test_a_deployment_without_a_version_fails(
 
 
 def test_a_deployable_app_with_no_deployment_fails(
-    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    valid: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     for environment in ("staging", "production"):
         for file in Path(f"environments/{environment}/shop").iterdir():
@@ -240,18 +249,20 @@ def test_a_deployable_app_with_no_deployment_fails(
     ]
 
 
-def test_a_pages_app_with_no_deployment_passes_for_now(
-    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+def test_a_pages_app_with_no_deployment_fails(
+    valid: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    # The site has a `pages` task and no Deployment: the release workflow
-    # deploys Pages apps until #238 moves them onto the deploy flow.
-    assert not Path("environments/staging/site").exists()
+    for file in Path("environments/production/site").iterdir():
+        file.unlink()
+    Path("environments/production/site").rmdir()
 
-    assert check(monkeypatch, capsys) == []
+    assert check(monkeypatch, capsys) == [
+        "apps/site: site has a `pages` task but no Deployment in environments/"
+    ]
 
 
 def test_every_problem_is_reported(
-    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    valid: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     deployment("qa", "shop", "1.1.0")
     deployment("staging", "shpo", "1.1.0")
