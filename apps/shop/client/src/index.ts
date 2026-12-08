@@ -19,13 +19,17 @@ export function apiBase(value: string | undefined): string {
   return value;
 }
 
+/**
+ * The URL of a route under `base`, an absolute URL or a same-origin path such
+ * as "/api". The route's path is appended to the base's, never replaces it.
+ */
 export function urlFor(base: string, route: Route, params: Record<string, string> = {}): string {
   const path = route.split(" ")[1].replace(/\{(\w+)\}/g, (_, key: string) => {
     const value = params[key];
     if (value === undefined) throw new Error(`missing parameter: ${key}`);
     return encodeURIComponent(value);
   });
-  return new URL(path, base).toString();
+  return base.replace(/\/+$/, "") + path;
 }
 
 export function parseProducts(body: unknown): Product[] {

@@ -16,13 +16,13 @@ describe("shop web", () => {
     expect(list.textContent).toContain("Shortbread: £3.25");
   });
 
-  it("loads products from the API", async () => {
+  it("loads products from the API at the same origin", async () => {
     const urls: string[] = [];
-    const list = await loadProducts("http://localhost:8080", async (url) => {
+    const list = await loadProducts(async (url) => {
       urls.push(url);
       return { json: async () => PRODUCTS };
     });
-    expect(urls).toEqual(["http://localhost:8080/products"]);
+    expect(urls).toEqual(["/api/products"]);
     expect(list.children).toHaveLength(2);
   });
 });

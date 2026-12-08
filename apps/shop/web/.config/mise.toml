@@ -9,6 +9,13 @@ extends = "ts:lint"
 [tasks.test]
 extends = "ts:test"
 
+# The web Worker's bundle, for the shop's `build` (../.config/mise.toml): the
+# Worker as dist/index.js and the page as its static assets in dist/assets/
+# (see vite.config.ts). Not cached, like the root's release builds.
+[tasks.build]
+description = "Build the web Worker bundle into dist/"
+run = "rm -rf dist && vite build && vite build --ssr src/worker.ts"
+
 # Installs the whole pnpm workspace before this project's tasks run.
 [deps.pnpm]
 auto = true

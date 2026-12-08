@@ -23,6 +23,13 @@ describe("shop client", () => {
     expect(() => urlFor("http://x", "GET /products/{sku}")).toThrow("missing parameter: sku");
   });
 
+  it("keeps a base's path, so the API can sit under a same-origin prefix", () => {
+    expect(urlFor("/api", "GET /products")).toBe("/api/products");
+    expect(urlFor("https://shop.example/api/", "GET /stats")).toBe(
+      "https://shop.example/api/stats",
+    );
+  });
+
   it("parses products and rejects anything else", () => {
     const products = parseProducts([{ sku: "MUG-02", name: "Enamel mug", pence: 1200 }]);
     expect(products.map(priceLabel)).toEqual(["Enamel mug: £12.00"]);

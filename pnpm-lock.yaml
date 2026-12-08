@@ -232,6 +232,9 @@ importers:
       happy-dom:
         specifier: 21.0.4
         version: 21.0.4
+      vite:
+        specifier: 8.4.1
+        version: 8.4.1(@types/node@26.6.11)
 
   apps/ts-cli:
     dependencies:
