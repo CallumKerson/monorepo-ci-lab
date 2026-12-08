@@ -801,13 +801,16 @@ What had to be worked out:
   (`workspace_indicator`), and a tool several projects share through an
   `include` was reported at each project's `include` line: 7 alerts for one
   Python advisory. It is now one alert, on the line of `toolsets/python.toml`
-  that pins it (jdx/mise#16466). Two catches:
+  that pins it (jdx/mise#16466). Two catches, both fixed in hk 2.16.0:
   - mise exits 1 both on advisories and on errors, so the step needs
-    `allow_failure`, and then a failed run (offline, say) only becomes an
+    `allow_failure`, and then a failed run (offline, say) only became an
     `invalid SARIF` parse warning in a passing run, whose empty report would
-    close every alert. The task fails on any parse warning instead.
-  - Through hk the alerts lose their security severity and titles and show
-    as tool `hk` (jdx/hk#1997).
+    close every alert. The task used to fail on any parse warning. Since
+    jdx/hk#2006, hk itself fails and writes no `--sarif` report when a SARIF
+    step fails without printing one, even with `allow_failure`.
+  - Through hk the alerts lost their security severity and titles (jdx/hk#1997).
+    Since jdx/hk#2005 hk keeps both, so code scanning shows each advisory's
+    title and severity. The alerts still show as tool `hk`.
 
 ### Compared with CodeQL
 

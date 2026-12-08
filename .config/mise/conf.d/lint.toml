@@ -29,5 +29,5 @@ osv-scanner = { version = "2.7.1", lazy = true }
 # hk lints shell scripts with it, and jactionlint checks run: scripts with it
 shellcheck = { version = "0.11.0", lazy = true }
 "aqua:owenlamont/ryl" = { version = "0.30.0", lazy = true, lazy_bins = ["ryl"] }
-hk = { version = "2.15.0", lazy = true }
+hk = { version = "2.16.0", lazy = true }
 pkl = { version = "0.33.1", lazy = true }

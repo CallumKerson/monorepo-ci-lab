@@ -59,17 +59,12 @@ cache = { enabled = true }
 [tasks.audit-tools]
 description = "Audit the tools every project pins with mise audit, through hk's audit hook (a mise_audit builtin prototype)"
 dir = "{{ config_root }}/.."
-# `allow_failure` lets advisories through, but mise also exits 1 on an error,
-# printing no SARIF, which hk records only as a parse warning. An empty report
-# would close every open alert, so that fails here.
+# `allow_failure` lets advisories through. mise also exits 1 on an error,
+# printing no SARIF; hk then writes no report and fails, even with
+# `allow_failure`, as an empty one would close every open alert.
 run = """
 mkdir -p reports/audit
-hk run audit --all --format json --sarif reports/audit/tools.sarif > reports/audit/tools.hk.json
-if jq -e '[.steps[].parse_warnings[]?] | length > 0' reports/audit/tools.hk.json > /dev/null; then
-  jq -r '.steps[].parse_warnings[]?' reports/audit/tools.hk.json >&2
-  rm reports/audit/tools.sarif
-  exit 1
-fi
+hk run audit --all --no-fail-fast --sarif reports/audit/tools.sarif
 """
 sources = [
   "**/mise.toml",
