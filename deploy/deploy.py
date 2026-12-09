@@ -7,6 +7,12 @@ a deployment.toml pinning the app's released `version`, and, for an app that
 deploys with Pulumi, its stack config, Pulumi.<environment>.yaml. An app's
 Chain is the environments in `order` where it has a Deployment.
 
+A Deployment whose deployment.toml has no `version` is unpinned: set up, with
+nothing deployed yet, as when no release of the app can deploy. Nothing
+deploys, previews or checks it for drift until the first Deploy pull request
+pins a release. A pin's release must have the tasks that deploy it, read
+from the app's mise config at the release's tag.
+
 A Deployment whose tasks need secrets also has a secrets file, fnox.toml,
 holding them age-encrypted in two fnox profiles: `deploy`, for the GitHub
 environment <app>-<environment>, and `preview`, for
@@ -65,7 +71,7 @@ import tomllib
 import urllib.parse
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 import release
@@ -78,6 +84,9 @@ PROFILES = ("deploy", "preview")
 # The table of a profile in a secrets file that holds its encrypted values.
 SECRETS_TABLE = "secrets"
 MAIN = "main"
+# A Deploy pull request's release notes stop at about this many characters,
+# well under the 65,536 GitHub allows in a pull request's body.
+NOTES_LIMIT = 50_000
 # Who commits a pin when git has no identity configured, as in CI.
 BOT = {
     "GIT_AUTHOR_NAME": "github-actions[bot]",
@@ -179,6 +188,109 @@ def kind(root: str, tasks: set[str]) -> str | None:
     if {f"//{root}:preview", f"//{root}:deploy"} <= tasks:
         return "pulumi"
     return None
+
+
+# Where mise finds a project's tasks, relative to its root: the [tasks]
+# tables of its config files, and its default task directories, of
+# executable files and TOML task files. Not task_config.includes, which no
+# app here sets.
+MISE_CONFIGS = (
+    "mise.toml",
+    ".mise.toml",
+    "mise/config.toml",
+    ".mise/config.toml",
+    ".config/mise.toml",
+    ".config/mise/config.toml",
+)
+MISE_CONF_D = ".config/mise/conf.d/"
+TASK_DIRS = ("mise-tasks/", ".mise-tasks/", "mise/tasks/", ".mise/tasks/", ".config/mise/tasks/")
+# git's modes for an executable file and a symbolic link.
+EXECUTABLE_MODES = ("100755", "120000")
+
+
+def toml_keys(file: str, ref: str, table: str | None = None) -> set[str]:
+    """The keys of the TOML file at `ref`, or of its `table`; none when it
+    isn't valid TOML."""
+    try:
+        found = tomllib.loads(read(Path(file), ref) or "")
+    except tomllib.TOMLDecodeError:
+        return set()
+    return set(found.get(table, {}) if table else found)
+
+
+def tasks_at(root: str, tag: str) -> set[str] | None:
+    """The tasks of the project at `root` in the commit `tag` names, named
+    as `kind` expects, read from git without a checkout; None when the
+    clone hasn't got the tag.
+
+    As mise does, a task directory holds tasks as executable files and as
+    TOML task files (every `.toml`, whose top-level keys are tasks), and
+    skips names starting with `.`. A file task counts under its name both
+    with and without its extension, as mise runs it by either, and a
+    directory's `_default` as the directory.
+    """
+    ref = f"refs/tags/{tag}"
+    try:
+        entries = release.run("git", "ls-tree", "-r", "-z", ref, "--", f"{root}/")
+    except subprocess.CalledProcessError:
+        return None
+    names: set[str] = set()
+    for entry in filter(None, entries.split("\0")):
+        info, file = entry.split("\t", 1)
+        mode = info.split()[0]
+        path = file.removeprefix(f"{root}/")
+        in_conf_d = path.startswith(MISE_CONF_D) and "/" not in path.removeprefix(MISE_CONF_D)
+        if path in MISE_CONFIGS or (in_conf_d and path.endswith(".toml")):
+            names |= toml_keys(file, ref, "tasks")
+            continue
+        task_dir = next((d for d in TASK_DIRS if path.startswith(d)), None)
+        if task_dir is None:
+            continue
+        task = PurePosixPath(path.removeprefix(task_dir))
+        if any(part.startswith(".") for part in task.parts):
+            continue
+        if task.suffix == ".toml":
+            names |= toml_keys(file, ref)
+        elif mode in EXECUTABLE_MODES:
+            if task.name == "_default":
+                task = task.parent
+            names |= {str(name).replace("/", ":") for name in (task, task.with_suffix(""))}
+    return {f"//{root}:{name}" for name in names}
+
+
+def fetch_tags(tags: Iterable[str]) -> None:
+    """Fetch `tags` from origin in one call, as GH_TOKEN when it's set.
+
+    One commit deep into a shallow clone, as CI's, so it stays shallow; a
+    full clone fetches them whole, so it stays full. Raises
+    CalledProcessError when git can't.
+    """
+    shallow = release.run("git", "rev-parse", "--is-shallow-repository").strip() == "true"
+    release.run(
+        "git", "fetch", "-q", "--no-tags", *(["--depth", "1"] if shallow else []), "origin",
+        *(f"+refs/tags/{tag}:refs/tags/{tag}" for tag in tags), env=origin_env(),
+    )  # fmt: skip
+
+
+def released_tasks(releases: Mapping[str, str]) -> dict[str, set[str] | str]:
+    """Each release's tasks, from its tag and its app's project root in
+    `releases`, or why they couldn't be read.
+
+    CI's test jobs check out one commit without tags, so the tags the clone
+    lacks are fetched from origin first, all at once.
+    """
+    found = {tag: tasks_at(root, tag) for tag, root in releases.items()}
+    reason = "it isn't there after fetching"
+    if missing := [tag for tag, tasks in found.items() if tasks is None]:
+        try:
+            fetch_tags(missing)
+            found |= {tag: tasks_at(releases[tag], tag) for tag in missing}
+        except subprocess.CalledProcessError as error:
+            reason = next(iter(error.stderr.strip().splitlines()), "")
+    return {
+        tag: f"couldn't fetch {tag} from origin: {reason}" if tasks is None else tasks
+        for tag, tasks in found.items()
+    }
 
 
 def candidate_tags(deployment: Deployment) -> list[str]:
@@ -345,6 +457,12 @@ def problems(apps: Mapping[str, str], tasks: set[str]) -> list[str]:
         reason = next(iter(error.stderr.strip().splitlines()), "")
         lines.append(f"couldn't read origin's tags: {reason}")
         tags = None
+    pinned = {
+        tag: apps[d.app]
+        for d in found
+        if d.app in apps and tags is not None and (tag := release_tag(d, tags)) is not None
+    }
+    releases = released_tasks(pinned)
     for d in found:
         where = f"{d.path}: "
         if d.environment not in order:
@@ -368,11 +486,21 @@ def problems(apps: Mapping[str, str], tasks: set[str]) -> list[str]:
             lines += [where + line for line in secrets_file_problems(text, d.app, previews)]
         if d.settings is None:
             lines.append(f"{where}deployment.toml is missing")
-        elif d.version is None:
-            lines.append(f"{where}deployment.toml has no version")
-        elif tags is not None and release_tag(d, tags) is None:
+        if d.version is None or tags is None:
+            continue
+        tag = release_tag(d, tags)
+        if tag is None:
             lines.append(
                 f"{where}{d.app} {d.version} has no release tag ({release.tag(d.app, d.version)})"
+            )
+            continue
+        released = releases[tag]
+        if isinstance(released, str):
+            lines.append(where + released)
+        elif kind(apps[d.app], released) is None:
+            lines.append(
+                f"{where}{d.app} {d.version}'s release has no deploy tasks (preview and deploy,"
+                " or pages): pin a newer release, or leave version out until one exists"
             )
     deployed = {d.app for d in found}
     needs = {"pulumi": "`preview` and `deploy` tasks", "pages": "a `pages` task"}
@@ -426,8 +554,9 @@ def changed(before: str, after: str) -> None:
 
 
 def list_deployments(task: str | None) -> None:
-    """Emit, as `deployments`, every Deployment, or those whose app has `task`."""
-    found = deployments()
+    """Emit, as `deployments`, every pinned Deployment, or those whose app
+    has `task`: an unpinned one has nothing deployed to run a task against."""
+    found = [d for d in deployments() if d.version is not None]
     if task is not None:
         apps, tasks = release.find_apps(), release.task_names()
         found = [d for d in found if d.app in apps and f"//{apps[d.app]}:{task}" in tasks]
@@ -448,13 +577,27 @@ def fetch_main() -> str:
 
 def notes(app: str, root: str, pin: str | None, version: str, ref: str) -> str:
     """The changelog sections of every release after `pin`, up to `version`,
-    newest first, from the app's changelog at `ref`."""
-    parts = []
+    newest first, from the app's changelog at `ref`.
+
+    At most about NOTES_LIMIT characters, as for a first pin, which lists
+    every release: then the newest, and a link to the changelog at
+    `version`'s tag for the rest.
+    """
+    parts: list[str] = []
     for heading, body in release.changelog_sections(read(Path(root) / "CHANGELOG.md", ref) or ""):
         if pin is not None and release.heads_release(heading, app, pin):
             break
-        if parts or release.heads_release(heading, app, version):
-            parts.append(f"## {heading}\n\n{body.strip()}\n")
+        if not parts and not release.heads_release(heading, app, version):
+            continue
+        part = f"## {heading}\n\n{body.strip()}\n"
+        if parts and sum(len(p) + 1 for p in parts) + len(part) > NOTES_LIMIT:
+            url = (
+                f"https://github.com/{release.repository()}/blob/"
+                f"{release.tag(app, version)}/{root}/CHANGELOG.md"
+            )
+            parts.append(f"Older releases are in [{app}'s changelog]({url}).\n")
+            break
+        parts.append(part)
     if not parts:
         sys.exit(f"{app}'s changelog has no section for {version} after {pin}")
     return "\n".join(parts)
@@ -469,14 +612,52 @@ def identity() -> dict[str, str]:
         return BOT
 
 
-def pin_commit(deployment: Deployment, version: str, base: str, message: str) -> str:
-    """A commit on `base` that changes only the Deployment's `version` line."""
-    path = deployment.path / "deployment.toml"
-    text, found = re.subn(
-        r'^version = ".*"$', f'version = "{version}"', read(path, base) or "", count=1, flags=re.M
+def with_version(path: Path, text: str, version: str) -> str:
+    """deployment.toml's `text` with its top-level `version` set to `version`,
+    changing nothing else; exits when that isn't what it gets.
+
+    It replaces a `version` line before the first table, keeping a comment
+    after it. An unpinned Deployment gets the line under its file's opening
+    comment when a blank line, a table or the end of the file follows that,
+    so the comment stays about the file; otherwise at the very top, so a
+    comment on the first key stays with it.
+    """
+    line = f'version = "{version}"'
+    table = re.search(r"^[ \t]*\[", text, flags=re.M)
+    end = len(text) if table is None else table.start()
+    top, found = re.subn(
+        r"""^[ \t]*version[ \t]*=[ \t]*(?:"[^"\n]*"|'[^'\n]*')([ \t]*#.*)?$""",
+        lambda m: line + (m[1] or ""),
+        text[:end],
+        count=1,
+        flags=re.M,
     )
-    if not found:
-        text += f'version = "{version}"\n'
+    if found:
+        text = top + text[end:]
+    else:
+        comment = re.match(r"(?:[ \t]*#[^\n]*(?:\n|\Z))*", text)
+        block = comment[0] if comment else ""
+        if block and re.match(r"[ \t]*(?:\n|\[|\Z)", text[len(block) :]):
+            text = block + ("" if block.endswith("\n") else "\n") + f"{line}\n" + text[len(block) :]
+        else:
+            text = f"{line}\n{text}"
+    try:
+        written = tomllib.loads(text).get("version")
+    except tomllib.TOMLDecodeError:
+        written = None
+    if written != version:
+        sys.exit(
+            f"{path}: couldn't pin {version} safely: make its top-level version"
+            ' a line of its own, version = "<version>"'
+        )
+    return text
+
+
+def pin_commit(deployment: Deployment, version: str, base: str, message: str) -> str:
+    """A commit on `base` that changes only the Deployment's top-level
+    `version` (see `with_version`)."""
+    path = deployment.path / "deployment.toml"
+    text = with_version(path, read(path, base) or "", version)
     with tempfile.TemporaryDirectory() as tmp:
         # A throwaway index, so the working tree and its index stay as they are.
         env = {"GIT_INDEX_FILE": str(Path(tmp) / "index"), **identity()}
@@ -599,7 +780,7 @@ def promote(app: str, environment: str, version: str) -> None:
 
     Null at the end of the Chain, or when main's pin for `environment` is no
     longer `version`: another version merged while the job ran, and it hasn't
-    been checked.
+    been checked, or the pin was reverted, leaving the environment unpinned.
     """
     base = fetch_main()
     found = chain(app, base)
@@ -609,6 +790,13 @@ def promote(app: str, environment: str, version: str) -> None:
     index = names.index(environment)
     if index + 1 == len(found):
         print(f"{environment} ends {app}'s Chain: nothing to promote", file=sys.stderr)
+        release.emit("pull_request", None)
+        return
+    if found[index].version is None:
+        print(
+            f"{app} has no release pinned in {environment} now, not {version}: not promoting it",
+            file=sys.stderr,
+        )
         release.emit("pull_request", None)
         return
     if found[index].version != version:
@@ -630,10 +818,7 @@ def checkout(tag: str, directory: Path) -> None:
     the clone's config, which a worktree shares and the app's tasks could read.
     """
     try:
-        release.run(
-            "git", "fetch", "-q", "--no-tags", "--depth", "1", "origin",
-            f"+refs/tags/{tag}:refs/tags/{tag}", env=origin_env(),
-        )  # fmt: skip
+        fetch_tags([tag])
     except subprocess.CalledProcessError as error:
         sys.exit(f"couldn't fetch {tag} from origin: {error.stderr.strip()}")
     release.run("git", "worktree", "add", "-q", "--detach", str(directory), f"refs/tags/{tag}")

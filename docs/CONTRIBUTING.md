@@ -279,9 +279,13 @@ only the conventions below.
   a Pulumi app extends the `pulumi:*` templates, as `apps/shop/infra` does.
 - Each Deployment is a directory, `environments/<environment>/<app>/`, with
   a `deployment.toml` pinning a released `version` and, for a Pulumi app,
-  its stack config. `environments/environments.toml` lists the environments
-  in order with their defaults. `mise run //environments:test` checks them
-  all, and every deployable app needs at least one Deployment.
+  its stack config. Without a `version` it's unpinned: set up, with nothing
+  deployed, and skipped by previews, deploys and drift checks. A pin's
+  release must have the app's deploy tasks; `check` fails one that
+  doesn't, fetching the release's tag from origin when the clone lacks it.
+  `environments/environments.toml` lists the environments in order with
+  their defaults. `mise run //environments:test` checks them all, and
+  every deployable app needs at least one Deployment.
 - A Deployment whose tasks need secrets has a secrets file, `fnox.toml`,
   that holds them age-encrypted: profile `deploy` for deploys and smoke
   checks, `preview` for previews and drift checks. Each GitHub environment
@@ -290,10 +294,12 @@ only the conventions below.
   pages-site, has no file and no key. Never add other secrets to a GitHub
   environment, and never decrypt a secrets file locally: only 1Password
   and the GitHub environments hold the keys.
-- Don't edit pins by hand, except a new Deployment's first pin. A release
-  opens the Deploy pull request for its first environment; merging deploys,
-  and a successful deploy opens the next environment's. To roll back, revert
-  a Deploy pull request.
+- Don't edit pins by hand. A release opens the Deploy pull request for
+  its first environment; merging deploys, and a successful deploy opens
+  the next environment's. To roll back, revert a Deploy pull request.
+  Reverting a Deployment's first pin leaves it unpinned, so nothing
+  deploys it or checks it for drift, but doesn't take down what's running
+  there.
 - To add a Deployment, first run
   `DEPLOY_OP_VAULT=<vault> mise run //deploy:setup -- <environment> <app>`
   locally; it doesn't need the Deployment's directory. It creates the GitHub
@@ -307,9 +313,16 @@ only the conventions below.
   `apps/shop/infra/.config/mise.toml`). Rerunning it is safe: it keeps a
   key when the file has a recipient and the GitHub environment has an
   `FNOX_AGE_KEY`, without checking that they match. Then commit the
-  directory, secrets file included, pinning the current release's version:
-  a new directory counts as a changed pin, so its pull request previews it
-  and merging deploys it.
+  directory, secrets file included, unpinned: a `deployment.toml` with
+  your settings, such as `auto_merge`, and no `version`. The next release
+  of the app opens the Deploy pull request that pins it, for the first
+  environment in its Chain, and Promotion pins the rest. To deploy the
+  app's current release without waiting, a maintainer can run
+  `mise run //deploy:open -- <app> <version>`, which opens the same
+  Deploy pull request for the first environment. For a later environment,
+  `promote` does it from the one before, where that version is pinned:
+  `mise run //deploy:promote -- <app> <previous> <version>`. Both need
+  `GH_TOKEN`, and a release with the app's deploy tasks.
 - Merge a secrets file's pull request promptly after setup. Until it
   merges, jobs read `main`'s file: when setup made a new key, that key
   can't decrypt the file, so the environment's jobs fail. And the shop's

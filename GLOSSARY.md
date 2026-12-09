@@ -146,6 +146,12 @@ An app in an environment: one `environments/<environment>/<app>/`
 directory, whose `deployment.toml` pins the released version it runs.
 _Avoid_: deploy (as a noun), instance
 
+**Unpinned Deployment**:
+A Deployment whose `deployment.toml` has no `version`: set up, with
+nothing deployed yet, until its first Deploy pull request pins a release
+that has the app's deploy tasks.
+_Avoid_: empty Deployment, version 0
+
 **Secrets file**:
 A Deployment's optional `fnox.toml`, beside its `deployment.toml`, holding
 the secrets its tasks need, age-encrypted, in two profiles: `deploy` for
