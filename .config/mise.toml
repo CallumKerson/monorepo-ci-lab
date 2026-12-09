@@ -3,6 +3,8 @@ min_version = "2026.12.3"  # mise audit --monorepo (//scripts:audit-tools)
 monorepo_root = true
 
 [monorepo]
+# Lock every project's tools in the root's .config/mise.lock (ADR 27).
+lockfile = true
 # Every directory that has its own .config/mise.toml. Globs are one level deep.
 # An app group's components are one level further down. `[!.]*`, not `*`:
 # `*` also matches the group's own .config directory and makes it a project.
@@ -30,6 +32,9 @@ affected_ignore = [
   "docs/**",
   ".github/renovate.json",
   ".config/mise/**",
+  # The tool versions it locks are in the toolsets and configs, which select
+  # the projects that use them, so a lock-only change needs no jobs.
+  ".config/mise.lock",
   ".config/hk.pkl",
   ".config/hk/**",
   ".config/typos.toml",
