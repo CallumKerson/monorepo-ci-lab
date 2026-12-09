@@ -836,39 +836,33 @@ def test_run_ignores_the_secrets_file_without_secrets(
     assert run_task(monkeypatch, "shop", "staging", "deploy") == 0
 
 
-def test_run_masks_decrypted_secrets_in_an_actions_log(
+def test_run_masks_decrypted_secrets_in_the_task_s_output(
     repo: Path,
-    task: Path,
     keys: Keys,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
+    # Actions knows only GitHub's secrets, so run masks these itself, and
+    # never prints one to have Actions mask it.
     encrypt(keys, {"deploy": {"TOKEN": "deploy-token", "PEM": "first\nsecond"}}, tmp_path)
     monkeypatch.setenv("FNOX_AGE_KEY", keys.private("deploy"))
-    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    script = (
+        "import os, sys\n"
+        "print('token', os.environ['TOKEN'])\n"
+        "print('pem', os.environ['PEM'], file=sys.stderr)\n"
+        "sys.exit(4)\n"
+    )
+    monkeypatch.setattr(deploy, "task_command", lambda root, name: [sys.executable, "-c", script])
 
-    assert run_task(monkeypatch, "shop", "staging", "deploy", "--secrets", "deploy") == 0
+    assert run_task(monkeypatch, "shop", "staging", "deploy", "--secrets", "deploy") == 4
 
-    masks = {line for line in capfd.readouterr().out.splitlines() if "::add-mask::" in line}
-    assert masks == {"::add-mask::deploy-token", "::add-mask::first", "::add-mask::second"}
-
-
-def test_run_masks_nothing_outside_actions(
-    repo: Path,
-    task: Path,
-    keys: Keys,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    encrypt(keys, {"deploy": {"TOKEN": "deploy-token"}}, tmp_path)
-    monkeypatch.setenv("FNOX_AGE_KEY", keys.private("deploy"))
-    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
-
-    assert run_task(monkeypatch, "shop", "staging", "deploy", "--secrets", "deploy") == 0
-
-    assert "deploy-token" not in capfd.readouterr().out
+    printed = capfd.readouterr()
+    text = printed.out + printed.err
+    assert "token ***" in text
+    assert "pem ***" in text
+    for value in ("deploy-token", "first", "second"):
+        assert value not in text
 
 
 CHANGELOG = """\

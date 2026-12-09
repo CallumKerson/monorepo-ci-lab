@@ -660,15 +660,46 @@ def deployment_secrets(app: str, environment: str, profile: str, directory: Path
     return decrypt(path, profile, key)
 
 
-def mask_in_actions(secrets: Iterable[str]) -> None:
-    """Have Actions mask each secret, and each line of a multi-line one, in
-    the job's log: these come from a file, not GitHub's secrets, so Actions
-    doesn't know them. Nothing outside Actions."""
-    if os.environ.get("GITHUB_ACTIONS") != "true":
-        return
-    for line in sorted({line for value in secrets for line in value.splitlines() if line.strip()}):
-        print(f"::add-mask::{line}")
-    sys.stdout.flush()
+MASK = "***"
+
+
+def masker(secrets: Iterable[str]) -> Any:
+    """A function that replaces each secret, and each line of a multi-line
+    one, with MASK in a line of output: longest first, so a secret that
+    starts another doesn't leave the other's end behind."""
+    values = {part for value in secrets for part in (value, *value.splitlines()) if part.strip()}
+    ordered = sorted(values, key=len, reverse=True)
+
+    def mask(line: str) -> str:
+        for value in ordered:
+            line = line.replace(value, MASK)
+        return line
+
+    return mask
+
+
+def run_masked(command: list[str], env: Mapping[str, str], secrets: Iterable[str]) -> int:
+    """Run `command`, passing its output, stderr included, to stdout with
+    every secret masked; its exit code.
+
+    The secrets come from a file, not GitHub's secrets, so Actions can't
+    mask them in the job's log, and printing them for `::add-mask::` would
+    put them in the log first.
+    """
+    mask = masker(secrets)
+    with subprocess.Popen(
+        command,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        errors="replace",
+    ) as process:
+        assert process.stdout is not None
+        for line in process.stdout:
+            sys.stdout.write(mask(line))
+            sys.stdout.flush()
+    return process.returncode
 
 
 def run_task(app: str, environment: str, task: str, secrets: str | None = None) -> None:
@@ -678,7 +709,7 @@ def run_task(app: str, environment: str, task: str, secrets: str | None = None) 
     names. With `secrets`, a profile (`deploy` or `preview`, as the job's
     GitHub environment is), also each of that profile's secrets in the
     Deployment's secrets file as a variable of its own, so a workflow hands
-    an app its secrets without naming them. Never FNOX_AGE_KEY, which
+    an app its secrets without naming them, and masked in its output. Never FNOX_AGE_KEY, which
     decrypts them: each task brings its own credentials. Not PYTHONPATH
     either: deploy's mise env sets it for deploy.py, and an app's task sets
     its own.
@@ -691,7 +722,6 @@ def run_task(app: str, environment: str, task: str, secrets: str | None = None) 
         if secrets is None
         else deployment_secrets(app, environment, secrets, ENVIRONMENTS / environment / app)
     )
-    mask_in_actions(found.values())
     env = dict(os.environ)
     env.pop("PYTHONPATH", None)
     env.pop("FNOX_AGE_KEY", None)
@@ -703,7 +733,10 @@ def run_task(app: str, environment: str, task: str, secrets: str | None = None) 
             "DEPLOY_PREVIEW_GITHUB_ENVIRONMENT": f"{app}-{environment}-preview",
         }
     )
-    sys.exit(subprocess.run(task_command(apps[app], task), env=env).returncode)
+    command = task_command(apps[app], task)
+    if found:
+        sys.exit(run_masked(command, env, found.values()))
+    sys.exit(subprocess.run(command, env=env).returncode)
 
 
 def parser() -> argparse.ArgumentParser:
