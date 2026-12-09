@@ -288,8 +288,8 @@ only the conventions below.
   holds one secret, `FNOX_AGE_KEY`, which decrypts its profile, and the
   workflows hand the task nothing else. An app without secrets, like
   pages-site, has no file and no key. Never add other secrets to a GitHub
-  environment, and never decrypt a secrets file locally: nobody but CI
-  holds a key.
+  environment, and never decrypt a secrets file locally: only 1Password
+  and the GitHub environments hold the keys.
 - Don't edit pins by hand, except a new Deployment's first pin. A release
   opens the Deploy pull request for its first environment; merging deploys,
   and a successful deploy opens the next environment's. To roll back, revert
@@ -304,12 +304,24 @@ only the conventions below.
   1Password vault `DEPLOY_OP_VAULT` names and the public key in the secrets
   file, and runs the app's own `setup` task, which writes the app's secrets
   into that file. For the shop that needs the Cloudflare Global API Key (see
-  `apps/shop/infra/.config/mise.toml`). Rerunning it is safe: it keeps keys
-  that are both in the file and on GitHub. Then commit the directory,
-  secrets file included, pinning the current release's version: a new
-  directory counts as a changed pin, so its pull request previews it and
-  merging deploys it.
-- To rotate a token, or replace a lost key, rerun setup and commit the
+  `apps/shop/infra/.config/mise.toml`). Rerunning it is safe: it keeps a
+  key when the file has a recipient and the GitHub environment has an
+  `FNOX_AGE_KEY`, without checking that they match. Then commit the
+  directory, secrets file included, pinning the current release's version:
+  a new directory counts as a changed pin, so its pull request previews it
+  and merging deploys it.
+- Merge a secrets file's pull request promptly after setup. Until it
+  merges, jobs read `main`'s file: when setup made a new key, that key
+  can't decrypt the file, so the environment's jobs fail. And the shop's
+  setup keeps only the newest two parent tokens per GitHub environment, the
+  new one and the one `main` holds, so a second run before the first's
+  file merges deletes the token `main` still holds. The next run cleans up
+  the older one.
+- To rotate a token, rerun setup; after a suspected leak, rerun with
+  `--new-keys`
+  (`mise run //deploy:setup -- <environment> <app> --new-keys`), which also
+  replaces a lost key. A leaked key decrypts everything ever encrypted to
+  it from git history, so rotate the key, not just the token. Commit the
   secrets file it changes through a pull request.
 - `mise run //deploy:run -- <app> <environment> preview` runs a task locally
   with your own logins. It runs this checkout's app code: to preview the

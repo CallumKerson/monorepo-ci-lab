@@ -145,9 +145,13 @@ with the secrets committed, encrypted to it.
   profile with only that file in play and `FNOX_IF_MISSING=error`, since
   by default a key that can't decrypt gives a warning and no secrets. Each
   value goes into the task's environment, and `run` masks them in the
-  task's output itself, since Actions doesn't know them, and having
-  Actions mask them with `::add-mask::` would print them first.
-  `FNOX_AGE_KEY` itself never reaches the task.
+  task's output itself, since Actions doesn't know them. It doesn't
+  register them with `::add-mask::`: that means printing each value, which
+  CodeQL flags, and its own masking covers everything the task prints
+  anyway, the preview comment included. `FNOX_AGE_KEY` itself isn't in the
+  task's environment. When fnox can't decrypt, `run` exits with fnox's
+  message, the key masked in it, and says to rerun setup with
+  `--new-keys`.
 - Each Deployment has two GitHub environments: `<app>-<environment>` for
   deploys, with the branch policy from `environments.toml`, and
   `<app>-<environment>-preview` for previews and drift checks, with no
@@ -156,12 +160,16 @@ with the secrets committed, encrypted to it.
   preview runs in no environment. One local command,
   `mise run //deploy:setup -- <environment> <app>`, creates them
   idempotently. For an app with a `setup` task it then makes sure each
-  GitHub environment has an `FNOX_AGE_KEY` matching its profile's
-  recipient, making a new key pair where either is missing (the identity
-  piped to 1Password, in the vault `$DEPLOY_OP_VAULT` names, and to
-  `gh secret set`; the public key into the file, dropping that profile's
-  secrets), and runs the app's own `setup` task with `DEPLOY_FNOX_CONFIG`
-  naming the file. The maintainer commits the file through a pull request.
+  GitHub environment has an `FNOX_AGE_KEY` and its profile a recipient,
+  making a new key pair where either is missing, or for every profile with
+  `--new-keys` (the identity piped to 1Password, in the vault
+  `$DEPLOY_OP_VAULT` names, as an item titled with the date and the start
+  of its public key, and to `gh secret set`; the public key into the file,
+  dropping that profile's secrets). It checks only that both exist, not
+  that they match: setup only runs by hand, so a mismatch shows at once,
+  and `run`'s failure names the fix. Then it runs the app's own `setup`
+  task with `DEPLOY_FNOX_CONFIG` naming the file. The maintainer commits
+  the file through a pull request and merges it promptly.
 - **Pulumi.** Stacks live in the Pulumi organisation `kerson` and are named
   after environments, qualified as `kerson/<environment>` so a local login
   with another default organisation can't reach a same-named stack. CI logs
@@ -181,7 +189,9 @@ with the secrets committed, encrypted to it.
   setup CLI mints the parents with the Global API Key and pipes each
   straight into `fnox set`, which encrypts it into the secrets file's
   `deploy` or `preview` profile; it never prints one or writes one
-  unencrypted.
+  unencrypted. It keeps the newest two parents per GitHub environment, the
+  new one and the one main's file may still hold until the new file
+  merges, and deletes older ones.
 - The Cloudflare account ID (in `apps/shop/infra/fnox.toml`) and the
   account's `workers.dev` subdomain (in the shop's Pulumi program) are
   committed in plain text, by choice. Neither is a secret: the subdomain is
@@ -232,12 +242,15 @@ Pages itself.
   environment, not by account; see above.
 - Every environment's tokens are public as ciphertext. Post-quantum keys
   guard against storing them now to decrypt later, and tokens rotate.
+- A leaked key decrypts every ciphertext encrypted to it, past and future,
+  from git history, so after a suspected leak rotate the key
+  (`//deploy:setup` with `--new-keys`), not just the token.
 - Rotating a token is a pull request that changes the secrets file, not
   `gh secret set`. A workflow names one secret, so no job is handed
   secrets it doesn't need, and CodeQL's
   `actions/excessive-secrets-exposure` has nothing to flag.
-- Losing a private key costs a rerun of setup, which makes a new key and
-  mints the app's tokens again.
+- Losing a private key costs a rerun of setup with `--new-keys`, which
+  makes a new key and mints the app's tokens again.
 - Deploying needs the maintainer once, for the repository: the Pulumi OIDC
   issuer on `kerson`, and auto-merge allowed. Each new Deployment needs the
   maintainer to run `//deploy:setup` locally, with a 1Password vault for
