@@ -18,13 +18,35 @@ Apps are found as the release tooling finds them (release.py): every
 top-level directory in apps/. An app is deployable when it has `preview` and
 `deploy` tasks (it deploys with Pulumi), or a `pages` task (GitHub Pages).
 The tooling knows no app: only these conventions.
+
+A Deploy pull request changes one pin, on branch deploy/<environment>/<app>
+from main, titled `chore(deploy): <app> v<version> to <environment>`. The bot
+pushes the branch to `origin` with git, and calls GitHub's API with the token
+in GH_TOKEN for the repository in GITHUB_REPOSITORY, as release.py does. It
+pushes as GH_TOKEN too, when set, so the push starts the pull request's
+workflows (a job's GITHUB_TOKEN's pushes start none); without it, with
+origin's own credentials. It never moves a pin back: a rollback reverts the
+environment's own Deploy pull request.
+
+Commands that feed a workflow also write their JSON to $GITHUB_OUTPUT when
+it is set (`deployments`, or `pull_request`), so each step is one call:
+
+  deploy.py changed <before> <after>              the Deployments whose pin changed
+  deploy.py list [--task <task>]                  every Deployment, or those with a task
+  deploy.py open <app> <version>                  the Deploy pull request for a release
+  deploy.py promote <app> <environment> <version> the next one, after `version` deployed
+  deploy.py run <app> <environment> <task> [--secrets deploy|preview]
+                                                  an app's task for an environment
 """
 
 import argparse
+import base64
+import json
 import os
 import re
 import subprocess
 import sys
+import tempfile
 import tomllib
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -38,6 +60,26 @@ ORDER_FILE = ENVIRONMENTS / "environments.toml"
 SECRETS_FILE = "fnox.toml"
 # The secrets file's profiles: one per GitHub environment of a Deployment.
 PROFILES = ("deploy", "preview")
+MAIN = "main"
+# Who commits a pin when git has no identity configured, as in CI.
+BOT = {
+    "GIT_AUTHOR_NAME": "github-actions[bot]",
+    "GIT_AUTHOR_EMAIL": "41898282+github-actions[bot]@users.noreply.github.com",
+    "GIT_COMMITTER_NAME": "github-actions[bot]",
+    "GIT_COMMITTER_EMAIL": "41898282+github-actions[bot]@users.noreply.github.com",
+}
+UPDATE_PULL_REQUEST = """mutation($id: ID!, $title: String!, $body: String!) {
+  updatePullRequest(input: {pullRequestId: $id, title: $title, body: $body}) { clientMutationId }
+}"""
+ENABLE_AUTO_MERGE = """mutation($id: ID!) {
+  enablePullRequestAutoMerge(input: {pullRequestId: $id, mergeMethod: SQUASH}) { clientMutationId }
+}"""
+DISABLE_AUTO_MERGE = """mutation($id: ID!) {
+  disablePullRequestAutoMerge(input: {pullRequestId: $id}) { clientMutationId }
+}"""
+AUTO_MERGE_REQUEST = """query($id: ID!) {
+  node(id: $id) { ... on PullRequest { autoMergeRequest { enabledAt } } }
+}"""
 
 
 @dataclass(frozen=True)
@@ -54,6 +96,18 @@ class Deployment:
     @property
     def version(self) -> str | None:
         return (self.settings or {}).get("version")
+
+
+def version_key(version: str) -> tuple[Any, ...]:
+    """A key that orders versions as semver does: each number by value, a
+    pre-release before its release, and build metadata ignored."""
+    core, _, pre = version.split("+", 1)[0].partition("-")
+    numbers = tuple(int(part) for part in core.split("."))
+    if not pre:
+        return (numbers, 1, ())
+    # Numeric identifiers sort by value, and before alphanumeric ones.
+    ids = tuple((0, int(i), "") if i.isdigit() else (1, 0, i) for i in pre.split("."))
+    return (numbers, 0, ids)
 
 
 def read(path: Path, ref: str | None = None) -> str | None:
@@ -125,6 +179,13 @@ def release_tag(deployment: Deployment, tags: set[str]) -> str | None:
     return next((tag for tag in candidate_tags(deployment) if tag in tags), None)
 
 
+def app_root(deployment: Deployment, apps: Mapping[str, str]) -> str:
+    """The Deployment's app's project root; exits when the app is gone."""
+    if deployment.app not in apps:
+        sys.exit(f"{deployment.path}: {deployment.app} isn't an app")
+    return apps[deployment.app]
+
+
 def describe(
     deployment: Deployment, apps: Mapping[str, str], tasks: set[str], tags: set[str]
 ) -> dict[str, str | None]:
@@ -135,7 +196,7 @@ def describe(
         "environment": deployment.environment,
         "version": deployment.version,
         "tag": release_tag(deployment, tags),
-        "kind": kind(apps[deployment.app], tasks),
+        "kind": kind(app_root(deployment, apps), tasks),
     }
 
 
@@ -313,6 +374,383 @@ def check() -> None:
     sys.exit(1 if lines else 0)
 
 
+def matrix(found: Iterable[Deployment]) -> list[dict[str, str | None]]:
+    """The Deployments as workflow matrix entries (see `describe`)."""
+    found = list(found)
+    apps, tasks = release.find_apps(), release.task_names()
+    tags = release_tags(found)
+    return [describe(d, apps, tasks, tags) for d in found]
+
+
+def commit_deployments(ref: str) -> list[Deployment]:
+    """The Deployments at commit `ref`; exits when the clone lacks it."""
+    try:
+        release.run("git", "cat-file", "-e", f"{ref}^{{commit}}")
+    except subprocess.CalledProcessError:
+        sys.exit(
+            f"{ref} isn't a commit in this clone: check out with a fetch depth that"
+            " reaches it (actions/checkout's fetch-depth: 0, or 2 for one commit)"
+        )
+    return deployments(ref)
+
+
+def changed(before: str, after: str) -> None:
+    """Emit, as `deployments`, each Deployment whose pin differs between two commits.
+
+    An all-zero `before`, as a push that creates a branch gives, has none.
+    """
+    olds = [] if re.fullmatch("0+", before) else commit_deployments(before)
+    pins = {(d.app, d.environment): d.version for d in olds}
+    found = [
+        d
+        for d in commit_deployments(after)
+        if d.version is not None and pins.get((d.app, d.environment)) != d.version
+    ]
+    release.emit("deployments", matrix(found))
+
+
+def list_deployments(task: str | None) -> None:
+    """Emit, as `deployments`, every Deployment, or those whose app has `task`."""
+    found = deployments()
+    if task is not None:
+        apps, tasks = release.find_apps(), release.task_names()
+        found = [d for d in found if d.app in apps and f"//{apps[d.app]}:{task}" in tasks]
+    release.emit("deployments", matrix(found))
+
+
+def chain(app: str, ref: str) -> list[Deployment]:
+    """The app's Deployments at `ref`, in environments.toml's order."""
+    found = {d.environment: d for d in deployments(ref) if d.app == app}
+    return [found[e] for e in environment_order(ref) if e in found]
+
+
+def fetch_main() -> str:
+    """The origin's main, fetched: Deploy pull requests start from it."""
+    release.run("git", "fetch", "-q", "origin", MAIN)
+    return release.run("git", "rev-parse", "FETCH_HEAD").strip()
+
+
+def notes(app: str, root: str, pin: str | None, version: str, ref: str) -> str:
+    """The changelog sections of every release after `pin`, up to `version`,
+    newest first, from the app's changelog at `ref`."""
+    parts = []
+    for heading, body in release.changelog_sections(read(Path(root) / "CHANGELOG.md", ref) or ""):
+        if pin is not None and release.heads_release(heading, app, pin):
+            break
+        if parts or release.heads_release(heading, app, version):
+            parts.append(f"## {heading}\n\n{body.strip()}\n")
+    if not parts:
+        sys.exit(f"{app}'s changelog has no section for {version} after {pin}")
+    return "\n".join(parts)
+
+
+def identity() -> dict[str, str]:
+    """The committer to use: git's own when configured, else the bot."""
+    try:
+        release.run("git", "config", "user.email")
+        return {}
+    except subprocess.CalledProcessError:
+        return BOT
+
+
+def pin_commit(deployment: Deployment, version: str, base: str, message: str) -> str:
+    """A commit on `base` that changes only the Deployment's `version` line."""
+    path = deployment.path / "deployment.toml"
+    text, found = re.subn(
+        r'^version = ".*"$', f'version = "{version}"', read(path, base) or "", count=1, flags=re.M
+    )
+    if not found:
+        text += f'version = "{version}"\n'
+    with tempfile.TemporaryDirectory() as tmp:
+        # A throwaway index, so the working tree and its index stay as they are.
+        env = {"GIT_INDEX_FILE": str(Path(tmp) / "index"), **identity()}
+        (Path(tmp) / "deployment.toml").write_text(text)
+        blob = release.run("git", "hash-object", "-w", str(Path(tmp) / "deployment.toml")).strip()
+        release.run("git", "read-tree", base, env=env)
+        release.run("git", "update-index", "--add", "--cacheinfo", f"100644,{blob},{path}", env=env)
+        tree = release.run("git", "write-tree", env=env).strip()
+        return release.run("git", "commit-tree", tree, "-p", base, "-m", message, env=env).strip()
+
+
+def push_env(url: str, token: str) -> dict[str, str]:
+    """git's environment for pushing to `url` as `token`.
+
+    An HTTP header in git's environment config, so the token is in no
+    command line or URL that git or an error could print. Keyed to the URL,
+    which outranks the host-wide header actions/checkout persists. Keeps any
+    config the environment already gives git.
+    """
+    n = int(os.environ.get("GIT_CONFIG_COUNT") or 0)
+    basic = base64.b64encode(f"x-access-token:{token}".encode()).decode()
+    return {
+        "GIT_CONFIG_COUNT": str(n + 1),
+        f"GIT_CONFIG_KEY_{n}": f"http.{url}.extraheader",
+        f"GIT_CONFIG_VALUE_{n}": f"AUTHORIZATION: basic {basic}",
+    }
+
+
+def push(commit: str, branch: str) -> None:
+    """Force-push `commit` to origin's `branch`: as GH_TOKEN when it's set,
+    else with origin's own credentials."""
+    env = {}
+    if token := os.environ.get("GH_TOKEN"):
+        env = push_env(release.run("git", "remote", "get-url", "origin").strip(), token)
+    try:
+        release.run(
+            "git", "push", "-q", "--force", "origin", f"{commit}:refs/heads/{branch}", env=env
+        )
+    except subprocess.CalledProcessError as error:
+        # git's own message: it never includes the header.
+        sys.exit(f"couldn't push {branch} to origin: {error.stderr.strip()}")
+
+
+def graphql(query: str, **variables: str) -> Any:
+    answer = release.github("/graphql", {"query": query, "variables": variables})
+    if errors := answer.get("errors"):
+        sys.exit("GitHub: " + "; ".join(error["message"] for error in errors))
+    return answer["data"]
+
+
+def pull_request(branch: str, title: str, body: str) -> tuple[Mapping[str, Any], bool]:
+    """Open the branch's pull request into main, or update the open one; the
+    pull request, and whether it was already open."""
+    repo = release.repository()
+    owner = repo.split("/")[0]
+    found = release.github(f"/repos/{repo}/pulls?head={owner}:{branch}&base={MAIN}&state=open")
+    if found:
+        graphql(UPDATE_PULL_REQUEST, id=found[0]["node_id"], title=title, body=body)
+        return found[0], True
+    opened = release.github(
+        f"/repos/{repo}/pulls", {"title": title, "head": branch, "base": MAIN, "body": body}
+    )
+    return opened, False
+
+
+def has_auto_merge(node_id: str) -> bool:
+    return graphql(AUTO_MERGE_REQUEST, id=node_id)["node"]["autoMergeRequest"] is not None
+
+
+def propose(
+    deployment: Deployment, version: str, base: str, config: Mapping[str, Any]
+) -> dict[str, Any] | None:
+    """Open or update the Deployment's Deploy pull request for `version`.
+
+    Force-pushes its branch from `base` (main), so it holds only the new pin,
+    and turns auto-merge on when the Deployment's `auto_merge` is true, or off
+    when it's false and an open pull request has it. None, doing nothing,
+    when the pin is already `version` or newer: rolling an environment back
+    is reverting its own Deploy pull request.
+    """
+    app, environment, pinned = deployment.app, deployment.environment, deployment.version
+    if pinned is not None and version_key(pinned) >= version_key(version):
+        newer = "" if version_key(pinned) == version_key(version) else f", newer than {version}"
+        print(f"{app} is already at {pinned} in {environment}{newer}", file=sys.stderr)
+        return None
+    title = f"chore(deploy): {app} v{version} to {environment}"
+    body = notes(app, app_root(deployment, release.find_apps()), pinned, version, base)
+    branch = f"deploy/{environment}/{app}"
+    push(pin_commit(deployment, version, base, title), branch)
+    pull, existed = pull_request(branch, title, body)
+    if auto_merge(deployment, config):
+        graphql(ENABLE_AUTO_MERGE, id=pull["node_id"])
+    elif existed and has_auto_merge(pull["node_id"]):
+        graphql(DISABLE_AUTO_MERGE, id=pull["node_id"])
+    return {"number": pull["number"], "url": pull["html_url"]}
+
+
+def open_pull_request(app: str, version: str) -> None:
+    """Propose `version` to the first environment in the app's Chain; emit the
+    pull request as `pull_request` (null when there's nothing to do)."""
+    base = fetch_main()
+    found = chain(app, base)
+    if not found:
+        print(f"{app} has no Deployment: nothing to open", file=sys.stderr)
+        release.emit("pull_request", None)
+        return
+    release.emit("pull_request", propose(found[0], version, base, environments(base)))
+
+
+def promote(app: str, environment: str, version: str) -> None:
+    """Propose `version`, which a job deployed to `environment` and checked,
+    to the next environment in the app's Chain; emit the pull request as
+    `pull_request`.
+
+    Null at the end of the Chain, or when main's pin for `environment` is no
+    longer `version`: another version merged while the job ran, and it hasn't
+    been checked.
+    """
+    base = fetch_main()
+    found = chain(app, base)
+    names = [d.environment for d in found]
+    if environment not in names:
+        sys.exit(f"{app} has no Deployment in {environment}")
+    index = names.index(environment)
+    if index + 1 == len(found):
+        print(f"{environment} ends {app}'s Chain: nothing to promote", file=sys.stderr)
+        release.emit("pull_request", None)
+        return
+    if found[index].version != version:
+        print(
+            f"{app} is now at {found[index].version} in {environment}, not {version}:"
+            " not promoting it",
+            file=sys.stderr,
+        )
+        release.emit("pull_request", None)
+        return
+    release.emit("pull_request", propose(found[index + 1], version, base, environments(base)))
+
+
+def task_command(root: str, task: str) -> list[str]:
+    return ["mise", "run", f"//{root}:{task}"]
+
+
+def decrypt(path: Path, profile: str, key: str, setup: str) -> dict[str, str]:
+    """The secrets of `profile` in the secrets file at `path`, decrypted
+    with the age identity `key`; exits with fnox's message when it can't,
+    with the key masked in it and no colour codes, and how to make a new key
+    with `setup`, the Deployment's setup command.
+
+    Only `path` counts: an empty global config directory drops the user's,
+    and FNOX_IF_MISSING=error turns fnox's warning about a secret it can't
+    decrypt, after which it would export nothing, into a failure.
+    """
+    with tempfile.TemporaryDirectory() as empty:
+        result = subprocess.run(
+            ["fnox", "-c", str(path), "-P", profile, "export", "-f", "json", "--all"],
+            capture_output=True,
+            text=True,
+            env={
+                **os.environ,
+                "FNOX_AGE_KEY": key,
+                "FNOX_CONFIG_DIR": empty,
+                "FNOX_IF_MISSING": "error",
+                "FNOX_NON_INTERACTIVE": "true",
+                "NO_COLOR": "1",
+            },
+        )
+    if result.returncode != 0:
+        # fnox names what failed; mask the key in case it quotes it.
+        sys.exit(
+            f"couldn't decrypt {path}'s {profile} secrets:\n{masker([key])(result.stderr.strip())}"
+            f"\nif the key and the secrets file don't match, rerun `{setup} --new-keys`"
+            " and merge its file change"
+        )
+    return json.loads(result.stdout)["secrets"]
+
+
+def deployment_secrets(app: str, environment: str, profile: str, directory: Path) -> dict[str, str]:
+    """The Deployment's secrets for `profile` (`deploy` or `preview`), from
+    the secrets file in its `directory`, decrypted with $FNOX_AGE_KEY.
+
+    Empty without the file or without secrets in the profile, as for an app
+    that needs none: then the key isn't needed, and may be empty. Exits,
+    naming the GitHub environment and how to set it up, when the secrets
+    need a key and there's none.
+    """
+    path = directory / SECRETS_FILE
+    text = read(path)
+    if text is None:
+        return {}
+    try:
+        config = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as error:
+        sys.exit(f"{path} isn't valid TOML: {error}")
+    profiles = config.get("profiles", {})
+    settings = profiles.get(profile, {}) if isinstance(profiles, dict) else None
+    secrets = settings.get("secrets", {}) if isinstance(settings, dict) else None
+    if not isinstance(secrets, dict):
+        sys.exit(f"{path} isn't a valid secrets file; run `mise run //deploy:check`")
+    if not secrets:
+        return {}
+    key = os.environ.get("FNOX_AGE_KEY", "")
+    setup = f"mise run //deploy:setup -- {environment} {app}"
+    if not key.strip():
+        github_environment = f"{app}-{environment}" + ("-preview" if profile == "preview" else "")
+        sys.exit(f"{github_environment} has no FNOX_AGE_KEY; run `{setup}`")
+    return decrypt(path, profile, key, setup)
+
+
+MASK = "***"
+
+
+def masker(secrets: Iterable[str]) -> Any:
+    """A function that replaces each secret, and each line of a multi-line
+    one, with MASK in a line of output: longest first, so a secret that
+    starts another doesn't leave the other's end behind."""
+    values = {part for value in secrets for part in (value, *value.splitlines()) if part.strip()}
+    ordered = sorted(values, key=len, reverse=True)
+
+    def mask(line: str) -> str:
+        for value in ordered:
+            line = line.replace(value, MASK)
+        return line
+
+    return mask
+
+
+def run_masked(command: list[str], env: Mapping[str, str], secrets: Iterable[str]) -> int:
+    """Run `command`, passing its output, stderr included, to stdout with
+    every secret masked; its exit code.
+
+    The secrets come from a file, not GitHub's secrets, so Actions doesn't
+    know to mask them. They aren't registered with `::add-mask::`: that
+    means printing each value, which CodeQL flags, and masking the task's
+    output here covers everything it prints anyway.
+    """
+    mask = masker(secrets)
+    with subprocess.Popen(
+        command,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        errors="replace",
+    ) as process:
+        assert process.stdout is not None
+        for line in process.stdout:
+            sys.stdout.write(mask(line))
+            sys.stdout.flush()
+    return process.returncode
+
+
+def run_task(app: str, environment: str, task: str, secrets: str | None = None) -> None:
+    """Run the app's task for the environment, and exit as it does.
+
+    The task gets the environment's name and its two GitHub environments'
+    names. With `secrets`, a profile (`deploy` or `preview`, as the job's
+    GitHub environment is), also each of that profile's secrets in the
+    Deployment's secrets file as a variable of its own, so a workflow hands
+    an app its secrets without naming them, and masked in its output.
+    FNOX_AGE_KEY, which decrypts them, isn't in the task's environment: each
+    task brings its own credentials. Not PYTHONPATH
+    either: deploy's mise env sets it for deploy.py, and an app's task sets
+    its own.
+    """
+    apps = release.find_apps()
+    if app not in apps:
+        sys.exit(f"{app} isn't an app")
+    found = (
+        {}
+        if secrets is None
+        else deployment_secrets(app, environment, secrets, ENVIRONMENTS / environment / app)
+    )
+    env = dict(os.environ)
+    env.pop("PYTHONPATH", None)
+    env.pop("FNOX_AGE_KEY", None)
+    env.update(found)
+    env.update(
+        {
+            "DEPLOY_ENVIRONMENT": environment,
+            "DEPLOY_GITHUB_ENVIRONMENT": f"{app}-{environment}",
+            "DEPLOY_PREVIEW_GITHUB_ENVIRONMENT": f"{app}-{environment}-preview",
+        }
+    )
+    command = task_command(apps[app], task)
+    if found:
+        sys.exit(run_masked(command, env, found.values()))
+    sys.exit(subprocess.run(command, env=env).returncode)
+
+
 def parser() -> argparse.ArgumentParser:
     """The command line: one subcommand each, whose `run` takes the parsed arguments."""
     cli = argparse.ArgumentParser(
@@ -322,6 +760,47 @@ def parser() -> argparse.ArgumentParser:
     commands.add_parser(
         "check", help="fail, naming each problem, if environments/ isn't valid"
     ).set_defaults(run=lambda args: check())
+    command = commands.add_parser(
+        "changed", help="list the Deployments whose pin changed between two commits"
+    )
+    command.add_argument("before")
+    command.add_argument("after")
+    command.set_defaults(run=lambda args: changed(args.before, args.after))
+    command = commands.add_parser(
+        "list", help="list every Deployment, or those whose app has a task"
+    )
+    command.add_argument("--task", help="only Deployments whose app has this task")
+    command.set_defaults(run=lambda args: list_deployments(args.task))
+    command = commands.add_parser(
+        "open", help="open a Deploy pull request for a release, to the app's first environment"
+    )
+    command.add_argument("app")
+    command.add_argument("version")
+    command.set_defaults(run=lambda args: open_pull_request(args.app, args.version))
+    command = commands.add_parser(
+        "promote",
+        help="open a Deploy pull request for the next environment in the app's Chain,"
+        " once a version has deployed to one",
+    )
+    command.add_argument("app")
+    command.add_argument("environment", help="the environment the version deployed to")
+    command.add_argument("version", help="the version deployed and checked there")
+    command.set_defaults(run=lambda args: promote(args.app, args.environment, args.version))
+    command = commands.add_parser(
+        "run", help="run an app's task for an environment, with its Deployment's secrets"
+    )
+    command.add_argument("app")
+    command.add_argument("environment")
+    command.add_argument("task")
+    command.add_argument(
+        "--secrets",
+        choices=PROFILES,
+        help="export this profile's secrets from the Deployment's secrets file,"
+        " decrypted with $FNOX_AGE_KEY",
+    )
+    command.set_defaults(
+        run=lambda args: run_task(args.app, args.environment, args.task, args.secrets)
+    )
     return cli
 
 

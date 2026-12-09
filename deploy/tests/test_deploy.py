@@ -1,4 +1,9 @@
+import base64
+import json
+import os
 import subprocess
+import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
@@ -487,3 +492,975 @@ def test_a_preview_profile_needs_an_app_that_previews(
         "environments/production/site: fnox.toml has profile `preview`, but site has no"
         " `preview` task, so no preview GitHub environment"
     ]
+
+
+def outputs(path: Path) -> dict[str, object]:
+    """The GITHUB_OUTPUT file's values, each decoded from JSON."""
+    lines = path.read_text().splitlines() if path.exists() else []
+    return {key: json.loads(value) for key, _, value in (line.partition("=") for line in lines)}
+
+
+@pytest.fixture
+def output(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The file a command writes its GITHUB_OUTPUT to."""
+    path = tmp_path / "github_output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(path))
+    return path
+
+
+def cli(monkeypatch: pytest.MonkeyPatch, *args: str) -> None:
+    monkeypatch.setattr("sys.argv", ["deploy.py", *args])
+    deploy.main()
+
+
+def bump(environment: str, app: str, version: str) -> str:
+    """Commit a new pin for the Deployment; the commit's ID."""
+    write(f"environments/{environment}/{app}/deployment.toml", f'version = "{version}"\n')
+    commit_all(f"chore(deploy): {app} v{version} to {environment}")
+    return git("rev-parse", "HEAD").strip()
+
+
+def shop(environment: str, version: str, tag: str | None) -> dict[str, str | None]:
+    return {
+        "app": "shop",
+        "environment": environment,
+        "version": version,
+        "tag": tag,
+        "kind": "pulumi",
+    }
+
+
+def test_changed_lists_a_bumped_deployment(
+    repo: Path, output: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git("tag", "shop-v1.2.0")
+    after = bump("staging", "shop", "1.2.0")
+
+    cli(monkeypatch, "changed", "main~1", after)
+
+    assert outputs(output) == {"deployments": [shop("staging", "1.2.0", "shop-v1.2.0")]}
+
+
+def test_changed_counts_a_reverted_pin(
+    repo: Path, output: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    before = bump("staging", "shop", "1.2.0")
+    bump("staging", "shop", "1.1.0")
+
+    cli(monkeypatch, "changed", before, "HEAD")
+
+    assert outputs(output) == {"deployments": [shop("staging", "1.1.0", "shop-v1.1.0")]}
+
+
+def test_changed_lists_several_deployments(
+    repo: Path, output: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git("tag", "site-v2.0.0")
+    git("tag", "before")
+    write("environments/production/shop/deployment.toml", 'version = "1.1.0"\n')
+    deployment("staging", "site", "2.0.0", stack=False)
+    commit_all("chore(deploy): promote the shop and add the site")
+
+    cli(monkeypatch, "changed", "before", "HEAD")
+
+    assert outputs(output) == {
+        "deployments": [
+            shop("production", "1.1.0", "shop-v1.1.0"),
+            {
+                "app": "site",
+                "environment": "staging",
+                "version": "2.0.0",
+                "tag": "site-v2.0.0",
+                "kind": "pages",
+            },
+        ]
+    }
+
+
+def test_changed_ignores_changes_that_aren_t_pins(
+    repo: Path, output: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git("tag", "before")
+    write("apps/shop/file", "changed\n")
+    write("environments/staging/shop/Pulumi.staging.yaml", "config: {shop:debug: true}\n")
+    write(
+        "environments/staging/shop/deployment.toml",
+        '# a comment\nversion = "1.1.0"\nauto_merge = false\n',
+    )
+    commit_all("feat(shop): change the shop and its settings")
+
+    cli(monkeypatch, "changed", "before", "HEAD")
+
+    assert outputs(output) == {"deployments": []}
+
+
+def test_list_lists_every_deployment(
+    repo: Path, output: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git("tag", "site-v2.0.0")
+    deployment("staging", "site", "2.0.0", stack=False)
+
+    cli(monkeypatch, "list")
+
+    assert outputs(output) == {
+        "deployments": [
+            shop("production", "1.0.0", "shop-1.0.0"),
+            shop("staging", "1.1.0", "shop-v1.1.0"),
+            {
+                "app": "site",
+                "environment": "staging",
+                "version": "2.0.0",
+                "tag": "site-v2.0.0",
+                "kind": "pages",
+            },
+        ]
+    }
+
+
+def test_list_takes_only_apps_with_a_task(
+    repo: Path, output: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(release, "task_names", lambda: TASKS | {"//apps/shop:drift"})
+    deployment("staging", "site", "2.0.0", stack=False)
+
+    cli(monkeypatch, "list", "--task", "drift")
+
+    assert outputs(output) == {
+        "deployments": [
+            shop("production", "1.0.0", "shop-1.0.0"),
+            shop("staging", "1.1.0", "shop-v1.1.0"),
+        ]
+    }
+
+
+@pytest.fixture
+def task(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Stand in for `mise run`: the task records its name and environment in
+    the file returned, and fails when the secret FAIL is set."""
+    record = tmp_path / "task.json"
+    script = (
+        "import json, os, sys\n"
+        f"json.dump({{'task': sys.argv[1], 'env': dict(os.environ)}}, open({str(record)!r}, 'w'))\n"
+        "sys.exit(3 if 'FAIL' in os.environ else 0)\n"
+    )
+    monkeypatch.setattr(
+        deploy, "task_command", lambda root, name: [sys.executable, "-c", script, f"{root}:{name}"]
+    )
+    return record
+
+
+def run_task(monkeypatch: pytest.MonkeyPatch, *args: str) -> int:
+    monkeypatch.setattr("sys.argv", ["deploy.py", "run", *args])
+    with pytest.raises(SystemExit) as exit:
+        deploy.main()
+    return exit.value.code
+
+
+def test_run_names_the_environments(
+    repo: Path, task: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert run_task(monkeypatch, "shop", "staging", "deploy") == 0
+
+    ran = json.loads(task.read_text())
+    assert ran["task"] == "apps/shop:deploy"
+    assert ran["env"]["DEPLOY_ENVIRONMENT"] == "staging"
+    assert ran["env"]["DEPLOY_GITHUB_ENVIRONMENT"] == "shop-staging"
+    assert ran["env"]["DEPLOY_PREVIEW_GITHUB_ENVIRONMENT"] == "shop-staging-preview"
+
+
+def test_run_fails_when_the_task_does(
+    repo: Path, task: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FAIL", "1")
+
+    assert run_task(monkeypatch, "shop", "staging", "smoke") == 3
+
+
+# --- Deployment secrets ----------------------------------------------------
+# Real fnox and age (the test task's tools), with throwaway keys made here.
+
+
+@dataclass
+class Keys:
+    """A throwaway age key pair for each profile of a secrets file."""
+
+    directory: Path
+
+    def private(self, profile: str) -> str:
+        return (self.directory / f"{profile}.key").read_text()
+
+    def public(self, profile: str) -> str:
+        return subprocess.run(
+            ["age-keygen", "-y", str(self.directory / f"{profile}.key")],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+
+
+@pytest.fixture
+def keys(tmp_path: Path) -> Keys:
+    directory = tmp_path / "keys"
+    directory.mkdir()
+    for profile in deploy.PROFILES:
+        subprocess.run(
+            ["age-keygen", "-o", str(directory / f"{profile}.key")],
+            check=True,
+            capture_output=True,
+        )
+    return Keys(directory)
+
+
+def encrypt(keys: Keys, secrets: dict[str, dict[str, str]], tmp_path: Path) -> Path:
+    """Write the shop's staging secrets file, each profile's `secrets`
+    encrypted to its own key, as setup does."""
+    path = Path("environments/staging/shop/fnox.toml")
+    path.write_text(
+        "".join(
+            f'[profiles.{profile}.providers.age]\ntype = "age"\n'
+            f'recipients = ["{keys.public(profile)}"]\n\n'
+            for profile in deploy.PROFILES
+        )
+    )
+    empty = tmp_path / "fnox-config"
+    empty.mkdir(exist_ok=True)
+    for profile, values in secrets.items():
+        for name, value in values.items():
+            subprocess.run(
+                ["fnox", "-c", str(path), "-P", profile, "set", name, "--provider", "age"],
+                input=value,
+                text=True,
+                check=True,
+                capture_output=True,
+                env={**os.environ, "FNOX_CONFIG_DIR": str(empty)},
+            )
+    return path
+
+
+def no_fnox(monkeypatch: pytest.MonkeyPatch) -> None:
+    def decrypt(*args: object) -> None:
+        raise AssertionError("fnox ran")
+
+    monkeypatch.setattr(deploy, "decrypt", decrypt)
+
+
+def test_run_without_a_secrets_file_adds_no_secrets(
+    repo: Path, task: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # As in a job whose GitHub environment has no FNOX_AGE_KEY, such as Pages.
+    monkeypatch.setenv("FNOX_AGE_KEY", "")
+    no_fnox(monkeypatch)
+
+    assert run_task(monkeypatch, "shop", "staging", "deploy", "--secrets", "deploy") == 0
+
+    assert "FNOX_AGE_KEY" not in json.loads(task.read_text())["env"]
+
+
+def test_run_without_secrets_in_the_profile_needs_no_key(
+    repo: Path, task: Path, keys: Keys, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    encrypt(keys, {"deploy": {"TOKEN": "deploy-token"}}, tmp_path)
+    monkeypatch.delenv("FNOX_AGE_KEY", raising=False)
+    no_fnox(monkeypatch)
+
+    assert run_task(monkeypatch, "shop", "staging", "preview", "--secrets", "preview") == 0
+
+    assert "TOKEN" not in json.loads(task.read_text())["env"]
+
+
+@pytest.mark.parametrize(
+    ("profile", "github_environment"),
+    [("deploy", "shop-staging"), ("preview", "shop-staging-preview")],
+)
+def test_run_fails_clearly_when_its_secrets_have_no_key(
+    repo: Path,
+    task: Path,
+    keys: Keys,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    profile: str,
+    github_environment: str,
+) -> None:
+    encrypt(keys, {profile: {"TOKEN": "token"}}, tmp_path)
+    monkeypatch.setenv("FNOX_AGE_KEY", "")
+
+    code = run_task(monkeypatch, "shop", "staging", "deploy", "--secrets", profile)
+
+    assert code == (
+        f"{github_environment} has no FNOX_AGE_KEY; run `mise run //deploy:setup -- staging shop`"
+    )
+    assert not task.exists()
+
+
+def test_run_decrypts_the_profile_s_secrets_into_the_task(
+    repo: Path, task: Path, keys: Keys, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    encrypt(
+        keys,
+        {"deploy": {"TOKEN": "deploy-token", "OTHER": "x"}, "preview": {"TOKEN": "preview-token"}},
+        tmp_path,
+    )
+    monkeypatch.setenv("FNOX_AGE_KEY", keys.private("deploy"))
+
+    assert run_task(monkeypatch, "shop", "staging", "deploy", "--secrets", "deploy") == 0
+
+    env = json.loads(task.read_text())["env"]
+    assert env["TOKEN"] == "deploy-token"
+    assert env["OTHER"] == "x"
+    assert "FNOX_AGE_KEY" not in env
+
+
+def test_run_with_the_preview_key_can_t_read_deploy_secrets(
+    repo: Path, task: Path, keys: Keys, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    encrypt(keys, {"deploy": {"TOKEN": "deploy-token"}, "preview": {"TOKEN": "p"}}, tmp_path)
+    monkeypatch.setenv("FNOX_AGE_KEY", keys.private("preview"))
+
+    code = run_task(monkeypatch, "shop", "staging", "deploy", "--secrets", "deploy")
+
+    assert str(code).startswith(
+        "couldn't decrypt environments/staging/shop/fnox.toml's deploy secrets:"
+    )
+    assert str(code).endswith(
+        "\nif the key and the secrets file don't match, rerun"
+        " `mise run //deploy:setup -- staging shop --new-keys` and merge its file change"
+    )
+    assert "deploy-token" not in str(code)
+    assert not task.exists()
+
+
+def test_run_masks_the_key_in_fnox_s_error_and_turns_off_colour(
+    repo: Path,
+    task: Path,
+    keys: Keys,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    encrypt(keys, {"deploy": {"TOKEN": "deploy-token"}}, tmp_path)
+    key = keys.private("deploy")
+    monkeypatch.setenv("FNOX_AGE_KEY", key)
+    # A fnox that fails, echoing the key it was given and NO_COLOR.
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake = bin_dir / "fnox"
+    fake.write_text(
+        "#!/usr/bin/env python3\n"
+        "import os, sys\n"
+        "print('bad key:', os.environ['FNOX_AGE_KEY'], file=sys.stderr)\n"
+        "print('NO_COLOR=' + os.environ.get('NO_COLOR', ''), file=sys.stderr)\n"
+        "sys.exit(1)\n"
+    )
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+
+    code = str(run_task(monkeypatch, "shop", "staging", "deploy", "--secrets", "deploy"))
+
+    assert code.startswith("couldn't decrypt")
+    assert "NO_COLOR=1" in code
+    assert "bad key: ***" in code
+    printed = capfd.readouterr()
+    for line in key.splitlines():
+        if line.strip():
+            assert line not in code + printed.out + printed.err
+    assert not task.exists()
+
+
+@pytest.mark.parametrize(
+    "text", ["profiles = 1\n", '[profiles]\ndeploy = "x"\n', "[profiles.deploy]\nsecrets = 1\n"]
+)
+def test_run_fails_clearly_on_a_secrets_file_of_the_wrong_shape(
+    repo: Path, task: Path, monkeypatch: pytest.MonkeyPatch, text: str
+) -> None:
+    secrets_file(text)
+    no_fnox(monkeypatch)
+
+    code = run_task(monkeypatch, "shop", "staging", "deploy", "--secrets", "deploy")
+
+    assert code == (
+        "environments/staging/shop/fnox.toml isn't a valid secrets file;"
+        " run `mise run //deploy:check`"
+    )
+    assert not task.exists()
+
+
+def test_run_ignores_the_secrets_file_without_secrets(
+    repo: Path, task: Path, keys: Keys, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Locally, a task brings its own credentials.
+    encrypt(keys, {"deploy": {"TOKEN": "deploy-token"}}, tmp_path)
+    monkeypatch.delenv("FNOX_AGE_KEY", raising=False)
+    no_fnox(monkeypatch)
+
+    assert run_task(monkeypatch, "shop", "staging", "deploy") == 0
+
+
+def test_run_masks_decrypted_secrets_in_the_task_s_output(
+    repo: Path,
+    keys: Keys,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    # Actions knows only GitHub's secrets, so run masks these itself, and
+    # never prints one to have Actions mask it.
+    encrypt(keys, {"deploy": {"TOKEN": "deploy-token", "PEM": "first\nsecond"}}, tmp_path)
+    monkeypatch.setenv("FNOX_AGE_KEY", keys.private("deploy"))
+    script = (
+        "import os, sys\n"
+        "print('token', os.environ['TOKEN'])\n"
+        "print('pem', os.environ['PEM'], file=sys.stderr)\n"
+        "sys.exit(4)\n"
+    )
+    monkeypatch.setattr(deploy, "task_command", lambda root, name: [sys.executable, "-c", script])
+
+    assert run_task(monkeypatch, "shop", "staging", "deploy", "--secrets", "deploy") == 4
+
+    printed = capfd.readouterr()
+    text = printed.out + printed.err
+    assert "token ***" in text
+    assert "pem ***" in text
+    for value in ("deploy-token", "first", "second"):
+        assert value not in text
+
+
+CHANGELOG = """\
+# Changelog
+
+## shop [v1.3.0](https://github.com/owner/lab/releases/tag/shop-v1.3.0) (2026-12-03)
+
+### Features
+
+- Three
+
+## shop [v1.2.0](https://github.com/owner/lab/releases/tag/shop-v1.2.0) (2026-12-02)
+
+### Features
+
+- Two
+
+## shop [v1.1.0](https://github.com/owner/lab/releases/tag/shop-v1.1.0) (2026-12-01)
+
+### Features
+
+- One
+
+## shop-1.0.0 (2026-11-30)
+
+### Features
+
+- Zero
+"""
+
+
+class FakeGitHub:
+    """Stands in for release.github: records each request and answers it.
+
+    `pulls` are the open pull requests a search for one finds.
+    """
+
+    def __init__(self) -> None:
+        self.requests: list[tuple[str, object]] = []
+        self.pulls: list[dict[str, object]] = []
+        # The open pull request's autoMergeRequest; None when auto-merge is off.
+        self.auto_merge_request: dict[str, object] | None = None
+
+    def __call__(self, path: str, body: object = None) -> object:
+        self.requests.append((path, body))
+        if path.startswith("/repos/owner/lab/pulls?"):
+            return self.pulls
+        if path == "/repos/owner/lab/pulls":
+            return {"number": 7, "node_id": "PR_7", "html_url": "https://github.com/pull/7"}
+        if path == "/graphql" and isinstance(body, dict) and body["query"].startswith("query"):
+            return {"data": {"node": {"autoMergeRequest": self.auto_merge_request}}}
+        if path == "/graphql":
+            return {"data": {}}
+        raise AssertionError(f"unexpected request {path}")
+
+    def mutations(self) -> list[tuple[str, object]]:
+        """Each GraphQL mutation sent: its name and variables."""
+        sent = []
+        for path, body in self.requests:
+            query = body["query"] if path == "/graphql" and isinstance(body, dict) else ""
+            if query.startswith("mutation"):
+                assert isinstance(body, dict)
+                name = query.split("(", 1)[1].split("(")[0].split()[-1]
+                sent.append((name, body["variables"]))
+        return sent
+
+
+@pytest.fixture
+def github(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FakeGitHub:
+    """The repository with the shop's changelog, pushed to a bare origin, and a
+    fake GitHub for it."""
+    write("apps/shop/CHANGELOG.md", CHANGELOG)
+    commit_all("chore(release): shop v1.3.0")
+    for version in ("1.2.0", "1.3.0"):
+        git("tag", f"shop-v{version}")
+    origin = tmp_path / "origin.git"
+    git("clone", "-q", "--bare", str(repo), str(origin))
+    git("remote", "add", "origin", str(origin))
+    monkeypatch.setenv("GITHUB_REPOSITORY", "owner/lab")
+    fake = FakeGitHub()
+    monkeypatch.setattr(release, "github", fake)
+    return fake
+
+
+def on_origin(*args: str) -> str:
+    return git("--git-dir", git("remote", "get-url", "origin").strip(), *args)
+
+
+def branches() -> list[str]:
+    """The origin's branches."""
+    return on_origin("for-each-ref", "--format=%(refname:short)", "refs/heads").split()
+
+
+def pin(branch: str, environment: str, app: str) -> str:
+    """deployment.toml on the origin's `branch`."""
+    return on_origin("show", f"{branch}:environments/{environment}/{app}/deployment.toml")
+
+
+def opened(fake: FakeGitHub) -> dict[str, object]:
+    """The body of the pull request the bot created."""
+    [body] = [body for path, body in fake.requests if path == "/repos/owner/lab/pulls"]
+    assert isinstance(body, dict)
+    return body
+
+
+def test_open_proposes_the_first_environment(
+    github: FakeGitHub, output: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cli(monkeypatch, "open", "shop", "1.2.0")
+
+    branch = "deploy/staging/shop"
+    assert pin(branch, "staging", "shop") == 'version = "1.2.0"\n'
+    # Only the pin changes, on top of main.
+    assert on_origin("rev-parse", f"{branch}~1") == on_origin("rev-parse", "main")
+    assert on_origin("diff", "--name-only", "main", branch) == (
+        "environments/staging/shop/deployment.toml\n"
+    )
+    assert on_origin("log", "-1", "--format=%s", branch) == (
+        "chore(deploy): shop v1.2.0 to staging\n"
+    )
+    assert opened(github) == {
+        "title": "chore(deploy): shop v1.2.0 to staging",
+        "head": branch,
+        "base": "main",
+        "body": (
+            "## shop [v1.2.0](https://github.com/owner/lab/releases/tag/shop-v1.2.0)"
+            " (2026-12-02)\n\n### Features\n\n- Two\n"
+        ),
+    }
+    assert outputs(output) == {"pull_request": {"number": 7, "url": "https://github.com/pull/7"}}
+
+
+def test_open_keeps_the_rest_of_deployment_toml(
+    github: FakeGitHub, output: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write(
+        "environments/staging/shop/deployment.toml",
+        '# The shop release staging runs.\nversion = "1.1.0"\nauto_merge = true\n',
+    )
+    commit_all("chore: describe the pin")
+    git("push", "-q", "origin", "main")
+
+    cli(monkeypatch, "open", "shop", "1.2.0")
+
+    assert pin("deploy/staging/shop", "staging", "shop") == (
+        '# The shop release staging runs.\nversion = "1.2.0"\nauto_merge = true\n'
+    )
+
+
+def test_open_lists_the_notes_of_skipped_versions_newest_first(
+    github: FakeGitHub, output: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cli(monkeypatch, "open", "shop", "1.3.0")
+
+    body = opened(github)["body"]
+    assert isinstance(body, str)
+    assert [line for line in body.splitlines() if line.startswith("- ")] == ["- Three", "- Two"]
+
+
+def test_open_force_updates_the_branch_and_its_pull_request(
+    github: FakeGitHub, output: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cli(monkeypatch, "open", "shop", "1.2.0")
+    write("apps/shop/file", "a change on main since\n")
+    commit_all("feat(shop): change the shop")
+    git("push", "-q", "origin", "main")
+    github.requests.clear()
+    github.pulls = [{"number": 7, "node_id": "PR_7", "html_url": "https://github.com/pull/7"}]
+
+    cli(monkeypatch, "open", "shop", "1.3.0")
+
+    branch = "deploy/staging/shop"
+    assert pin(branch, "staging", "shop") == 'version = "1.3.0"\n'
+    assert on_origin("rev-parse", f"{branch}~1") == on_origin("rev-parse", "main")
+    assert ("/repos/owner/lab/pulls?head=owner:deploy/staging/shop&base=main&state=open", None) in (
+        github.requests
+    )
+    assert not [path for path, _ in github.requests if path == "/repos/owner/lab/pulls"]
+    update = github.mutations()[0]
+    assert update[0] == "updatePullRequest"
+    assert isinstance(update[1], dict)
+    assert update[1]["id"] == "PR_7"
+    assert update[1]["title"] == "chore(deploy): shop v1.3.0 to staging"
+    assert "- Three" in update[1]["body"]
+
+
+def test_open_enables_auto_merge_when_the_deployment_does(
+    github: FakeGitHub, output: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cli(monkeypatch, "open", "shop", "1.2.0")
+
+    assert github.mutations() == [("enablePullRequestAutoMerge", {"id": "PR_7"})]
+
+
+def test_open_leaves_auto_merge_off_when_the_deployment_does(
+    github: FakeGitHub, output: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write("environments/staging/shop/deployment.toml", 'version = "1.1.0"\nauto_merge = false\n')
+    commit_all("chore: review the shop's staging deploys")
+    git("push", "-q", "origin", "main")
+
+    cli(monkeypatch, "open", "shop", "1.2.0")
+
+    assert opened(github)["title"] == "chore(deploy): shop v1.2.0 to staging"
+    assert github.mutations() == []
+
+
+def test_open_does_nothing_when_the_pin_is_the_version(
+    github: FakeGitHub, output: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cli(monkeypatch, "open", "shop", "1.1.0")
+
+    assert github.requests == []
+    assert branches() == ["main"]
+    assert outputs(output) == {"pull_request": None}
+
+
+def test_open_skips_an_app_with_no_deployment(
+    github: FakeGitHub, output: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cli(monkeypatch, "open", "tool", "1.0.0")
+
+    assert github.requests == []
+    assert branches() == ["main"]
+    assert outputs(output) == {"pull_request": None}
+
+
+def test_promote_proposes_the_next_environment(
+    github: FakeGitHub, output: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cli(monkeypatch, "promote", "shop", "staging", "1.1.0")
+
+    branch = "deploy/production/shop"
+    assert pin(branch, "production", "shop") == 'version = "1.1.0"\n'
+    assert on_origin("rev-parse", f"{branch}~1") == on_origin("rev-parse", "main")
+    assert opened(github) == {
+        "title": "chore(deploy): shop v1.1.0 to production",
+        "head": branch,
+        "base": "main",
+        "body": (
+            "## shop [v1.1.0](https://github.com/owner/lab/releases/tag/shop-v1.1.0)"
+            " (2026-12-01)\n\n### Features\n\n- One\n"
+        ),
+    }
+    # Production has no auto_merge: a person merges it.
+    assert github.mutations() == []
+    assert outputs(output) == {"pull_request": {"number": 7, "url": "https://github.com/pull/7"}}
+
+
+def test_promote_does_nothing_at_the_end_of_the_chain(
+    github: FakeGitHub, output: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cli(monkeypatch, "promote", "shop", "production", "1.0.0")
+
+    assert github.requests == []
+    assert branches() == ["main"]
+    assert outputs(output) == {"pull_request": None}
+
+
+def test_promote_does_nothing_for_a_single_environment_app(
+    github: FakeGitHub, output: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git("tag", "site-v2.0.0")
+    deployment("staging", "site", "2.0.0", stack=False)
+    commit_all("chore(deploy): site v2.0.0 to staging")
+    git("push", "-q", "origin", "main")
+
+    cli(monkeypatch, "promote", "site", "staging", "2.0.0")
+
+    assert github.requests == []
+    assert branches() == ["main"]
+    assert outputs(output) == {"pull_request": None}
+
+
+def test_promote_does_nothing_when_the_pin_has_moved_on(
+    github: FakeGitHub,
+    output: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # 1.2.0 merged to staging while 1.1.0's deploy job ran: 1.2.0 isn't
+    # tested yet, and 1.1.0 is no longer what staging runs.
+    bump("staging", "shop", "1.2.0")
+    git("push", "-q", "origin", "main")
+
+    cli(monkeypatch, "promote", "shop", "staging", "1.1.0")
+
+    assert github.requests == []
+    assert branches() == ["main"]
+    assert outputs(output) == {"pull_request": None}
+    assert "staging" in capsys.readouterr().err
+
+
+def test_promote_does_nothing_when_the_next_pin_is_newer(
+    github: FakeGitHub,
+    output: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # Staging was rolled back to 1.1.0 by reverting its Deploy pull request;
+    # production stays on 1.2.0 until its own is reverted.
+    bump("production", "shop", "1.2.0")
+    git("push", "-q", "origin", "main")
+
+    cli(monkeypatch, "promote", "shop", "staging", "1.1.0")
+
+    assert github.requests == []
+    assert branches() == ["main"]
+    assert outputs(output) == {"pull_request": None}
+    assert "1.2.0" in capsys.readouterr().err
+
+
+def test_open_does_nothing_when_the_pin_is_newer(
+    github: FakeGitHub, output: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cli(monkeypatch, "open", "shop", "1.0.0")
+
+    assert github.requests == []
+    assert branches() == ["main"]
+    assert outputs(output) == {"pull_request": None}
+
+
+def test_open_compares_versions_by_number(
+    github: FakeGitHub, output: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # As strings, "1.10.0" sorts before "1.9.0".
+    bump("staging", "shop", "1.9.0")
+    git("push", "-q", "origin", "main")
+    write("apps/shop/CHANGELOG.md", "# Changelog\n\n## shop [v1.10.0](x) (2026-12-04)\n\n- Ten\n")
+    commit_all("chore(release): shop v1.10.0")
+    git("push", "-q", "origin", "main")
+
+    cli(monkeypatch, "open", "shop", "1.10.0")
+
+    assert pin("deploy/staging/shop", "staging", "shop") == 'version = "1.10.0"\n'
+
+
+@pytest.mark.parametrize(
+    ("older", "newer"),
+    [
+        ("1.9.0", "1.10.0"),
+        ("1.0.0-rc.1", "1.0.0"),
+        ("1.0.0-alpha", "1.0.0-alpha.1"),
+        ("1.0.0-alpha.1", "1.0.0-beta"),
+        ("1.0.0-beta.2", "1.0.0-beta.11"),
+        ("1.0.0-11", "1.0.0-rc"),
+    ],
+)
+def test_versions_order_as_semver_does(older: str, newer: str) -> None:
+    assert deploy.version_key(older) < deploy.version_key(newer)
+
+
+def test_build_metadata_doesn_t_change_a_version() -> None:
+    assert deploy.version_key("1.0.0+build.5") == deploy.version_key("1.0.0")
+
+
+class Calls:
+    """Records each command release.run starts, and the environment it adds."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.calls: list[tuple[tuple[str, ...], dict[str, str]]] = []
+        real = release.run
+
+        def run(*args: str, env: dict[str, str] | None = None) -> str:
+            self.calls.append((args, dict(env or {})))
+            return real(*args, env=env)
+
+        monkeypatch.setattr(release, "run", run)
+
+    def push(self) -> tuple[tuple[str, ...], dict[str, str]]:
+        [call] = [call for call in self.calls if call[0][:2] == ("git", "push")]
+        return call
+
+
+TOKEN = "ghs_s3cr3tvalue"
+BASIC = base64.b64encode(f"x-access-token:{TOKEN}".encode()).decode()
+
+
+def test_open_pushes_with_gh_token_in_a_header(
+    github: FakeGitHub, output: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GH_TOKEN", TOKEN)
+    monkeypatch.delenv("GIT_CONFIG_COUNT", raising=False)
+    calls = Calls(monkeypatch)
+
+    cli(monkeypatch, "open", "shop", "1.2.0")
+
+    args, env = calls.push()
+    url = git("remote", "get-url", "origin").strip()
+    # Keyed to origin's URL, so it outranks the header actions/checkout
+    # persists for the host.
+    assert env == {
+        "GIT_CONFIG_COUNT": "1",
+        "GIT_CONFIG_KEY_0": f"http.{url}.extraheader",
+        "GIT_CONFIG_VALUE_0": f"AUTHORIZATION: basic {BASIC}",
+    }
+    for args, _ in calls.calls:
+        assert not [arg for arg in args if TOKEN in arg or BASIC in arg]
+    assert pin("deploy/staging/shop", "staging", "shop") == 'version = "1.2.0"\n'
+
+
+def test_open_keeps_git_config_from_the_environment(
+    github: FakeGitHub, output: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GH_TOKEN", TOKEN)
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "core.askPass")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "")
+    calls = Calls(monkeypatch)
+
+    cli(monkeypatch, "open", "shop", "1.2.0")
+
+    _, env = calls.push()
+    assert env["GIT_CONFIG_COUNT"] == "2"
+    assert env["GIT_CONFIG_VALUE_1"] == f"AUTHORIZATION: basic {BASIC}"
+
+
+def test_open_pushes_with_origin_s_credentials_without_gh_token(
+    github: FakeGitHub, output: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("GH_TOKEN", raising=False)
+    calls = Calls(monkeypatch)
+
+    cli(monkeypatch, "open", "shop", "1.2.0")
+
+    assert calls.push()[1] == {}
+
+
+def test_a_failed_push_doesn_t_print_the_token(
+    github: FakeGitHub,
+    output: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("GH_TOKEN", TOKEN)
+    hook = Path(git("remote", "get-url", "origin").strip()) / "hooks" / "pre-receive"
+    write(str(hook), "#!/bin/sh\necho rejected >&2\nexit 1\n")
+    hook.chmod(0o755)
+
+    with pytest.raises(SystemExit) as exit:
+        cli(monkeypatch, "open", "shop", "1.2.0")
+
+    message = str(exit.value.code)
+    assert "couldn't push deploy/staging/shop" in message
+    printed = capsys.readouterr()
+    for text in (message, printed.out, printed.err):
+        assert TOKEN not in text
+        assert BASIC not in text
+
+
+def test_open_disables_auto_merge_the_deployment_no_longer_wants(
+    github: FakeGitHub, output: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write("environments/staging/shop/deployment.toml", 'version = "1.1.0"\nauto_merge = false\n')
+    commit_all("chore: review the shop's staging deploys")
+    git("push", "-q", "origin", "main")
+    github.pulls = [{"number": 7, "node_id": "PR_7", "html_url": "https://github.com/pull/7"}]
+    github.auto_merge_request = {"enabledAt": "2026-12-01T00:00:00Z"}
+
+    cli(monkeypatch, "open", "shop", "1.2.0")
+
+    assert [name for name, _ in github.mutations()] == [
+        "updatePullRequest",
+        "disablePullRequestAutoMerge",
+    ]
+    assert github.mutations()[1][1] == {"id": "PR_7"}
+
+
+def test_open_leaves_a_pull_request_without_auto_merge_alone(
+    github: FakeGitHub, output: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write("environments/staging/shop/deployment.toml", 'version = "1.1.0"\nauto_merge = false\n')
+    commit_all("chore: review the shop's staging deploys")
+    git("push", "-q", "origin", "main")
+    github.pulls = [{"number": 7, "node_id": "PR_7", "html_url": "https://github.com/pull/7"}]
+
+    cli(monkeypatch, "open", "shop", "1.2.0")
+
+    assert [name for name, _ in github.mutations()] == ["updatePullRequest"]
+
+
+def test_changed_lists_every_deployment_after_a_zero_before(
+    repo: Path, output: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A push that creates the branch has no commit before it.
+    cli(monkeypatch, "changed", "0" * 40, "HEAD")
+
+    assert outputs(output) == {
+        "deployments": [
+            shop("production", "1.0.0", "shop-1.0.0"),
+            shop("staging", "1.1.0", "shop-v1.1.0"),
+        ]
+    }
+
+
+def test_changed_explains_a_commit_the_clone_lacks(
+    repo: Path, output: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    missing = "1" * 40
+
+    with pytest.raises(SystemExit) as exit:
+        cli(monkeypatch, "changed", missing, "HEAD")
+
+    message = str(exit.value.code)
+    assert missing in message
+    assert "fetch depth" in message
+
+
+def test_list_names_a_deployment_whose_app_is_gone(
+    repo: Path, output: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    deployment("staging", "gone", "1.0.0")
+
+    with pytest.raises(SystemExit) as exit:
+        cli(monkeypatch, "list")
+
+    assert exit.value.code == "environments/staging/gone: gone isn't an app"
+
+
+def test_open_names_a_deployment_whose_app_is_gone(
+    github: FakeGitHub, output: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    deployment("staging", "gone", "1.0.0")
+    commit_all("chore(deploy): gone v1.0.0 to staging")
+    git("push", "-q", "origin", "main")
+
+    with pytest.raises(SystemExit) as exit:
+        cli(monkeypatch, "open", "gone", "1.1.0")
+
+    assert exit.value.code == "environments/staging/gone: gone isn't an app"
+    assert github.requests == []
+
+
+def test_run_drops_the_deploy_tooling_s_python_path(
+    repo: Path, task: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # deploy's mise env sets PYTHONPATH for deploy.py; an app's task brings its own.
+    monkeypatch.setenv("PYTHONPATH", "/deploy:/release")
+
+    assert run_task(monkeypatch, "shop", "staging", "deploy") == 0
+
+    assert "PYTHONPATH" not in json.loads(task.read_text())["env"]

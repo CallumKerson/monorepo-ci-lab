@@ -10,8 +10,33 @@ PYTHONPATH = "{{ config_root }}:{{ config_root }}/../release"
 description = "Fail, naming each problem, if environments/ isn't valid"
 run = "uv run --no-project deploy.py check"
 
+[tasks.open]
+description = "Open a Deploy pull request for an app's release, to its first environment (needs GH_TOKEN)"
+run = "uv run --no-project deploy.py open"
+
+[tasks.promote]
+description = "Open a Deploy pull request for the next environment in an app's Chain, after a version deployed: <app> <environment> <version> (needs GH_TOKEN)"
+run = "uv run --no-project deploy.py promote"
+
+[tasks.changed]
+description = "List the Deployments whose pin changed between two commits, as JSON"
+run = "uv run --no-project deploy.py changed"
+
+[tasks.list]
+description = "List every Deployment, or those whose app has a task, as JSON"
+run = "uv run --no-project deploy.py list"
+
+# With `--secrets deploy|preview`, the task also gets that profile's secrets
+# from the Deployment's secrets file, decrypted with $FNOX_AGE_KEY.
+[tasks.run]
+description = "Run an app's task for an environment, with its Deployment's secrets when given --secrets deploy|preview"
+tools = { fnox = "1.52.0" }
+run = "uv run --no-project deploy.py run"
+
 [tasks.test]
 description = "Tests for deploy.py, against throwaway repositories"
+# Real fnox and age, with throwaway keys, for the secrets files.
+tools = { fnox = "1.52.0", age = "1.4.0" }
 run = "uv run --no-project --with pytest==9.2.0 pytest -q --junit-xml=reports/pytest.junit.xml tests"
 sources = ["*.py", "tests/**/*.py", "../release/release.py", ".config/mise.toml", "../toolsets/python.toml"]
 outputs = ["reports/pytest.junit.xml"]

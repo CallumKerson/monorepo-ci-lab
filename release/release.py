@@ -427,17 +427,27 @@ def queued_branches() -> set[str]:
     return {node["headRefName"] for node in nodes if node["isInMergeQueue"]}
 
 
-def release_notes(root: str, name: str, version: str) -> str:
-    """The body of `version`'s section in the package's changelog.
+def changelog_sections(changelog: str) -> list[tuple[str, str]]:
+    """Each `## ` section of a changelog, newest first: its heading and body."""
+    sections = re.split(r"^## ", changelog, flags=re.MULTILINE)[1:]
+    return [(heading, body) for heading, _, body in (s.partition("\n") for s in sections)]
+
+
+def heads_release(heading: str, name: str, version: str) -> bool:
+    """Whether a changelog section with this heading is `version`'s.
 
     Sections are headed `<name> [v<version>](...)`, or by the tag before
     headings linked the release.
     """
     tags = (tag(name, version), legacy_tag(name, version))
+    return heading.startswith(f"{name} [v{version}]") or heading.split(" ")[0] in tags
+
+
+def release_notes(root: str, name: str, version: str) -> str:
+    """The body of `version`'s section in the package's changelog."""
     changelog = (Path(root) / "CHANGELOG.md").read_text()
-    for section in re.split(r"^## ", changelog, flags=re.MULTILINE)[1:]:
-        heading, _, body = section.partition("\n")
-        if heading.startswith(f"{name} [v{version}]") or heading.split(" ")[0] in tags:
+    for heading, body in changelog_sections(changelog):
+        if heads_release(heading, name, version):
             return body.strip() + "\n"
     sys.exit(f"{name} {version} has no section in {name}'s changelog")
 
