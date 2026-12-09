@@ -4,8 +4,7 @@ Date: 2026-11-23
 
 ## Status
 
-Accepted. `infra/pulumi-py`, which it describes, was removed in
-[#230](https://github.com/CallumKerson/monorepo-ci-lab/issues/230).
+Accepted.
 
 ## Context
 
@@ -14,12 +13,13 @@ mise builds its project graph from the workspace manifests: uv's
 dependencies and, since mise 2026.12.1, Go `require` lines. Some
 dependencies are in no manifest:
 
-- `infra/pulumi-py` packages the Lambda handlers in `apps/ts-lambda` and
-  `apps/py-lambda`, and its tests read their source files. That edge
-  crosses languages.
-- The shop client's tests read the API's `routes.json` contract.
+- The shop client's tests read the API's `routes.json` contract. That edge
+  crosses languages: a TypeScript package reads a Rust crate's file.
 - Every TypeScript project extends `tsconfig.base.json`, which isn't a
   manifest.
+- The Pulumi task templates run `.config/pulumi-task.sh`, and deploys run it
+  from the app's release tag, so a change to it has to release the apps
+  that use it.
 
 Without an edge, a change to the upstream project doesn't select the
 dependent, and CI skips a project the change can break.
