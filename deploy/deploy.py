@@ -41,6 +41,7 @@ it is set (`deployments`, or `pull_request`), so each step is one call:
 
 import argparse
 import base64
+import datetime
 import json
 import os
 import re
@@ -48,6 +49,7 @@ import subprocess
 import sys
 import tempfile
 import tomllib
+import urllib.parse
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -60,6 +62,8 @@ ORDER_FILE = ENVIRONMENTS / "environments.toml"
 SECRETS_FILE = "fnox.toml"
 # The secrets file's profiles: one per GitHub environment of a Deployment.
 PROFILES = ("deploy", "preview")
+# The table of a profile in a secrets file that holds its encrypted values.
+SECRETS_TABLE = "secrets"
 MAIN = "main"
 # Who commits a pin when git has no identity configured, as in CI.
 BOT = {
@@ -260,7 +264,7 @@ def secrets_file_problems(text: str, app: str, previews: bool) -> list[str]:
         lines += [
             f"{where} has `{key}`: only `providers` and `secrets` are allowed"
             for key in profile
-            if key not in ("providers", "secrets")
+            if key not in ("providers", SECRETS_TABLE)
         ]
         providers = profile.get("providers", {})
         if not isinstance(providers, dict):
@@ -286,7 +290,7 @@ def secrets_file_problems(text: str, app: str, previews: bool) -> list[str]:
                     f"{where} provider `{provider}` needs exactly one post-quantum"
                     " recipient (age1pq1…)"
                 )
-        secrets = profile.get("secrets", {})
+        secrets = profile.get(SECRETS_TABLE, {})
         if not isinstance(secrets, dict):
             lines.append(f"{where} `secrets` must be a table")
             secrets = {}
@@ -657,7 +661,7 @@ def deployment_secrets(app: str, environment: str, profile: str, directory: Path
         sys.exit(f"{path} isn't valid TOML: {error}")
     profiles = config.get("profiles", {})
     settings = profiles.get(profile, {}) if isinstance(profiles, dict) else None
-    secrets = settings.get("secrets", {}) if isinstance(settings, dict) else None
+    secrets = settings.get(SECRETS_TABLE, {}) if isinstance(settings, dict) else None
     if not isinstance(secrets, dict):
         sys.exit(f"{path} isn't a valid secrets file; run `mise run //deploy:check`")
     if not secrets:
@@ -751,6 +755,300 @@ def run_task(app: str, environment: str, task: str, secrets: str | None = None) 
     sys.exit(subprocess.run(command, env=env).returncode)
 
 
+def github_environments(app: str, environment: str) -> tuple[str, str]:
+    """The Deployment's GitHub environments: deploy, then preview (and drift)."""
+    return f"{app}-{environment}", f"{app}-{environment}-preview"
+
+
+# A GitHub environment's deployment_branch_policy that lets only the branches
+# its branch policies name deploy from it.
+BRANCHES_ONLY = {"protected_branches": False, "custom_branch_policies": True}
+
+
+def apply_github_environment(repo: str, name: str, branches: list[str] | None) -> None:
+    """Create or update GitHub environment `name` so that only `branches` may
+    deploy from it, or any branch when None. Changes only what differs."""
+    path = f"/repos/{repo}/environments/{urllib.parse.quote(name, safe='')}"
+    policy = None if branches is None else BRANCHES_ONLY
+    current = release.github(path)
+    if current is None or current.get("deployment_branch_policy") != policy:
+        # The PUT sets the environment's whole protection config: anything it
+        # leaves out, such as required reviewers or a wait timer, is reset.
+        release.github(path, {"deployment_branch_policy": policy}, method="PUT")
+        print(f"{name}: {'created' if current is None else 'set its branch policy'}")
+    if branches is None:
+        return
+    policies = release.github(f"{path}/deployment-branch-policies?per_page=100")["branch_policies"]
+    have = {p["name"] for p in policies if p["type"] == "branch"}
+    for branch in branches:
+        if branch not in have:
+            release.github(f"{path}/deployment-branch-policies", {"name": branch, "type": "branch"})
+            print(f"{name}: allowed branch {branch}")
+    for p in policies:
+        if p["type"] != "branch" or p["name"] not in branches:
+            release.github(f"{path}/deployment-branch-policies/{p['id']}", method="DELETE")
+            print(f"{name}: removed {p['type']} {p['name']}")
+
+
+AGE_KEY = "FNOX_AGE_KEY"
+
+
+def read_secrets_file(path: Path) -> dict[str, Any]:
+    """The secrets file at `path`, parsed; empty when there's none. Exits
+    when it isn't TOML, or its profiles, providers or secrets aren't tables."""
+    text = read(path)
+    if text is None:
+        return {}
+    try:
+        config = tomllib.loads(text)
+    except tomllib.TOMLDecodeError:
+        config = {"profiles": None}
+    profiles = config.get("profiles", {})
+    if not (
+        isinstance(profiles, dict)
+        and all(
+            isinstance(profile, dict)
+            and isinstance(profile.get("providers", {}), dict)
+            and all(isinstance(p, dict) for p in profile.get("providers", {}).values())
+            and isinstance(profile.get(SECRETS_TABLE, {}), dict)
+            for profile in profiles.values()
+        )
+    ):
+        sys.exit(f"{path} isn't a valid secrets file; run `mise run //deploy:check`")
+    return config
+
+
+def recipient(config: Mapping[str, Any], profile: str) -> str | None:
+    """The age recipient of `profile` in a secrets file's `config`
+    (from `read_secrets_file`), if any."""
+    providers = config.get("profiles", {}).get(profile, {}).get("providers", {})
+    found = [
+        r
+        for provider in providers.values()
+        if isinstance(provider.get("recipients"), list)
+        for r in provider["recipients"]
+    ]
+    return found[0] if found else None
+
+
+def has_age_key(repo: str, github_environment: str) -> bool:
+    """Whether the GitHub environment has an FNOX_AGE_KEY secret."""
+    name = urllib.parse.quote(github_environment, safe="")
+    return release.github(f"/repos/{repo}/environments/{name}/secrets/{AGE_KEY}") is not None
+
+
+def new_identity() -> str:
+    """A new post-quantum age identity (age 1.4's default): only its
+    AGE-SECRET-KEY-PQ-1… line, without age-keygen's comments. Only ever
+    through pipes."""
+    lines = release.run("age-keygen").splitlines()
+    return next(line for line in lines if line.startswith("AGE-SECRET-KEY-"))
+
+
+def public_key(identity: str) -> str:
+    """The age public key of `identity`, through standard input."""
+    return subprocess.run(
+        ["age-keygen", "-y"], input=identity, capture_output=True, text=True, check=True
+    ).stdout.strip()
+
+
+def save_age_key(repo: str, github_environment: str, identity: str, public: str) -> None:
+    """Save the identity in 1Password, in vault $DEPLOY_OP_VAULT, then as the
+    GitHub environment's FNOX_AGE_KEY: through standard input each time.
+
+    Each key gets an item of its own, titled with the date and the start of
+    its public key, so a new key's item never shares an older one's title.
+    `op` echoes what it writes, so none of its output is shown.
+    """
+    vault = os.environ["DEPLOY_OP_VAULT"]
+    today = datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%d")
+    title = f"{repo} {github_environment} {AGE_KEY} {today} {public.removeprefix('age1pq1')[:12]}"
+    item = {
+        "title": title,
+        "category": "PASSWORD",
+        "fields": [
+            {
+                "id": "password",
+                "type": "CONCEALED",
+                "purpose": "PASSWORD",
+                "label": "password",
+                "value": identity,
+            },
+            {
+                "id": "notesPlain",
+                "type": "STRING",
+                "purpose": "NOTES",
+                "label": "notesPlain",
+                "value": f"The age identity in GitHub environment {github_environment}'s"
+                f" {AGE_KEY}, made {today}. Its public key: {public}. Each new key gets"
+                " an item of its own, so older ones may remain: the current one is the"
+                " item whose public key matches the recipient for this GitHub"
+                " environment in the Deployment's secrets file on main.",
+            },
+        ],
+    }
+    saved = subprocess.run(
+        ["op", "item", "create", "--vault", vault, "-"],
+        input=json.dumps(item),
+        text=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    if saved.returncode != 0:
+        sys.exit(
+            f"couldn't save {title} in 1Password vault {vault}: `op item create` exited"
+            f" {saved.returncode} (its output is hidden, as it may hold the key);"
+            " check `op whoami` and the vault's name"
+        )
+    stored = subprocess.run(
+        ["gh", "secret", "set", AGE_KEY, "--env", github_environment, "--repo", repo],
+        input=identity,
+        text=True,
+        stdout=subprocess.DEVNULL,
+    )
+    if stored.returncode != 0:
+        sys.exit(f"couldn't set {github_environment}'s {AGE_KEY} with `gh secret set`")
+
+
+def toml_key(name: str) -> str:
+    return name if re.fullmatch(r"[A-Za-z0-9_-]+", name) else json.dumps(name)
+
+
+def render_fnox_config(profiles: Mapping[str, Any]) -> str:
+    """A secrets file holding `profiles`, in the shape `check` allows."""
+    parts = [
+        "# This Deployment's secrets, age-encrypted, one profile per GitHub\n"
+        "# environment: `deploy` and `preview`. Each recipient is the public half of\n"
+        f"# that environment's {AGE_KEY}. Written by `mise run //deploy:setup`.\n"
+    ]
+    for name in PROFILES:
+        if name not in profiles:
+            continue
+        for provider, settings in profiles[name].get("providers", {}).items():
+            recipients = ", ".join(json.dumps(r) for r in settings["recipients"])
+            parts.append(
+                f"[profiles.{name}.providers.{toml_key(provider)}]\n"
+                f'type = "age"\nrecipients = [{recipients}]\n'
+            )
+        # Only ciphertext: each value is age-encrypted to the recipient.
+        if encrypted := profiles[name].get(SECRETS_TABLE):
+            lines = [
+                f"{toml_key(variable)} = {{ "
+                + ", ".join(f"{key} = {json.dumps(value)}" for key, value in fields.items())
+                + " }"
+                for variable, fields in encrypted.items()
+            ]
+            parts.append(f"[profiles.{name}.{SECRETS_TABLE}]\n" + "\n".join(lines) + "\n")
+    return "\n".join(parts)
+
+
+def secrets_file_path(app: str, environment: str) -> Path:
+    return (ENVIRONMENTS / environment / app / SECRETS_FILE).resolve()
+
+
+def missing_age_keys(
+    repo: str, app: str, environment: str, previews: bool, new_keys: bool = False
+) -> list[str]:
+    """The profiles of the Deployment's secrets file that need a new key
+    pair: every one with `new_keys`, else those without a recipient in the
+    file, or whose GitHub environment has no FNOX_AGE_KEY. It checks only
+    that both exist, not that they match. Exits when there are some and
+    DEPLOY_OP_VAULT, the 1Password vault for them, isn't set."""
+    config = read_secrets_file(secrets_file_path(app, environment))
+    names = dict(zip(PROFILES, github_environments(app, environment), strict=True))
+    needed = [
+        profile
+        for profile in PROFILES
+        if (profile == "deploy" or previews)
+        and (
+            new_keys or recipient(config, profile) is None or not has_age_key(repo, names[profile])
+        )
+    ]
+    if needed and not os.environ.get("DEPLOY_OP_VAULT"):
+        sys.exit(
+            f"set DEPLOY_OP_VAULT to the 1Password vault for the new {AGE_KEY} of "
+            + " and ".join(names[profile] for profile in needed)
+        )
+    return needed
+
+
+def set_up_age_keys(repo: str, app: str, environment: str, needed: list[str]) -> Path:
+    """Give each profile in `needed` a new key pair; the secrets file's path.
+
+    The identity goes to 1Password and the profile's GitHub environment, the
+    public key into the file, as the profile's one recipient. The profile's
+    secrets, which the new key can't decrypt, are dropped, for the app's
+    setup to write again. Other profiles stay as they are.
+    """
+    path = secrets_file_path(app, environment)
+    config = read_secrets_file(path)
+    names = dict(zip(PROFILES, github_environments(app, environment), strict=True))
+    for profile in PROFILES:
+        if profile not in needed:
+            if recipient(config, profile) is not None:
+                print(f"{names[profile]}: kept its {AGE_KEY}")
+            continue
+        identity = new_identity()
+        public = public_key(identity)
+        save_age_key(repo, names[profile], identity, public)
+        config.setdefault("profiles", {})[profile] = {
+            "providers": {"age": {"type": "age", "recipients": [public]}}
+        }
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(render_fnox_config(config["profiles"]))
+        print(f"{names[profile]}: new {AGE_KEY}, with its public key in {path.name}")
+    return path
+
+
+def setup(environment: str, app: str, new_keys: bool = False) -> None:
+    """Prepare the Deployment of `app` in `environment`: its GitHub
+    environments, then, for an app with a `setup` task, an FNOX_AGE_KEY for
+    each (see `set_up_age_keys`), then whatever the app's own `setup` task
+    does, run as `run` runs a task, with DEPLOY_FNOX_CONFIG naming the
+    Deployment's secrets file for it to write the app's secrets to. Exits as
+    the task does.
+
+    Runs locally with the user's `gh` and `op` logins, and needs
+    DEPLOY_OP_VAULT, the 1Password vault for new keys, when it makes one.
+    Never prints a private key or puts one in a command line or file. Safe
+    to rerun. With `new_keys`, every FNOX_AGE_KEY is replaced, as after a
+    suspected leak or a lost key.
+    """
+    config = environments()
+    if environment not in config["order"]:
+        sys.exit(f"environment {environment} isn't in environments.toml's order")
+    apps = release.find_apps()
+    if app not in apps:
+        sys.exit(f"{app} isn't an app")
+    root = apps[app]
+    tasks = release.task_names()
+    if kind(root, tasks) is None:
+        sys.exit(
+            f"{app} isn't deployable (it needs `preview` and `deploy` tasks, or a `pages` task)"
+        )
+    if "GH_TOKEN" not in os.environ:
+        os.environ["GH_TOKEN"] = release.run("gh", "auth", "token").strip()
+    branches = config.get(environment, {}).get("branches")
+    if branches == []:
+        sys.exit(
+            f"{environment}'s `branches` in environments.toml is empty, so no branch could"
+            " deploy: list at least one, or remove the key to let any branch deploy"
+        )
+    repo = release.repository()
+    previews = f"//{root}:preview" in tasks
+    has_setup = f"//{root}:setup" in tasks
+    # Before any change, so a missing vault changes nothing.
+    needed = missing_age_keys(repo, app, environment, previews, new_keys) if has_setup else []
+    deploy, preview = github_environments(app, environment)
+    apply_github_environment(repo, deploy, branches)
+    if previews:
+        apply_github_environment(repo, preview, None)
+    if has_setup:
+        path = set_up_age_keys(repo, app, environment, needed)
+        os.environ["DEPLOY_FNOX_CONFIG"] = str(path)
+        run_task(app, environment, "setup")
+
+
 def parser() -> argparse.ArgumentParser:
     """The command line: one subcommand each, whose `run` takes the parsed arguments."""
     cli = argparse.ArgumentParser(
@@ -801,6 +1099,19 @@ def parser() -> argparse.ArgumentParser:
     command.set_defaults(
         run=lambda args: run_task(args.app, args.environment, args.task, args.secrets)
     )
+    command = commands.add_parser(
+        "setup",
+        help="create or update a Deployment's GitHub environments, then run the app's `setup` task",
+    )
+    command.add_argument("environment")
+    command.add_argument("app")
+    command.add_argument(
+        "--new-keys",
+        action="store_true",
+        help="replace every FNOX_AGE_KEY, even ones the file and GitHub both have"
+        " (after a suspected leak, or a lost key)",
+    )
+    command.set_defaults(run=lambda args: setup(args.environment, args.app, args.new_keys))
     return cli
 
 
