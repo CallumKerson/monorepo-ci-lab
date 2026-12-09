@@ -5,7 +5,7 @@ requires-python = ">=3.14"
 dependencies = ["aws-lambda-powertools==3.41.0", "py-common"]
 
 [build-system]
-requires = ["uv_build==0.13.10"]
+requires = ["uv_build==0.13.12"]
 build-backend = "uv_build"
 
 [tool.uv.sources]
