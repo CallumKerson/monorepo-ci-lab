@@ -803,14 +803,17 @@ def has_age_key(repo: str, github_environment: str) -> bool:
     return release.github(f"/repos/{repo}/environments/{name}/secrets/{AGE_KEY}") is not None
 
 
-def key_pair() -> tuple[str, str]:
-    """A new post-quantum age key pair (age 1.4's default): the identity, as
-    age-keygen writes it, and its public key. Only ever through pipes."""
-    identity = release.run("age-keygen")
-    public = subprocess.run(
+def new_identity() -> str:
+    """A new post-quantum age identity (age 1.4's default), as age-keygen
+    writes it. Only ever through pipes."""
+    return release.run("age-keygen")
+
+
+def public_key(identity: str) -> str:
+    """The age public key of `identity`, through standard input."""
+    return subprocess.run(
         ["age-keygen", "-y"], input=identity, capture_output=True, text=True, check=True
     ).stdout.strip()
-    return identity, public
 
 
 def save_age_key(repo: str, github_environment: str, identity: str, public: str) -> None:
@@ -937,7 +940,8 @@ def set_up_age_keys(repo: str, app: str, environment: str, needed: list[str]) ->
             if recipient(config, profile) is not None:
                 print(f"{names[profile]}: kept its {AGE_KEY}")
             continue
-        identity, public = key_pair()
+        identity = new_identity()
+        public = public_key(identity)
         save_age_key(repo, names[profile], identity, public)
         config.setdefault("profiles", {})[profile] = {
             "providers": {"age": {"type": "age", "recipients": [public]}}
