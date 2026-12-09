@@ -21,8 +21,16 @@ changing it.
 - Workflow steps stay one call each: logic goes in `.github/scripts`, a
   local action or a mise task.
 - `.github/scripts/ci_plan.py` is the CI planner, treated as workflow
-  code. `scripts/` (scenario harness, benchmarks, audits) and `release/`
-  are projects with their own tests.
+  code. `scripts/` (scenario harness, benchmarks, audits), `release/` and
+  `deploy/` (the deploy bot) are projects with their own tests.
+- `environments/` holds one directory per Deployment
+  (`environments/<environment>/<app>/`), and is one project whose `test`
+  validates them all. Pins change only through Deploy pull requests
+  (ADR 25); a deployable app's Pulumi program is a component of its app.
+- A deploy task's secrets live age-encrypted in its Deployment's
+  `fnox.toml`, written by `//deploy:setup`; each GitHub environment holds
+  only `FNOX_AGE_KEY`. Never add a workflow step that hands a job other
+  secrets, and never commit a private key or a plain-text secret.
 
 `docs/CONTRIBUTING.md` has the steps for adding a project, app group,
 declared edge, tool or release artefact. Follow it when adding any of

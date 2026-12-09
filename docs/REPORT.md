@@ -32,6 +32,10 @@
 - **The merged task cache is pruned by last use.** `ci-ok` drops entries no
   job on main has used in 14 days, and a weekly full run on main uses every
   current one. See [Pruning](#pruning).
+- **Apps deploy through Deploy pull requests** that move a released version
+  through each environment. A pin bump selects only the environments
+  project, so a Deployment changes only on purpose. See
+  [Deployments](#deployments).
 
 The scenario and benchmark timings are local, on an Apple silicon Mac, with
 each pipeline run in a fresh clone at a fixed path, like a CI runner. They
@@ -879,6 +883,111 @@ matrix entry per language the change affects:
   Rust. A docs-only change now runs no CodeQL job; under default setup it ran
   five.
 - **Not in ci-ok**, like the audits, and not in the merge queue.
+
+## Deployments
+
+Released apps deploy through Deploy pull requests that move a pinned
+version through a Chain of environments
+([ADR 25](adr/0025-deploy-released-apps-through-deploy-pull-requests.md)).
+The shop deploys to Cloudflare Workers with Pulumi, in `staging` then
+`production`; pages-site deploys to GitHub Pages, in `production` only. It
+was built as a 9-layer stack (#243, #244, #246–#251, then this layer), each
+building and passing on its own.
+
+How it fits the pipeline:
+
+- **Environments are a project with no edges to apps.** `environments/` is
+  `custom:environments`, whose `test` validates every Deployment. A pin bump
+  selects only it, and an app change selects nothing there, so a Deployment
+  changes only when its pin does. A library change still reaches
+  Deployments, through a release of every app that uses it and then a Deploy
+  pull request.
+- **Infrastructure is a component of its app.** The shop's Pulumi program,
+  `apps/shop/infra`, is a Python component of the group, so a change to it
+  selects the shop's one job, and it is released and promoted like the
+  app's code. Shared Pulumi code is the library `libs/cloudflare-worker`.
+- **The preview is part of `ci-ok`.** `ci.yaml` calls the preview workflow
+  on every pull request, naming no app. A pull request that changes no
+  Deployment gets an empty matrix, like an empty test selection, and a
+  failed preview blocks manual merges and auto-merge alike.
+- **The bot runs from the pinning commit, the app from its release.** Only
+  the app's task runs in a worktree of the release tag, so a fix to the
+  deploy tooling reaches every app at once and no environment runs `main`'s
+  app code. A release from before the app had deploy tasks can't deploy.
+- **Secrets are committed, encrypted; GitHub holds one key per
+  environment.** A Deployment's tasks get their secrets from its secrets
+  file, `fnox.toml`, age-encrypted to the GitHub environment's
+  `FNOX_AGE_KEY`, its only secret. The workflows name that one secret, and
+  an app with no secrets file, such as pages-site, needs no key at all. A
+  secrets file is data in `custom:environments`, so changing one selects
+  only the environments check.
+
+The scenarios that prove the shortcuts (one run each, warm caches):
+
+| #   | Change                                     | Expected selection                  | Selection | Mutation | Warm   |
+| --- | ------------------------------------------ | ----------------------------------- | --------- | -------- | ------ |
+| 27  | staging's shop pin (a Deploy pull request) | `custom:environments`               | exact     | caught   | 1.2 s  |
+| 28  | shop's `infra` component                   | shop-infra, shop                    | exact     | caught   | 8.7 s  |
+| 29  | `libs/cloudflare-worker`                   | cloudflare-worker, shop-infra, shop | exact     | caught   | 10.0 s |
+| 30  | a Deployment's secrets file                | `custom:environments`               | exact     | caught   | 1.5 s  |
+
+Scenario 27's mutation pins a version with no release tag, which the
+environments check fails. Scenario 28's binds the web Worker to itself
+instead of its environment's API, which the shop's infra tests (Pulumi's
+mock runtime) fail. Scenario 29's makes every Worker version drop the
+bindings it is given, which those tests fail too. Scenario 30's puts a
+plain-text secret at the top of a secrets file, which the environments
+check fails.
+
+What had to be worked out:
+
+1. **Pulumi reads a missing `--config-file` as empty config**, and a
+   relative one from the program's directory. The templates pass an
+   absolute path and fail first if the file is missing.
+2. **Plain `pulumi preview --expect-no-changes` doesn't read the cloud**, so
+   it can't see drift. The drift check runs
+   `pulumi refresh --preview-only --expect-no-changes`.
+3. **A Pulumi-owned Worker breaks per-Worker tokens.** A replaced Worker
+   gets a new ID, which its tokens are keyed on, and `destroy` would need
+   rights the tokens don't have. Setup creates Workers once; Pulumi manages
+   only their versions and deployments.
+4. **A token made with an API token can't hold `Account API Tokens Write`**,
+   so setup mints the parents with the Global API Key, which the maintainer
+   rotates afterwards.
+5. **Per-Worker scoping in one account isn't a boundary.** A parent with
+   `Account API Tokens Write` can manage every account token and mint
+   children beyond its scope. Environments are separated by their GitHub
+   environments; real production would use an account per environment.
+6. **Stacks need their organisation.** CI's OIDC login gets a personal token
+   scoped to the `kerson` organisation, and every stack is qualified
+   `kerson/<environment>`, so a local login with another default
+   organisation can't act on a same-named stack.
+7. **A preview comment escapes Actions' masking.** The bot masks every
+   secret value in the task's output itself, before it reaches the job's
+   log or the preview comment: the values come from a file rather than
+   GitHub's secrets, so Actions doesn't know them. It doesn't register them
+   with `::add-mask::`, the usual way: that means printing each value,
+   which CodeQL flags, and the bot's own masking covers the output anyway,
+   the comment included.
+8. **`toJSON(secrets)` is excessive secrets exposure.** Handing a job every
+   secret of its GitHub environment kept the workflows from naming any, but
+   CodeQL flags it (`actions/excessive-secrets-exposure`), and any
+   repository secret added later would reach every deploy task. Each
+   environment now holds one key, and the secrets are committed, encrypted
+   to it, with post-quantum age keys, since the ciphertexts are public.
+9. **fnox fails open on a key it can't use.** With a wrong or missing key
+   it warns and exports no secrets, exit 0, so the bot always sets
+   `FNOX_IF_MISSING=error`, and checks for the secrets file itself, as
+   `fnox -c` fails on a missing one. It also points `FNOX_CONFIG_DIR` at an
+   empty directory, so no global fnox config joins in.
+10. **A Deploy pull request's CI must not be cancelled.** A cancelled
+    preview could leave the Pulumi stack locked, so `ci.yaml` no longer
+    cancels runs on Deploy pull requests, and every job of one Deployment
+    queues in one concurrency group.
+
+When this was written, nothing had deployed on GitHub yet: real runs
+wait on each Deployment's `//deploy:setup`, and the shop's secrets files on
+the setup runs that write them.
 
 ## Known gaps and risks
 

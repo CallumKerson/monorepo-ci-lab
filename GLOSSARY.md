@@ -133,6 +133,62 @@ take their version from it in each release pull request.
 A CLI app's cross-compiled executables, built by its `binary` task and
 signed with packslip so mise can install them.
 
+## Deployments
+
+**Environment**:
+A place an app runs, such as `staging` or `production`, listed in order in
+`environments/environments.toml` with its defaults. Not a GitHub
+environment: each Deployment has its own, `<app>-<environment>`.
+_Avoid_: env, stage
+
+**Deployment**:
+An app in an environment: one `environments/<environment>/<app>/`
+directory, whose `deployment.toml` pins the released version it runs.
+_Avoid_: deploy (as a noun), instance
+
+**Secrets file**:
+A Deployment's optional `fnox.toml`, beside its `deployment.toml`, holding
+the secrets its tasks need, age-encrypted, in two profiles: `deploy` for
+the GitHub environment `<app>-<environment>` and `preview` for
+`<app>-<environment>-preview`. An app that needs no secrets has none.
+_Avoid_: environment secrets file (a GitHub environment has secrets of its
+own), env file
+
+**`FNOX_AGE_KEY`**:
+The one secret in each of a Deployment's GitHub environments: the
+post-quantum age identity that decrypts its profile of the Secrets file.
+Its public key is that profile's recipient; the identity is kept in
+1Password and the GitHub environment, nowhere else. `//deploy:setup`
+makes it.
+_Avoid_: deploy key, age key (alone)
+
+**Deploy pull request**:
+The pull request `chore(deploy): <app> v<version> to <environment>`, on
+branch `deploy/<environment>/<app>`, that changes a Deployment's pin.
+Merging it deploys that version.
+_Avoid_: deploy PR (in prose)
+
+**Chain**:
+The environments an app deploys through, in `environments.toml`'s order:
+those where it has a Deployment.
+
+**Promotion**:
+Opening the Deploy pull request for the next environment in an app's
+Chain, with the version that just deployed and passed its smoke check.
+
+**Preview**:
+What a Deploy pull request would change, from the app's `preview` task, or
+`pages`, for a Pages app, at the pinned release, commented on the pull
+request. A failed preview fails `ci-ok`.
+
+**Smoke check**:
+The app's optional `smoke` task, run after a deploy. It must pass before
+Promotion.
+
+**Drift check**:
+The daily run of an app's `drift` task, which fails, and opens an issue,
+when a Deployment's live state differs from what was deployed.
+
 ## Security
 
 **Audit**:

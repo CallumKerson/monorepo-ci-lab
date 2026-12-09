@@ -95,6 +95,13 @@ RS_TOOL = "apps/rs-tool/src/main.rs"
 
 SHOP_ROUTES_JSON = "apps/shop/api/routes.json"
 SHOP_ROUTES_RS = "apps/shop/api/src/routes.rs"
+SHOP_INFRA = "apps/shop/infra/src/shop_infra/__init__.py"
+SHOP_STAGING_PIN = "environments/staging/shop/deployment.toml"
+# pages-site needs no secrets, so setup never writes it a secrets file.
+PAGES_SECRETS = "environments/production/pages-site/fnox.toml"
+# A new file: commits take only tracked files, so stage it first.
+STAGE_PAGES_SECRETS = cmd("environments", "git", "add", "production/pages-site/fnox.toml")
+CLOUDFLARE_WORKER = "libs/cloudflare-worker/src/cloudflare_worker/__init__.py"
 SHOP_TS = frozenset({"node:@mono/shop-client", "node:@mono/shop-web", "custom:shop"})
 SHOP_ALL = frozenset(
     {"custom:shop", "cargo:shop-api", "node:@mono/shop-client", "node:@mono/shop-web"}
@@ -443,6 +450,58 @@ SCENARIOS = (
         "hk-only linter config (typos)",
         frozenset(),  # in affected_ignore; tier 1 checks every file
         harmless=(append(".config/typos.toml", "\n# Words to accept go above.\n"),),
+    ),
+    # Deployments: environments/ has no edge to any app, so a Deployment
+    # changes only when its pin does, and an app change deploys nothing.
+    Scenario(
+        "27",
+        "Deployment pin bump, as a Deploy pull request makes it",
+        frozenset({"custom:environments"}),
+        # Any version with a release tag; 0.1.0's is in the old form (ADR 18).
+        harmless=(pin(SHOP_STAGING_PIN, "version", "0.1.0"),),
+        breaking=(pin(SHOP_STAGING_PIN, "version", "0.0.1"),),
+    ),
+    Scenario(
+        "28",
+        "shop infra component (its Pulumi program)",
+        frozenset({"uv:shop-infra", "custom:shop"}),
+        harmless=(append(SHOP_INFRA, "\n\n# Deployed by the pulumi:* task templates.\n"),),
+        # The web Worker bound to itself rather than its environment's API.
+        breaking=(
+            replace(
+                SHOP_INFRA, 'service_binding("SHOP_API", api)', 'service_binding("SHOP_API", web)'
+            ),
+        ),
+    ),
+    Scenario(
+        "29",
+        "cloudflare-worker library (shared Pulumi code)",
+        frozenset({"uv:cloudflare-worker", "uv:shop-infra", "custom:shop"}),
+        harmless=(append(CLOUDFLARE_WORKER, "\n\n# Used by every Worker app's Pulumi program.\n"),),
+        # Every Worker version dropped the bindings it was given, so the
+        # shop's web Worker lost its environment's API (shop-infra's tests).
+        breaking=(
+            replace(CLOUDFLARE_WORKER, "all_bindings = list(bindings)", "all_bindings = []"),
+        ),
+    ),
+    Scenario(
+        "30",
+        "Deployment secrets file, as setup writes it",
+        frozenset({"custom:environments"}),
+        # A placeholder for a post-quantum public key: the check reads no key.
+        harmless=(
+            append(
+                PAGES_SECRETS,
+                '[profiles.deploy.providers.age]\ntype = "age"\n'
+                f'recipients = ["age1pq1{"q" * 58}"]\n',
+            ),
+            STAGE_PAGES_SECRETS,
+        ),
+        # A token in plain text at the top level, readable by every profile.
+        breaking=(
+            append(PAGES_SECRETS, '[secrets]\nTOKEN = { default = "plain" }\n'),
+            STAGE_PAGES_SECRETS,
+        ),
     ),
 )
 

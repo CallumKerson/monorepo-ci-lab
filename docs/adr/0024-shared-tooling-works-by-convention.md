@@ -4,7 +4,7 @@ Date: 2026-12-08
 
 ## Status
 
-Accepted.
+Accepted, amended by [ADR 25](0025-deploy-released-apps-through-deploy-pull-requests.md).
 
 ## Context
 
