@@ -47,6 +47,7 @@ When a change touches selection, caching or the planner, also run the
 scenarios it affects:
 `uv run scripts/scenarios.py --only <id> --runs 1 --caches warm`. Every
 shortcut in selection or caching needs a scenario that proves it (ADR 3).
+CI doesn't run the scenarios (ADR 26), so running them is up to you.
 
 To run several tasks in one `mise run`, separate them with `:::`. Without
 it, mise passes the next name to the first task as an argument.

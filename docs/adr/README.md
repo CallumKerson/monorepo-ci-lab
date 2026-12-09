@@ -56,7 +56,7 @@ Pull requests, issues and report sections behind the decision.
 | --- | --- | --- |
 | [1](0001-select-projects-with-mise-affected.md) | Select what CI checks with mise's `--affected` | Accepted |
 | [2](0002-three-tiers-of-checks.md) | Three tiers of checks | Accepted |
-| [3](0003-prove-every-shortcut-with-a-scenario.md) | Prove every shortcut with a mutation scenario | Accepted |
+| [3](0003-prove-every-shortcut-with-a-scenario.md) | Prove every shortcut with a mutation scenario | Accepted, amended by ADR 26 |
 | [4](0004-declare-edges-mise-cannot-infer.md) | Declare the edges mise can't infer | Accepted |
 | [5](0005-share-the-task-cache-from-main.md) | Share the mise task cache from main only | Accepted |
 | [6](0006-each-language-has-a-toolset-and-task-templates.md) | Each language has a toolset and task templates | Accepted |
@@ -79,3 +79,4 @@ Pull requests, issues and report sections behind the decision.
 | [23](0023-every-top-level-directory-in-apps-is-an-app.md) | Every top-level directory in `apps/` is an app | Accepted |
 | [24](0024-shared-tooling-works-by-convention.md) | Shared tooling works by convention, never by knowing a project | Accepted, amended by ADR 25 |
 | [25](0025-deploy-released-apps-through-deploy-pull-requests.md) | Deploy released apps through Deploy pull requests | Accepted |
+| [26](0026-run-the-scenarios-locally-not-in-ci.md) | Run the scenarios locally, not in CI | Accepted |
