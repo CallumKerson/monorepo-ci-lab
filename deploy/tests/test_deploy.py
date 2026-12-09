@@ -371,7 +371,7 @@ def secrets_file(text: str, where: str = "environments/staging/shop") -> None:
 
 
 def test_a_valid_secrets_file_passes(
-    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    valid: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     secrets_file(SECRETS_FILE)
 
@@ -379,7 +379,7 @@ def test_a_valid_secrets_file_passes(
 
 
 def test_a_secrets_file_that_isn_t_toml_fails(
-    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    valid: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     secrets_file("[profiles.deploy\n")
 
@@ -426,7 +426,7 @@ def test_a_secrets_file_that_isn_t_toml_fails(
     ],
 )
 def test_a_secrets_file_with_more_than_age_encrypted_profiles_fails(
-    repo: Path,
+    valid: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     text: str,
@@ -486,10 +486,8 @@ def test_a_secret_needs_an_upper_snake_case_name_the_tooling_doesn_t_use(
 
 
 def test_a_preview_profile_needs_an_app_that_previews(
-    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    valid: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    deployment("production", "site", "1.0.0", stack=False)
-    git("tag", "site-v1.0.0")
     secrets_file(SECRETS_FILE, "environments/production/site")
 
     assert check(monkeypatch, capsys) == [
@@ -1836,3 +1834,18 @@ def test_run_in_a_checkout_reads_the_pinning_checkout_s_secrets_file(
     assert run_task(monkeypatch, *args) == 0
 
     assert json.loads(task.read_text())["env"]["TOKEN"] == "preview-token"
+
+
+@pytest.mark.parametrize("profile", ["deploy", "preview"])
+def test_a_pages_app_without_a_secrets_file_builds_with_an_empty_key(
+    valid: Path, task: Path, monkeypatch: pytest.MonkeyPatch, profile: str
+) -> None:
+    # Its GitHub environment has no FNOX_AGE_KEY, and its preview runs in none.
+    monkeypatch.setenv("FNOX_AGE_KEY", "")
+    no_fnox(monkeypatch)
+
+    assert run_task(monkeypatch, "site", "production", "pages", "--secrets", profile) == 0
+
+    ran = json.loads(task.read_text())
+    assert ran["task"] == "apps/site:pages"
+    assert "FNOX_AGE_KEY" not in ran["env"]
