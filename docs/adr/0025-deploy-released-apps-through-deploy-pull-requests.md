@@ -144,9 +144,10 @@ with the secrets committed, encrypted to it.
   GitHub environment and the setup command. Otherwise fnox decrypts the
   profile with only that file in play and `FNOX_IF_MISSING=error`, since
   by default a key that can't decrypt gives a warning and no secrets. Each
-  value goes into the task's environment and is masked, in Actions with
-  `::add-mask::`, since Actions doesn't know these values. `FNOX_AGE_KEY`
-  itself never reaches the task.
+  value goes into the task's environment, and `run` masks them in the
+  task's output itself, since Actions doesn't know them, and having
+  Actions mask them with `::add-mask::` would print them first.
+  `FNOX_AGE_KEY` itself never reaches the task.
 - Each Deployment has two GitHub environments: `<app>-<environment>` for
   deploys, with the branch policy from `environments.toml`, and
   `<app>-<environment>-preview` for previews and drift checks, with no

@@ -963,9 +963,11 @@ What had to be worked out:
    `kerson/<environment>`, so a local login with another default
    organisation can't act on a same-named stack.
 7. **A preview comment escapes Actions' masking.** The bot masks every
-   secret value in the task's output before it is commented, and, as the
-   values come from a file rather than GitHub's secrets, has Actions mask
-   them too with `::add-mask::`.
+   secret value in the task's output before it is commented. As the values
+   come from a file rather than GitHub's secrets, Actions can't mask them
+   either, so the bot masks the job's log too. Printing each in an
+   `::add-mask::` command, the usual way, would itself log it in clear text,
+   which CodeQL flags.
 8. **`toJSON(secrets)` is excessive secrets exposure.** Handing a job every
    secret of its GitHub environment kept the workflows from naming any, but
    CodeQL flags it (`actions/excessive-secrets-exposure`), and any
