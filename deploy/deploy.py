@@ -22,6 +22,7 @@ The tooling knows no app: only these conventions.
 
 import argparse
 import os
+import re
 import subprocess
 import sys
 import tomllib
@@ -153,6 +154,16 @@ def release_tags(found: Iterable[Deployment]) -> set[str]:
     return tags | {ref.removeprefix("refs/tags/") for ref in refs[1::2]}
 
 
+def secret_name_ok(name: str) -> bool:
+    """Whether a secret may be named `name`: upper snake case, and none of
+    the names the tooling sets itself (PATH, DEPLOY_*, FNOX_*)."""
+    return (
+        re.fullmatch(r"[A-Z][A-Z0-9_]*", name) is not None
+        and name != "PATH"
+        and not name.startswith(("DEPLOY_", "FNOX_"))
+    )
+
+
 def secrets_file_problems(text: str, app: str, previews: bool) -> list[str]:
     """What's wrong with a Deployment's secrets file, `text`: anything but
     age-encrypted secrets in profiles `deploy` and `preview` (only when the
@@ -167,25 +178,37 @@ def secrets_file_problems(text: str, app: str, previews: bool) -> list[str]:
         for key in config
         if key != "profiles"
     ]
-    for name, profile in config.get("profiles", {}).items():
+    profiles = config.get("profiles", {})
+    if not isinstance(profiles, dict):
+        return [*lines, f"{SECRETS_FILE}'s `profiles` must be a table"]
+    for name, profile in profiles.items():
         if name not in PROFILES:
             lines.append(
                 f"{SECRETS_FILE} has profile `{name}`: only `deploy` and `preview` are allowed"
             )
+            continue
+        where = f"{SECRETS_FILE}'s profile `{name}`"
+        if not isinstance(profile, dict):
+            lines.append(f"{where} must be a table")
             continue
         if name == "preview" and not previews:
             lines.append(
                 f"{SECRETS_FILE} has profile `preview`, but {app} has no `preview` task,"
                 " so no preview GitHub environment"
             )
-        where = f"{SECRETS_FILE}'s profile `{name}`"
         lines += [
             f"{where} has `{key}`: only `providers` and `secrets` are allowed"
             for key in profile
             if key not in ("providers", "secrets")
         ]
         providers = profile.get("providers", {})
+        if not isinstance(providers, dict):
+            lines.append(f"{where} `providers` must be a table")
+            providers = {}
         for provider, settings in providers.items():
+            if not isinstance(settings, dict):
+                lines.append(f"{where} provider `{provider}` must be a table")
+                continue
             if settings.get("type") != "age":
                 lines.append(
                     f"{where} has provider `{provider}` of type `{settings.get('type')}`:"
@@ -202,11 +225,21 @@ def secrets_file_problems(text: str, app: str, previews: bool) -> list[str]:
                     f"{where} provider `{provider}` needs exactly one post-quantum"
                     " recipient (age1pq1…)"
                 )
-        for secret, settings in profile.get("secrets", {}).items():
+        secrets = profile.get("secrets", {})
+        if not isinstance(secrets, dict):
+            lines.append(f"{where} `secrets` must be a table")
+            secrets = {}
+        for secret, settings in secrets.items():
+            if not secret_name_ok(secret):
+                lines.append(
+                    f"{where} secret `{secret}` needs an upper snake case name that isn't"
+                    " PATH and doesn't start with DEPLOY_ or FNOX_"
+                )
             provider = settings.get("provider") if isinstance(settings, dict) else None
             value = settings.get("value") if isinstance(settings, dict) else None
             if (
-                provider not in providers
+                not isinstance(provider, str)
+                or provider not in providers
                 or not isinstance(value, str)
                 or not value
                 or set(settings) - {"provider", "value", "description"}

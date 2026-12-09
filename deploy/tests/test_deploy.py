@@ -428,6 +428,54 @@ def test_a_secrets_file_with_more_than_age_encrypted_profiles_fails(
     assert check(monkeypatch, capsys) == [f"environments/staging/shop: {problem}"]
 
 
+@pytest.mark.parametrize(
+    ("text", "problem"),
+    [
+        ("profiles = 1\n", "fnox.toml's `profiles` must be a table"),
+        ('[profiles]\ndeploy = "x"\n', "fnox.toml's profile `deploy` must be a table"),
+        (
+            '[profiles.deploy]\nproviders = "x"\n',
+            "fnox.toml's profile `deploy` `providers` must be a table",
+        ),
+        (
+            '[profiles.deploy.providers]\nage = "x"\n',
+            "fnox.toml's profile `deploy` provider `age` must be a table",
+        ),
+        (
+            '[profiles.deploy]\nsecrets = "x"\n',
+            "fnox.toml's profile `deploy` `secrets` must be a table",
+        ),
+    ],
+)
+def test_a_secrets_file_of_the_wrong_shape_fails_without_a_traceback(
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    text: str,
+    problem: str,
+) -> None:
+    secrets_file(text)
+
+    assert check(monkeypatch, capsys) == [f"environments/staging/shop: {problem}"]
+
+
+@pytest.mark.parametrize(
+    "name", ["cloudflare_api_token", "Token", "1TOKEN", "API-KEY", "PATH", "DEPLOY_X", "FNOX_X"]
+)
+def test_a_secret_needs_an_upper_snake_case_name_the_tooling_doesn_t_use(
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    name: str,
+) -> None:
+    secrets_file(SECRETS_FILE.replace("CLOUDFLARE_API_TOKEN", f'"{name}"'))
+
+    assert check(monkeypatch, capsys) == [
+        f"environments/staging/shop: fnox.toml's profile `deploy` secret `{name}` needs an"
+        " upper snake case name that isn't PATH and doesn't start with DEPLOY_ or FNOX_"
+    ]
+
+
 def test_a_preview_profile_needs_an_app_that_previews(
     repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
