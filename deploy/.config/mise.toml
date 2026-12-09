@@ -26,12 +26,17 @@ run = "uv run --no-project deploy.py changed"
 description = "List every Deployment, or those whose app has a task, as JSON"
 run = "uv run --no-project deploy.py list"
 
+# With `--secrets deploy|preview`, the task also gets that profile's secrets
+# from the Deployment's secrets file, decrypted with $FNOX_AGE_KEY.
 [tasks.run]
-description = "Run an app's task for an environment, exporting the secrets in DEPLOY_SECRETS"
+description = "Run an app's task for an environment, with its Deployment's secrets when given --secrets deploy|preview"
+tools = { fnox = "1.52.0" }
 run = "uv run --no-project deploy.py run"
 
 [tasks.test]
 description = "Tests for deploy.py, against throwaway repositories"
+# Real fnox and age, with throwaway keys, for the secrets files.
+tools = { fnox = "1.52.0", age = "1.4.0" }
 run = "uv run --no-project --with pytest==9.2.0 pytest -q --junit-xml=reports/pytest.junit.xml tests"
 sources = ["*.py", "tests/**/*.py", "../release/release.py", ".config/mise.toml", "../toolsets/python.toml"]
 outputs = ["reports/pytest.junit.xml"]

@@ -1,7 +1,9 @@
 import base64
 import json
+import os
 import subprocess
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
@@ -490,6 +492,8 @@ def test_a_preview_profile_needs_an_app_that_previews(
         "environments/production/site: fnox.toml has profile `preview`, but site has no"
         " `preview` task, so no preview GitHub environment"
     ]
+
+
 def outputs(path: Path) -> dict[str, object]:
     """The GITHUB_OUTPUT file's values, each decoded from JSON."""
     lines = path.read_text().splitlines() if path.exists() else []
@@ -664,29 +668,207 @@ def test_run_names_the_environments(
     assert ran["env"]["DEPLOY_PREVIEW_GITHUB_ENVIRONMENT"] == "shop-staging-preview"
 
 
-def test_run_exports_secrets_but_not_the_github_token(
-    repo: Path, task: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv(
-        "DEPLOY_SECRETS",
-        json.dumps({"github_token": "ghs_job", "CLOUDFLARE_API_TOKEN": "parent", "OTHER": "x"}),
-    )
-
-    assert run_task(monkeypatch, "shop", "production", "preview") == 0
-
-    env = json.loads(task.read_text())["env"]
-    assert env["CLOUDFLARE_API_TOKEN"] == "parent"
-    assert env["OTHER"] == "x"
-    assert "github_token" not in env
-    assert "DEPLOY_SECRETS" not in env
-
-
 def test_run_fails_when_the_task_does(
     repo: Path, task: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("DEPLOY_SECRETS", json.dumps({"FAIL": "1"}))
+    monkeypatch.setenv("FAIL", "1")
 
     assert run_task(monkeypatch, "shop", "staging", "smoke") == 3
+
+
+# --- Deployment secrets ----------------------------------------------------
+# Real fnox and age (the test task's tools), with throwaway keys made here.
+
+
+@dataclass
+class Keys:
+    """A throwaway age key pair for each profile of a secrets file."""
+
+    directory: Path
+
+    def private(self, profile: str) -> str:
+        return (self.directory / f"{profile}.key").read_text()
+
+    def public(self, profile: str) -> str:
+        return subprocess.run(
+            ["age-keygen", "-y", str(self.directory / f"{profile}.key")],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+
+
+@pytest.fixture
+def keys(tmp_path: Path) -> Keys:
+    directory = tmp_path / "keys"
+    directory.mkdir()
+    for profile in deploy.PROFILES:
+        subprocess.run(
+            ["age-keygen", "-o", str(directory / f"{profile}.key")],
+            check=True,
+            capture_output=True,
+        )
+    return Keys(directory)
+
+
+def encrypt(keys: Keys, secrets: dict[str, dict[str, str]], tmp_path: Path) -> Path:
+    """Write the shop's staging secrets file, each profile's `secrets`
+    encrypted to its own key, as setup does."""
+    path = Path("environments/staging/shop/fnox.toml")
+    path.write_text(
+        "".join(
+            f'[profiles.{profile}.providers.age]\ntype = "age"\n'
+            f'recipients = ["{keys.public(profile)}"]\n\n'
+            for profile in deploy.PROFILES
+        )
+    )
+    empty = tmp_path / "fnox-config"
+    empty.mkdir(exist_ok=True)
+    for profile, values in secrets.items():
+        for name, value in values.items():
+            subprocess.run(
+                ["fnox", "-c", str(path), "-P", profile, "set", name, "--provider", "age"],
+                input=value,
+                text=True,
+                check=True,
+                capture_output=True,
+                env={**os.environ, "FNOX_CONFIG_DIR": str(empty)},
+            )
+    return path
+
+
+def no_fnox(monkeypatch: pytest.MonkeyPatch) -> None:
+    def decrypt(*args: object) -> None:
+        raise AssertionError("fnox ran")
+
+    monkeypatch.setattr(deploy, "decrypt", decrypt)
+
+
+def test_run_without_a_secrets_file_adds_no_secrets(
+    repo: Path, task: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # As in a job whose GitHub environment has no FNOX_AGE_KEY, such as Pages.
+    monkeypatch.setenv("FNOX_AGE_KEY", "")
+    no_fnox(monkeypatch)
+
+    assert run_task(monkeypatch, "shop", "staging", "deploy", "--secrets", "deploy") == 0
+
+    assert "FNOX_AGE_KEY" not in json.loads(task.read_text())["env"]
+
+
+def test_run_without_secrets_in_the_profile_needs_no_key(
+    repo: Path, task: Path, keys: Keys, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    encrypt(keys, {"deploy": {"TOKEN": "deploy-token"}}, tmp_path)
+    monkeypatch.delenv("FNOX_AGE_KEY", raising=False)
+    no_fnox(monkeypatch)
+
+    assert run_task(monkeypatch, "shop", "staging", "preview", "--secrets", "preview") == 0
+
+    assert "TOKEN" not in json.loads(task.read_text())["env"]
+
+
+@pytest.mark.parametrize(
+    ("profile", "github_environment"),
+    [("deploy", "shop-staging"), ("preview", "shop-staging-preview")],
+)
+def test_run_fails_clearly_when_its_secrets_have_no_key(
+    repo: Path,
+    task: Path,
+    keys: Keys,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    profile: str,
+    github_environment: str,
+) -> None:
+    encrypt(keys, {profile: {"TOKEN": "token"}}, tmp_path)
+    monkeypatch.setenv("FNOX_AGE_KEY", "")
+
+    code = run_task(monkeypatch, "shop", "staging", "deploy", "--secrets", profile)
+
+    assert code == (
+        f"{github_environment} has no FNOX_AGE_KEY; run `mise run //deploy:setup -- staging shop`"
+    )
+    assert not task.exists()
+
+
+def test_run_decrypts_the_profile_s_secrets_into_the_task(
+    repo: Path, task: Path, keys: Keys, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    encrypt(
+        keys,
+        {"deploy": {"TOKEN": "deploy-token", "OTHER": "x"}, "preview": {"TOKEN": "preview-token"}},
+        tmp_path,
+    )
+    monkeypatch.setenv("FNOX_AGE_KEY", keys.private("deploy"))
+
+    assert run_task(monkeypatch, "shop", "staging", "deploy", "--secrets", "deploy") == 0
+
+    env = json.loads(task.read_text())["env"]
+    assert env["TOKEN"] == "deploy-token"
+    assert env["OTHER"] == "x"
+    assert "FNOX_AGE_KEY" not in env
+
+
+def test_run_with_the_preview_key_can_t_read_deploy_secrets(
+    repo: Path, task: Path, keys: Keys, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    encrypt(keys, {"deploy": {"TOKEN": "deploy-token"}, "preview": {"TOKEN": "p"}}, tmp_path)
+    monkeypatch.setenv("FNOX_AGE_KEY", keys.private("preview"))
+
+    code = run_task(monkeypatch, "shop", "staging", "deploy", "--secrets", "deploy")
+
+    assert str(code).startswith(
+        "couldn't decrypt environments/staging/shop/fnox.toml's deploy secrets:"
+    )
+    assert "deploy-token" not in str(code)
+    assert not task.exists()
+
+
+def test_run_ignores_the_secrets_file_without_secrets(
+    repo: Path, task: Path, keys: Keys, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Locally, a task brings its own credentials.
+    encrypt(keys, {"deploy": {"TOKEN": "deploy-token"}}, tmp_path)
+    monkeypatch.delenv("FNOX_AGE_KEY", raising=False)
+    no_fnox(monkeypatch)
+
+    assert run_task(monkeypatch, "shop", "staging", "deploy") == 0
+
+
+def test_run_masks_decrypted_secrets_in_an_actions_log(
+    repo: Path,
+    task: Path,
+    keys: Keys,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    encrypt(keys, {"deploy": {"TOKEN": "deploy-token", "PEM": "first\nsecond"}}, tmp_path)
+    monkeypatch.setenv("FNOX_AGE_KEY", keys.private("deploy"))
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+
+    assert run_task(monkeypatch, "shop", "staging", "deploy", "--secrets", "deploy") == 0
+
+    masks = {line for line in capfd.readouterr().out.splitlines() if "::add-mask::" in line}
+    assert masks == {"::add-mask::deploy-token", "::add-mask::first", "::add-mask::second"}
+
+
+def test_run_masks_nothing_outside_actions(
+    repo: Path,
+    task: Path,
+    keys: Keys,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    encrypt(keys, {"deploy": {"TOKEN": "deploy-token"}}, tmp_path)
+    monkeypatch.setenv("FNOX_AGE_KEY", keys.private("deploy"))
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+
+    assert run_task(monkeypatch, "shop", "staging", "deploy", "--secrets", "deploy") == 0
+
+    assert "deploy-token" not in capfd.readouterr().out
 
 
 CHANGELOG = """\

@@ -35,7 +35,8 @@ it is set (`deployments`, or `pull_request`), so each step is one call:
   deploy.py list [--task <task>]                  every Deployment, or those with a task
   deploy.py open <app> <version>                  the Deploy pull request for a release
   deploy.py promote <app> <environment> <version> the next one, after `version` deployed
-  deploy.py run <app> <environment> <task>        an app's task for an environment
+  deploy.py run <app> <environment> <task> [--secrets deploy|preview]
+                                                  an app's task for an environment
 """
 
 import argparse
@@ -603,23 +604,98 @@ def task_command(root: str, task: str) -> list[str]:
     return ["mise", "run", f"//{root}:{task}"]
 
 
-def run_task(app: str, environment: str, task: str) -> None:
+def decrypt(path: Path, profile: str, key: str) -> dict[str, str]:
+    """The secrets of `profile` in the secrets file at `path`, decrypted
+    with the age identity `key`; exits with fnox's message when it can't.
+
+    Only `path` counts: an empty global config directory drops the user's,
+    and FNOX_IF_MISSING=error turns fnox's warning about a secret it can't
+    decrypt, after which it would export nothing, into a failure.
+    """
+    with tempfile.TemporaryDirectory() as empty:
+        result = subprocess.run(
+            ["fnox", "-c", str(path), "-P", profile, "export", "-f", "json", "--all"],
+            capture_output=True,
+            text=True,
+            env={
+                **os.environ,
+                "FNOX_AGE_KEY": key,
+                "FNOX_CONFIG_DIR": empty,
+                "FNOX_IF_MISSING": "error",
+                "FNOX_NON_INTERACTIVE": "true",
+            },
+        )
+    if result.returncode != 0:
+        # fnox names what failed, never a secret's value.
+        sys.exit(f"couldn't decrypt {path}'s {profile} secrets:\n{result.stderr.strip()}")
+    return json.loads(result.stdout)["secrets"]
+
+
+def deployment_secrets(app: str, environment: str, profile: str, directory: Path) -> dict[str, str]:
+    """The Deployment's secrets for `profile` (`deploy` or `preview`), from
+    the secrets file in its `directory`, decrypted with $FNOX_AGE_KEY.
+
+    Empty without the file or without secrets in the profile, as for an app
+    that needs none: then the key isn't needed, and may be empty. Exits,
+    naming the GitHub environment and how to set it up, when the secrets
+    need a key and there's none.
+    """
+    path = directory / SECRETS_FILE
+    text = read(path)
+    if text is None:
+        return {}
+    try:
+        config = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as error:
+        sys.exit(f"{path} isn't valid TOML: {error}")
+    if not config.get("profiles", {}).get(profile, {}).get("secrets"):
+        return {}
+    key = os.environ.get("FNOX_AGE_KEY", "")
+    if not key.strip():
+        github_environment = f"{app}-{environment}" + ("-preview" if profile == "preview" else "")
+        sys.exit(
+            f"{github_environment} has no FNOX_AGE_KEY;"
+            f" run `mise run //deploy:setup -- {environment} {app}`"
+        )
+    return decrypt(path, profile, key)
+
+
+def mask_in_actions(secrets: Iterable[str]) -> None:
+    """Have Actions mask each secret, and each line of a multi-line one, in
+    the job's log: these come from a file, not GitHub's secrets, so Actions
+    doesn't know them. Nothing outside Actions."""
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        return
+    for line in sorted({line for value in secrets for line in value.splitlines() if line.strip()}):
+        print(f"::add-mask::{line}")
+    sys.stdout.flush()
+
+
+def run_task(app: str, environment: str, task: str, secrets: str | None = None) -> None:
     """Run the app's task for the environment, and exit as it does.
 
     The task gets the environment's name and its two GitHub environments'
-    names, and each secret in DEPLOY_SECRETS (a job's `toJSON(secrets)`) as a
-    variable of its own, so a workflow hands an app its GitHub environment's
-    secrets without naming them. Not `github_token`: each task brings its own
-    credentials. Not PYTHONPATH either: deploy's mise env sets it for
-    deploy.py, and an app's task sets its own.
+    names. With `secrets`, a profile (`deploy` or `preview`, as the job's
+    GitHub environment is), also each of that profile's secrets in the
+    Deployment's secrets file as a variable of its own, so a workflow hands
+    an app its secrets without naming them. Never FNOX_AGE_KEY, which
+    decrypts them: each task brings its own credentials. Not PYTHONPATH
+    either: deploy's mise env sets it for deploy.py, and an app's task sets
+    its own.
     """
     apps = release.find_apps()
     if app not in apps:
         sys.exit(f"{app} isn't an app")
+    found = (
+        {}
+        if secrets is None
+        else deployment_secrets(app, environment, secrets, ENVIRONMENTS / environment / app)
+    )
+    mask_in_actions(found.values())
     env = dict(os.environ)
     env.pop("PYTHONPATH", None)
-    secrets = json.loads(env.pop("DEPLOY_SECRETS", None) or "{}")
-    env.update({name: value for name, value in secrets.items() if name != "github_token"})
+    env.pop("FNOX_AGE_KEY", None)
+    env.update(found)
     env.update(
         {
             "DEPLOY_ENVIRONMENT": environment,
@@ -666,12 +742,20 @@ def parser() -> argparse.ArgumentParser:
     command.add_argument("version", help="the version deployed and checked there")
     command.set_defaults(run=lambda args: promote(args.app, args.environment, args.version))
     command = commands.add_parser(
-        "run", help="run an app's task for an environment, with DEPLOY_SECRETS exported"
+        "run", help="run an app's task for an environment, with its Deployment's secrets"
     )
     command.add_argument("app")
     command.add_argument("environment")
     command.add_argument("task")
-    command.set_defaults(run=lambda args: run_task(args.app, args.environment, args.task))
+    command.add_argument(
+        "--secrets",
+        choices=PROFILES,
+        help="export this profile's secrets from the Deployment's secrets file,"
+        " decrypted with $FNOX_AGE_KEY",
+    )
+    command.set_defaults(
+        run=lambda args: run_task(args.app, args.environment, args.task, args.secrets)
+    )
     return cli
 
 
