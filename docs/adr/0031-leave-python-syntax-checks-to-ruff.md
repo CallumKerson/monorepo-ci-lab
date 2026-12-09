@@ -25,7 +25,8 @@ Two fixes were considered:
   and adds a version to keep in sync.
 - Drop `python_check_ast`. It is the only tier-1 step that needs a Python
   (`python_debug_statements` runs `hk util`), and ruff already reports
-  syntax errors: they can't be deselected (E999 went in ruff 0.8). ruff
+  syntax errors: they can't be deselected (the E999 rule was removed in
+  ruff 0.8). ruff
   checks syntax against `target-version` in the root `pyproject.toml`, not
   the installed Python: `except A, B:` fails under `py313` and passes under
   `py314`.
@@ -40,9 +41,10 @@ Python project in tier 2.
 
 - Tier 1 needs no Python, and its result no longer depends on the
   machine's Python.
-- `target-version` has to keep up with the Python in
-  `toolsets/python.toml`, or ruff checks syntax for an older Python than
-  the projects run.
+- `target-version` has to keep up with the projects' `requires-python`
+  floor (`>=3.14`), the oldest Python they must run on, not with the
+  newer Python in `toolsets/python.toml`. So ruff flags 3.15-only syntax,
+  as intended.
 - A `target-version` that is too low fails safe: ruff flags newer syntax
   that the projects' Python could parse, so the mistake shows up as a lint
   failure rather than a wrong pass.
