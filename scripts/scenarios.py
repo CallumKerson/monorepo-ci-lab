@@ -508,6 +508,13 @@ SCENARIOS = (
             STAGE_PAGES_SECRETS,
         ),
     ),
+    Scenario(
+        "31",
+        "Pulumi task script (a project of one file)",
+        # Its own project, so it selects only the Pulumi apps, not everything.
+        frozenset({"custom:pulumi-task", "uv:shop-infra", "custom:shop"}),
+        harmless=(append(".config/pulumi-task.sh", "\n# Run by every Pulumi app's tasks.\n"),),
+    ),
 )
 
 # --- Git and process helpers --------------------------------------------------

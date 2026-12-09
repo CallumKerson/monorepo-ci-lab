@@ -73,6 +73,16 @@ root = "tsconfig.base.json"
 [monorepo.projects."node:@mono/ts-core"]
 depends_add = ["custom:root-tsconfig"]
 
+# The script the Pulumi task templates below run. Deploys run it from the
+# app's release tag, so a fix to it only takes effect in a new release: as
+# a project of one file that each Pulumi project depends on, a change to it
+# releases those apps and selects their tests, rather than everything.
+[monorepo.projects."custom:pulumi-task"]
+root = ".config/pulumi-task.sh"
+
+[monorepo.projects."uv:shop-infra"]
+depends_add = ["custom:pulumi-task"]
+
 # CI glue (scenario harness, CI planner) with its own unit tests.
 [monorepo.projects."custom:scripts"]
 root = "scripts"
