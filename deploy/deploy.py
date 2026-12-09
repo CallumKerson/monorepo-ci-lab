@@ -188,7 +188,9 @@ def kind(root: str, tasks: set[str]) -> str | None:
 
 
 # Where mise finds a project's tasks, relative to its root: the [tasks]
-# tables of its config files, and the files in its task directories.
+# tables of its config files, and its default task directories, of
+# executable files and TOML task files. Not task_config.includes, which no
+# app here sets.
 MISE_CONFIGS = (
     "mise.toml",
     ".mise.toml",
@@ -199,35 +201,93 @@ MISE_CONFIGS = (
 )
 MISE_CONF_D = ".config/mise/conf.d/"
 TASK_DIRS = ("mise-tasks/", ".mise-tasks/", "mise/tasks/", ".mise/tasks/", ".config/mise/tasks/")
+# git's modes for an executable file and a symbolic link.
+EXECUTABLE_MODES = ("100755", "120000")
 
 
-def tasks_at(root: str, ref: str) -> set[str] | None:
-    """The tasks of the project at `root` in commit `ref`, named as
-    `kind` expects, read from git without a checkout; None when the clone
-    hasn't got `ref`, as a tag only the origin has.
-
-    A file task counts under its name both with and without its extension,
-    as mise runs it by either, and a directory's `_default` as the directory.
-    """
+def toml_keys(file: str, ref: str, table: str | None = None) -> set[str]:
+    """The keys of the TOML file at `ref`, or of its `table`; none when it
+    isn't valid TOML."""
     try:
-        files = release.run("git", "ls-tree", "-r", "--name-only", ref, "--", f"{root}/")
+        found = tomllib.loads(read(Path(file), ref) or "")
+    except tomllib.TOMLDecodeError:
+        return set()
+    return set(found.get(table, {}) if table else found)
+
+
+def tasks_at(root: str, tag: str) -> set[str] | None:
+    """The tasks of the project at `root` in the commit `tag` names, named
+    as `kind` expects, read from git without a checkout; None when the
+    clone hasn't got the tag.
+
+    As mise does, a task directory holds tasks as executable files and as
+    TOML task files (every `.toml`, whose top-level keys are tasks), and
+    skips names starting with `.`. A file task counts under its name both
+    with and without its extension, as mise runs it by either, and a
+    directory's `_default` as the directory.
+    """
+    ref = f"refs/tags/{tag}"
+    try:
+        entries = release.run("git", "ls-tree", "-r", "-z", ref, "--", f"{root}/")
     except subprocess.CalledProcessError:
         return None
     names: set[str] = set()
-    for file in files.splitlines():
+    for entry in filter(None, entries.split("\0")):
+        info, file = entry.split("\t", 1)
+        mode = info.split()[0]
         path = file.removeprefix(f"{root}/")
         in_conf_d = path.startswith(MISE_CONF_D) and "/" not in path.removeprefix(MISE_CONF_D)
         if path in MISE_CONFIGS or (in_conf_d and path.endswith(".toml")):
-            try:
-                names |= set(tomllib.loads(read(Path(file), ref) or "").get("tasks", {}))
-            except tomllib.TOMLDecodeError:
-                continue
-        elif task_dir := next((d for d in TASK_DIRS if path.startswith(d)), None):
-            task = PurePosixPath(path.removeprefix(task_dir))
+            names |= toml_keys(file, ref, "tasks")
+            continue
+        task_dir = next((d for d in TASK_DIRS if path.startswith(d)), None)
+        if task_dir is None:
+            continue
+        task = PurePosixPath(path.removeprefix(task_dir))
+        if any(part.startswith(".") for part in task.parts):
+            continue
+        if task.suffix == ".toml":
+            names |= toml_keys(file, ref)
+        elif mode in EXECUTABLE_MODES:
             if task.name == "_default":
                 task = task.parent
             names |= {str(name).replace("/", ":") for name in (task, task.with_suffix(""))}
     return {f"//{root}:{name}" for name in names}
+
+
+def fetch_tags(tags: Iterable[str]) -> None:
+    """Fetch `tags` from origin in one call, as GH_TOKEN when it's set.
+
+    One commit deep into a shallow clone, as CI's, so it stays shallow; a
+    full clone fetches them whole, so it stays full. Raises
+    CalledProcessError when git can't.
+    """
+    shallow = release.run("git", "rev-parse", "--is-shallow-repository").strip() == "true"
+    release.run(
+        "git", "fetch", "-q", "--no-tags", *(["--depth", "1"] if shallow else []), "origin",
+        *(f"+refs/tags/{tag}:refs/tags/{tag}" for tag in tags), env=origin_env(),
+    )  # fmt: skip
+
+
+def released_tasks(releases: Mapping[str, str]) -> dict[str, set[str] | str]:
+    """Each release's tasks, from its tag and its app's project root in
+    `releases`, or why they couldn't be read.
+
+    CI's test jobs check out one commit without tags, so the tags the clone
+    lacks are fetched from origin first, all at once.
+    """
+    found = {tag: tasks_at(root, tag) for tag, root in releases.items()}
+    reason = "it isn't there after fetching"
+    if missing := [tag for tag, tasks in found.items() if tasks is None]:
+        try:
+            fetch_tags(missing)
+            found |= {tag: tasks_at(releases[tag], tag) for tag in missing}
+        except subprocess.CalledProcessError as error:
+            reason = next(iter(error.stderr.strip().splitlines()), "")
+    return {
+        tag: f"couldn't fetch {tag} from origin: {reason}" if tasks is None else tasks
+        for tag, tasks in found.items()
+    }
 
 
 def candidate_tags(deployment: Deployment) -> list[str]:
@@ -394,6 +454,12 @@ def problems(apps: Mapping[str, str], tasks: set[str]) -> list[str]:
         reason = next(iter(error.stderr.strip().splitlines()), "")
         lines.append(f"couldn't read origin's tags: {reason}")
         tags = None
+    pinned = {
+        tag: apps[d.app]
+        for d in found
+        if d.app in apps and tags is not None and (tag := release_tag(d, tags)) is not None
+    }
+    releases = released_tasks(pinned)
     for d in found:
         where = f"{d.path}: "
         if d.environment not in order:
@@ -425,9 +491,10 @@ def problems(apps: Mapping[str, str], tasks: set[str]) -> list[str]:
                 f"{where}{d.app} {d.version} has no release tag ({release.tag(d.app, d.version)})"
             )
             continue
-        # Without the tag in the clone, as in CI's test jobs, there's no telling.
-        released = tasks_at(apps[d.app], tag)
-        if released is not None and kind(apps[d.app], released) is None:
+        released = releases[tag]
+        if isinstance(released, str):
+            lines.append(where + released)
+        elif kind(apps[d.app], released) is None:
             lines.append(
                 f"{where}{d.app} {d.version}'s release has no deploy tasks (preview and deploy,"
                 " or pages): pin a newer release, or leave version out until one exists"
@@ -699,10 +766,7 @@ def checkout(tag: str, directory: Path) -> None:
     the clone's config, which a worktree shares and the app's tasks could read.
     """
     try:
-        release.run(
-            "git", "fetch", "-q", "--no-tags", "--depth", "1", "origin",
-            f"+refs/tags/{tag}:refs/tags/{tag}", env=origin_env(),
-        )  # fmt: skip
+        fetch_tags([tag])
     except subprocess.CalledProcessError as error:
         sys.exit(f"couldn't fetch {tag} from origin: {error.stderr.strip()}")
     release.run("git", "worktree", "add", "-q", "--detach", str(directory), f"refs/tags/{tag}")

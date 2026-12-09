@@ -268,16 +268,139 @@ def test_a_release_without_deploy_tasks_fails(
 def test_a_release_s_file_tasks_count(
     valid: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    # mise also finds tasks as files in a task directory, named without a
-    # script extension, and a directory's `_default` as the directory.
+    # mise also finds tasks as executable files in a task directory, named
+    # without a script extension, and a directory's `_default` as the directory.
     write("apps/shop/.config/mise.toml", CONFIGS["tool"])
     write("apps/shop/mise-tasks/preview.sh", "#!/bin/sh\n")
     write("apps/shop/.mise/tasks/deploy/_default", "#!/bin/sh\n")
+    for task in ("mise-tasks/preview.sh", ".mise/tasks/deploy/_default"):
+        Path("apps/shop", task).chmod(0o755)
     commit_all("chore(release): shop v1.2.0")
     git("tag", "shop-v1.2.0")
     deployment("staging", "shop", "1.2.0")
 
     assert check(monkeypatch, capsys) == []
+
+
+def test_a_release_s_toml_task_file_counts(
+    valid: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A .toml file in a task directory holds tasks as its top-level keys.
+    write("apps/shop/.config/mise.toml", CONFIGS["tool"])
+    write("apps/shop/mise-tasks/deploy.toml", 'preview = "true"\n\n[deploy]\nrun = "true"\n')
+    commit_all("chore(release): shop v1.2.0")
+    git("tag", "shop-v1.2.0")
+    deployment("staging", "shop", "1.2.0")
+
+    assert check(monkeypatch, capsys) == []
+
+
+@pytest.mark.parametrize(
+    ("task", "text"),
+    [
+        ("mise-tasks/deploy", "#!/bin/sh\n"),  # not executable, so not a task
+        # mise skips names starting with `.`
+        ("mise-tasks/.hidden/more.toml", 'deploy = "true"\n'),
+        ("mise-tasks/.more.toml", 'deploy = "true"\n'),
+    ],
+)
+def test_a_release_s_file_that_mise_skips_doesn_t_count(
+    task: str,
+    text: str,
+    valid: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    write("apps/shop/.config/mise.toml", CONFIGS["tool"] + '[tasks.preview]\nrun = "true"\n')
+    write(f"apps/shop/{task}", text)
+    commit_all("chore(release): shop v1.2.0")
+    git("tag", "shop-v1.2.0")
+    deployment("staging", "shop", "1.2.0")
+
+    assert check(monkeypatch, capsys) == [
+        "environments/staging/shop: shop 1.2.0's release has no deploy tasks (preview and"
+        " deploy, or pages): pin a newer release, or leave version out until one exists"
+    ]
+
+
+def ci_clone(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shallow: bool) -> None:
+    """Push `repo`, tags and all, to a bare origin, and move into a clone of
+    its main without tags, as CI's test jobs check out: one commit deep
+    when `shallow`."""
+    origin = tmp_path / "origin.git"
+    git("clone", "-q", "--bare", str(repo), str(origin))
+    clone = tmp_path / "clone"
+    depth = ["--depth", "1"] if shallow else []
+    git("clone", "-q", "--no-tags", *depth, f"file://{origin}", str(clone))
+    monkeypatch.chdir(clone)
+
+
+def test_a_release_without_deploy_tasks_fails_in_a_shallow_clone_without_tags(
+    valid: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    release_without_deploy_tasks("shop", "0.9.0")
+    deployment("staging", "shop", "0.9.0")
+    commit_all("chore(deploy): shop v0.9.0 to staging")
+    ci_clone(valid, tmp_path, monkeypatch, shallow=True)
+    calls = Calls(monkeypatch)
+
+    assert check(monkeypatch, capsys) == [
+        "environments/staging/shop: shop 0.9.0's release has no deploy tasks (preview and"
+        " deploy, or pages): pin a newer release, or leave version out until one exists"
+    ]
+    # Every pin's tag in one fetch, one commit deep, so the clone stays shallow.
+    [fetch] = [args for args, _ in calls.calls if args[:2] == ("git", "fetch")]
+    assert "--depth" in fetch
+    assert {arg for arg in fetch if arg.startswith("+refs/tags/")} == {
+        f"+refs/tags/{tag}:refs/tags/{tag}" for tag in ("shop-v0.9.0", "shop-1.0.0", "site-v1.0.0")
+    }
+    assert git("rev-parse", "--is-shallow-repository") == "true\n"
+
+
+def test_a_full_clone_without_tags_stays_full(
+    valid: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    commit_all("chore: add the site's Deployment")
+    ci_clone(valid, tmp_path, monkeypatch, shallow=False)
+    calls = Calls(monkeypatch)
+
+    assert check(monkeypatch, capsys) == []
+    [fetch] = [args for args, _ in calls.calls if args[:2] == ("git", "fetch")]
+    assert "--depth" not in fetch
+    assert git("rev-parse", "--is-shallow-repository") == "false\n"
+
+
+def test_a_release_tag_that_can_t_be_fetched_is_reported(
+    valid: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    commit_all("chore: add the site's Deployment")
+    ci_clone(valid, tmp_path, monkeypatch, shallow=True)
+    real = release.run
+
+    def run(*args: str, env: dict[str, str] | None = None) -> str:
+        if args[:2] == ("git", "fetch"):
+            raise subprocess.CalledProcessError(128, args, "", "fatal: the remote hung up\n")
+        return real(*args, env=env)
+
+    monkeypatch.setattr(release, "run", run)
+
+    assert check(monkeypatch, capsys) == [
+        f"environments/{where}: couldn't fetch {tag} from origin: fatal: the remote hung up"
+        for where, tag in (
+            ("production/shop", "shop-1.0.0"),
+            ("production/site", "site-v1.0.0"),
+            ("staging/shop", "shop-v1.1.0"),
+        )
+    ]
 
 
 def test_a_deployable_app_with_no_deployment_fails(
