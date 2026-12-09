@@ -238,7 +238,8 @@ def fake_github(
             return next((r for r in created if r["tag_name"] == tag_name), None)
         assert path == "/repos/owner/repo/releases"
         created.append(body)
-        git("tag", body["tag_name"], body["target_commitish"])
+        # -f: publish may release over a tag already at its target.
+        git("tag", "-f", body["tag_name"], body["target_commitish"])
         return body
 
     monkeypatch.setattr(release, "github", github)
@@ -271,6 +272,43 @@ def test_publish_creates_each_missing_release_once(
     assert created["target_commitish"] == merged
     assert "First feature" in created["body"]
     assert release.plan(repo) == {"app": "0.1.1"}
+
+
+def test_publish_refuses_a_tag_at_another_commit(
+    repo: dict[str, list[str]], fake_github: list[dict[str, Any]]
+) -> None:
+    """GitHub would release the tag's commit, not the release commit."""
+    commit("apps/app/file", "feat: first feature")
+    commit("apps/other/file", "fix: first fix")
+    prepare_on_branch(repo, "app")
+    prepare_on_branch(repo, "other")
+    git("tag", "-a", "-m", "stray", "app-v0.1.0")  # before the release merged
+    squash_merge("app")
+    squash_merge("other")
+
+    with pytest.raises(SystemExit, match="app-v0.1.0") as error:
+        release.publish(PACKAGES)
+
+    assert "other-v0.1.0" not in str(error.value)
+    assert fake_github == []  # none created, not even other's
+
+
+def test_publish_releases_over_a_tag_at_its_commit(
+    repo: dict[str, list[str]], fake_github: list[dict[str, Any]]
+) -> None:
+    """A tag already at the release commit is the release's own: no clash."""
+    commit("apps/app/file", "feat: first feature")
+    prepare_on_branch(repo, "app")
+    squash_merge("app")
+    merged = head()
+    # Annotated, so publish must peel the tag to its commit to compare.
+    git("tag", "-a", "-m", "pushed early", "app-v0.1.0")
+
+    assert release.publish(PACKAGES) == [
+        {"package": "app", "version": "0.1.0", "tag": "app-v0.1.0", "commit": merged}
+    ]
+    [created] = fake_github
+    assert created["target_commitish"] == merged
 
 
 def head() -> str:
