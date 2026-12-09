@@ -821,7 +821,66 @@ def test_run_with_the_preview_key_can_t_read_deploy_secrets(
     assert str(code).startswith(
         "couldn't decrypt environments/staging/shop/fnox.toml's deploy secrets:"
     )
+    assert str(code).endswith(
+        "\nif the key and the secrets file don't match, rerun"
+        " `mise run //deploy:setup -- staging shop --new-keys` and merge its file change"
+    )
     assert "deploy-token" not in str(code)
+    assert not task.exists()
+
+
+def test_run_masks_the_key_in_fnox_s_error_and_turns_off_colour(
+    repo: Path,
+    task: Path,
+    keys: Keys,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    encrypt(keys, {"deploy": {"TOKEN": "deploy-token"}}, tmp_path)
+    key = keys.private("deploy")
+    monkeypatch.setenv("FNOX_AGE_KEY", key)
+    # A fnox that fails, echoing the key it was given and NO_COLOR.
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake = bin_dir / "fnox"
+    fake.write_text(
+        "#!/usr/bin/env python3\n"
+        "import os, sys\n"
+        "print('bad key:', os.environ['FNOX_AGE_KEY'], file=sys.stderr)\n"
+        "print('NO_COLOR=' + os.environ.get('NO_COLOR', ''), file=sys.stderr)\n"
+        "sys.exit(1)\n"
+    )
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+
+    code = str(run_task(monkeypatch, "shop", "staging", "deploy", "--secrets", "deploy"))
+
+    assert code.startswith("couldn't decrypt")
+    assert "NO_COLOR=1" in code
+    assert "bad key: ***" in code
+    printed = capfd.readouterr()
+    for line in key.splitlines():
+        if line.strip():
+            assert line not in code + printed.out + printed.err
+    assert not task.exists()
+
+
+@pytest.mark.parametrize(
+    "text", ["profiles = 1\n", '[profiles]\ndeploy = "x"\n', "[profiles.deploy]\nsecrets = 1\n"]
+)
+def test_run_fails_clearly_on_a_secrets_file_of_the_wrong_shape(
+    repo: Path, task: Path, monkeypatch: pytest.MonkeyPatch, text: str
+) -> None:
+    secrets_file(text)
+    no_fnox(monkeypatch)
+
+    code = run_task(monkeypatch, "shop", "staging", "deploy", "--secrets", "deploy")
+
+    assert code == (
+        "environments/staging/shop/fnox.toml isn't a valid secrets file;"
+        " run `mise run //deploy:check`"
+    )
     assert not task.exists()
 
 

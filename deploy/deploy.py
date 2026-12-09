@@ -604,9 +604,11 @@ def task_command(root: str, task: str) -> list[str]:
     return ["mise", "run", f"//{root}:{task}"]
 
 
-def decrypt(path: Path, profile: str, key: str) -> dict[str, str]:
+def decrypt(path: Path, profile: str, key: str, setup: str) -> dict[str, str]:
     """The secrets of `profile` in the secrets file at `path`, decrypted
-    with the age identity `key`; exits with fnox's message when it can't.
+    with the age identity `key`; exits with fnox's message when it can't,
+    with the key masked in it and no colour codes, and how to make a new key
+    with `setup`, the Deployment's setup command.
 
     Only `path` counts: an empty global config directory drops the user's,
     and FNOX_IF_MISSING=error turns fnox's warning about a secret it can't
@@ -623,11 +625,16 @@ def decrypt(path: Path, profile: str, key: str) -> dict[str, str]:
                 "FNOX_CONFIG_DIR": empty,
                 "FNOX_IF_MISSING": "error",
                 "FNOX_NON_INTERACTIVE": "true",
+                "NO_COLOR": "1",
             },
         )
     if result.returncode != 0:
-        # fnox names what failed, never a secret's value.
-        sys.exit(f"couldn't decrypt {path}'s {profile} secrets:\n{result.stderr.strip()}")
+        # fnox names what failed; mask the key in case it quotes it.
+        sys.exit(
+            f"couldn't decrypt {path}'s {profile} secrets:\n{masker([key])(result.stderr.strip())}"
+            f"\nif the key and the secrets file don't match, rerun `{setup} --new-keys`"
+            " and merge its file change"
+        )
     return json.loads(result.stdout)["secrets"]
 
 
@@ -648,16 +655,19 @@ def deployment_secrets(app: str, environment: str, profile: str, directory: Path
         config = tomllib.loads(text)
     except tomllib.TOMLDecodeError as error:
         sys.exit(f"{path} isn't valid TOML: {error}")
-    if not config.get("profiles", {}).get(profile, {}).get("secrets"):
+    profiles = config.get("profiles", {})
+    settings = profiles.get(profile, {}) if isinstance(profiles, dict) else None
+    secrets = settings.get("secrets", {}) if isinstance(settings, dict) else None
+    if not isinstance(secrets, dict):
+        sys.exit(f"{path} isn't a valid secrets file; run `mise run //deploy:check`")
+    if not secrets:
         return {}
     key = os.environ.get("FNOX_AGE_KEY", "")
+    setup = f"mise run //deploy:setup -- {environment} {app}"
     if not key.strip():
         github_environment = f"{app}-{environment}" + ("-preview" if profile == "preview" else "")
-        sys.exit(
-            f"{github_environment} has no FNOX_AGE_KEY;"
-            f" run `mise run //deploy:setup -- {environment} {app}`"
-        )
-    return decrypt(path, profile, key)
+        sys.exit(f"{github_environment} has no FNOX_AGE_KEY; run `{setup}`")
+    return decrypt(path, profile, key, setup)
 
 
 MASK = "***"
@@ -682,9 +692,10 @@ def run_masked(command: list[str], env: Mapping[str, str], secrets: Iterable[str
     """Run `command`, passing its output, stderr included, to stdout with
     every secret masked; its exit code.
 
-    The secrets come from a file, not GitHub's secrets, so Actions can't
-    mask them in the job's log, and printing them for `::add-mask::` would
-    put them in the log first.
+    The secrets come from a file, not GitHub's secrets, so Actions doesn't
+    know to mask them. They aren't registered with `::add-mask::`: that
+    means printing each value, which CodeQL flags, and masking the task's
+    output here covers everything it prints anyway.
     """
     mask = masker(secrets)
     with subprocess.Popen(
@@ -709,8 +720,9 @@ def run_task(app: str, environment: str, task: str, secrets: str | None = None) 
     names. With `secrets`, a profile (`deploy` or `preview`, as the job's
     GitHub environment is), also each of that profile's secrets in the
     Deployment's secrets file as a variable of its own, so a workflow hands
-    an app its secrets without naming them, and masked in its output. Never FNOX_AGE_KEY, which
-    decrypts them: each task brings its own credentials. Not PYTHONPATH
+    an app its secrets without naming them, and masked in its output.
+    FNOX_AGE_KEY, which decrypts them, isn't in the task's environment: each
+    task brings its own credentials. Not PYTHONPATH
     either: deploy's mise env sets it for deploy.py, and an app's task sets
     its own.
     """
