@@ -289,10 +289,13 @@ jobs:
       # the version its toolset pins on PATH. Other languages skip both.
       - if: matrix.toolchain
         uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        env:
+          # A bump to the toolset's pin gets a new cache key.
+          TOOLSET_HASH: ${{ hashFiles(format('toolsets/{0}.toml', matrix.toolchain)) }}
         with:
           version: ${{ env.MISE_VERSION }}
           monorepo: false
-          cache_key_prefix: mise-v6-codeql-${{ matrix.toolchain }}-${{ hashFiles(format('toolsets/{0}.toml', matrix.toolchain)) }}
+          cache_key_prefix: mise-v6-codeql-${{ matrix.toolchain }}-${{ env.TOOLSET_HASH }}
           cache_save: ${{ env.SAVE_CACHE }}
           cache_save_post: true
       - if: matrix.toolchain
