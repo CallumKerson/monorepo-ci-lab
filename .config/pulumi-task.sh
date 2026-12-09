@@ -37,6 +37,11 @@
 # ignored.
 set -euo pipefail
 
+# CI forces colour for readable logs, but Pulumi's Python host parses the
+# output of `uv export` as TOML, and uv then colours that too: Pulumi fails
+# with "TOML files cannot contain control characters".
+unset CLICOLOR_FORCE
+
 die() {
   echo "pulumi-task: $*" >&2
   exit 1
