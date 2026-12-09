@@ -1,28 +1,36 @@
+//! `rs-cli [<number>...]` prints the count and mean of its numeric arguments
+//! as JSON; `rs-cli --csv` summarises every numeric column of the CSV on stdin.
+
+use std::collections::BTreeMap;
+use std::{env, io, process};
+
+use rs_core::{summary, table};
+
 fn render(args: &[String]) -> String {
     let values: Vec<f64> = args.iter().filter_map(|a| a.parse().ok()).collect();
     serde_json::to_string(&rs_core::stats(&values)).expect("stats serialise")
 }
 
 /// Summarise every numeric column of a CSV document as JSON.
-fn summarise_csv(text: &str) -> Result<String, rs_core::table::TableError> {
-    let table = rs_core::table::parse(text)?;
-    let summaries: std::collections::BTreeMap<_, _> = table
+fn summarise_csv(text: &str) -> Result<String, table::TableError> {
+    let table = table::parse(text)?;
+    let summaries: BTreeMap<_, _> = table
         .numeric_columns()
         .into_iter()
-        .filter_map(|(name, values)| Some((name, rs_core::summary::summarise(&values)?)))
+        .filter_map(|(name, values)| Some((name, summary::summarise(&values)?)))
         .collect();
     Ok(serde_json::to_string(&summaries).expect("summaries serialise"))
 }
 
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<String> = env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some("--csv") {
-        let text = std::io::read_to_string(std::io::stdin()).expect("read stdin");
+        let text = io::read_to_string(io::stdin()).expect("read stdin");
         match summarise_csv(&text) {
             Ok(json) => println!("{json}"),
             Err(e) => {
                 eprintln!("rs-cli: {e}");
-                std::process::exit(1);
+                process::exit(1);
             }
         }
     } else {

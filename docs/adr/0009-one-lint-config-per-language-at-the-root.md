@@ -4,7 +4,7 @@ Date: 2026-11-24
 
 ## Status
 
-Accepted.
+Accepted, amended by [ADR 29](0029-lint-rust-with-the-google-rust-style-guide-kit.md).
 
 ## Context
 

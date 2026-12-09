@@ -2,14 +2,23 @@
 
 use serde::Serialize;
 
+/// Descriptive statistics of a sample with at least one value, NaNs left out.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[non_exhaustive]
 pub struct Summary {
+    /// The number of values.
     pub count: usize,
+    /// The smallest value.
     pub min: f64,
+    /// The largest value.
     pub max: f64,
+    /// The arithmetic mean.
     pub mean: f64,
+    /// The 50th percentile.
     pub median: f64,
+    /// The 90th percentile.
     pub p90: f64,
+    /// The sample standard deviation, or 0 for a single value.
     pub std_dev: f64,
 }
 
@@ -21,6 +30,7 @@ fn sorted(values: &[f64]) -> Vec<f64> {
 }
 
 /// Percentile by linear interpolation between closest ranks; `p` in 0..=100.
+#[must_use]
 pub fn percentile(values: &[f64], p: f64) -> Option<f64> {
     let v = sorted(values);
     if v.is_empty() || !(0.0..=100.0).contains(&p) {
@@ -32,6 +42,7 @@ pub fn percentile(values: &[f64], p: f64) -> Option<f64> {
 }
 
 /// Sample variance (n - 1), or `None` for fewer than two values.
+#[must_use]
 pub fn variance(values: &[f64]) -> Option<f64> {
     let v = sorted(values);
     if v.len() < 2 {
@@ -41,6 +52,7 @@ pub fn variance(values: &[f64]) -> Option<f64> {
     Some(v.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / (v.len() - 1) as f64)
 }
 
+/// Summarise `values`, or `None` when none of them is a number.
 pub fn summarise(values: &[f64]) -> Option<Summary> {
     let v = sorted(values);
     let (&min, &max) = (v.first()?, v.last()?);
@@ -56,6 +68,7 @@ pub fn summarise(values: &[f64]) -> Option<Summary> {
 }
 
 /// Counts per equal-width bucket between min and max; the max lands in the last.
+#[must_use]
 pub fn histogram(values: &[f64], buckets: usize) -> Vec<usize> {
     let v = sorted(values);
     let mut counts = vec![0; buckets];
@@ -78,6 +91,7 @@ pub fn histogram(values: &[f64], buckets: usize) -> Vec<usize> {
 }
 
 /// Simple moving average over a window; shorter inputs give nothing.
+#[must_use]
 pub fn moving_average(values: &[f64], window: usize) -> Vec<f64> {
     if window == 0 {
         return Vec::new();

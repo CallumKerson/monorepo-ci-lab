@@ -1,4 +1,9 @@
+//! `rs-tool <text>` prints a checksum of its argument as JSON; `rs-tool logs
+//! [--bots]` reports on the access log on stdin.
+
 mod logs;
+
+use std::{env, io};
 
 fn checksum(data: &[u8]) -> u32 {
     data.iter()
@@ -6,9 +11,9 @@ fn checksum(data: &[u8]) -> u32 {
 }
 
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<String> = env::args().skip(1).collect();
     if args.first().map(String::as_str) == Some("logs") {
-        let text = std::io::read_to_string(std::io::stdin()).expect("read stdin");
+        let text = io::read_to_string(io::stdin()).expect("read stdin");
         let include_bots = args.iter().any(|a| a == "--bots");
         let report = logs::analyse(&text, 10, include_bots);
         println!(

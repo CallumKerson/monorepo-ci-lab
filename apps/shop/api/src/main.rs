@@ -1,5 +1,7 @@
 //! The shop API as a CLI: `shop-api [products | product <sku> | stats | routes]`.
 
+use std::{env, process};
+
 use serde_json::{Value, json};
 use shop_api::{product, products, routes, stats};
 
@@ -14,13 +16,13 @@ fn respond(route: &str, arg: Option<&str>) -> Option<Value> {
 }
 
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<String> = env::args().skip(1).collect();
     let route = args.first().map_or("routes", String::as_str);
     match respond(route, args.get(1).map(String::as_str)) {
         Some(body) => println!("{body}"),
         None => {
             eprintln!("not found: {route}");
-            std::process::exit(1);
+            process::exit(1);
         }
     }
 }

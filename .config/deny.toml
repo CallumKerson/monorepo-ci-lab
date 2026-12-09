@@ -1,0 +1,37 @@
+# cargo-deny configuration for every Rust crate. The bans come from the Google
+# Rust Style Guide enforcement kit at
+# https://github.com/DaniAkash/Google-Rust-Style-Guide (Apache-2.0); licences
+# and sources are this repository's. Each crate's lint task runs
+# `cargo deny check bans licenses sources`, finding this file by walking up
+# from the crate. Advisories are osv-scanner's job in the hk audit hook.
+# Guide: https://google.github.io/styleguide/rustguide.html
+
+[graph]
+all-features = true
+
+[bans]
+multiple-versions = "warn"
+deny = [
+  # #do-not-run-code-before-main: these crates run code before `main()` via linker sections.
+  { crate = "ctor", reason = "runs code before main() (guide: do not run code before main)" },
+  { crate = "inventory", reason = "registers items before main() through ctor-style constructors (guide: do not run code before main)" },
+  { crate = "static_init", reason = "runs initializers before main() (guide: do not run code before main)" },
+]
+
+[licenses]
+# Permissive licences only. A new one needs a reason in the pull request.
+allow = [
+  "Apache-2.0",
+  "BSD-3-Clause",
+  "BSL-1.0",
+  "MIT",
+  "Unicode-3.0",
+  "Unlicense",
+]
+# Each crate checks only its own dependencies, which use some of these.
+unused-allowed-license = "allow"
+
+[sources]
+# Only crates.io: no git dependencies or other registries.
+unknown-registry = "deny"
+unknown-git = "deny"
