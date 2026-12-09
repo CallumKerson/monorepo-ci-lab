@@ -23,7 +23,8 @@ main) still checks every project, but picks CodeQL's languages from the
 changes since that revision (see codeql_revisions()).
 
 Outputs (written to $GITHUB_OUTPUT when set; the matrices are also printed as
-JSON): `codeql`, {"include": [{"language", "build-mode"}]}, and `codeql_any`;
+JSON): `codeql`, {"include": [{"language", "build-mode"}]}, with a
+`toolchain` too where the build mode compiles the code, and `codeql_any`;
 `any`, "true" when a project is selected, and `matrix`,
 {"include": [{"project", "task", "ecosystems"}]}. `project` is the project's
 directory and names the job; `ecosystems` lists, joined by "-", the ecosystem
@@ -74,9 +75,13 @@ def plan(tasks: Iterable[Mapping]) -> dict:
 
 
 # CodeQL language -> (build mode, the tool whose presence in a project's
-# config means the project has code in it). Go has no `none` build mode, so
-# its job puts the toolset's Go on PATH for autobuild. Actions has no tool:
-# a change to a workflow or action selects it.
+# config means the project has code in it). Actions has no tool: a change to
+# a workflow or action selects it. A build mode other than `none` compiles the
+# code, so its entry names the tool as `toolchain`, and the job puts the
+# version that tool's toolset pins on PATH. The toolset file is named after
+# the tool listed here (toolsets/<tool>.toml), which matches the per-language
+# toolsets because the names coincide. Only Go needs one: it has no `none`
+# build mode.
 CODEQL = {
     "actions": ("none", None),
     "go": ("autobuild", "go"),
@@ -110,6 +115,7 @@ def codeql_languages(
     return {
         "include": [
             {"language": language, "build-mode": mode}
+            | ({"toolchain": tool} if tool and mode != "none" else {})
             for language, (mode, tool) in CODEQL.items()
             if (tool in tools) or (tool is None and workflows)
         ]
