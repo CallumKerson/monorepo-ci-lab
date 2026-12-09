@@ -103,7 +103,9 @@ with the secrets committed, encrypted to it.
   version and run, and is fixed forward by a new pull request.
 - Rollback is reverting a Deploy pull request. A production rollback
   reverts production's own Deploy pull request; `promote` won't move
-  production back to match staging.
+  production back to match staging. Reverting a Deployment's first pin
+  leaves it unpinned, so nothing deploys it or checks it for drift, but
+  doesn't take down what's running there.
 - A daily drift check runs each Deployment's `drift` task and opens an
   issue when the live state differs from the stack.
 - Previews, deploys and drift checks of one Deployment share the
@@ -120,10 +122,11 @@ with the secrets committed, encrypted to it.
   reaches every app at once, and no environment ever runs `main`'s app code.
 - A release older than the app's deploy tasks can't deploy: `run` fails
   with a plain message. So `check` reads each pinned release's task names
-  from the app's mise config at its tag, without a checkout, and fails a
-  pin whose release has none of the deploy tasks. When the clone hasn't
-  got the tag, as in CI's one-commit test jobs, it can't tell and lets the
-  pin pass; a local run, or the pull request's preview, still catches it.
+  from the app's mise config and task directories at its tag, without a
+  checkout, and fails a pin whose release has none of the deploy tasks.
+  It fetches the tags a clone lacks, as CI's one-commit test jobs do, from
+  origin in one call, one commit deep into a shallow clone, and fails when
+  it can't.
 
 ### Credentials and identity
 
