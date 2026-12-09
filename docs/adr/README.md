@@ -55,7 +55,7 @@ Pull requests, issues and report sections behind the decision.
 | ADR | Decision | Status |
 | --- | --- | --- |
 | [1](0001-select-projects-with-mise-affected.md) | Select what CI checks with mise's `--affected` | Accepted |
-| [2](0002-three-tiers-of-checks.md) | Three tiers of checks | Accepted |
+| [2](0002-three-tiers-of-checks.md) | Three tiers of checks | Accepted, amended by ADR 28 |
 | [3](0003-prove-every-shortcut-with-a-scenario.md) | Prove every shortcut with a mutation scenario | Accepted, amended by ADR 26 |
 | [4](0004-declare-edges-mise-cannot-infer.md) | Declare the edges mise can't infer | Accepted |
 | [5](0005-share-the-task-cache-from-main.md) | Share the mise task cache from main only | Accepted |
@@ -81,3 +81,4 @@ Pull requests, issues and report sections behind the decision.
 | [25](0025-deploy-released-apps-through-deploy-pull-requests.md) | Deploy released apps through Deploy pull requests | Accepted |
 | [26](0026-run-the-scenarios-locally-not-in-ci.md) | Run the scenarios locally, not in CI | Accepted |
 | [27](0027-run-codeql-only-for-toolchains-whose-code-changed.md) | Run CodeQL only for toolchains whose code changed | Accepted |
+| [28](0028-scan-for-secrets-before-commit-push-and-in-ci.md) | Scan for secrets before a commit, before a push and in CI | Accepted |

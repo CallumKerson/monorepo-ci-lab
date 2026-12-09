@@ -119,13 +119,8 @@ local graph_checks = new Mapping<String, Step> {
   }
 }
 
-// Secret scanning with betterleaks, so a secret is caught before it is
-// committed or leaves the machine; GitHub's push protection covers the server
-// side. Not in the "ci" hook: by the time CI runs, the commit is already on
-// GitHub, so a CI scan could only report a leak, not prevent it, and GitHub's
-// secret scanning already reports those.
-//
-// `hk check` and `hk fix` scan the whole of each selected file.
+// Secret scanning with betterleaks (ADR 28): staged lines pre-commit, pushed
+// commits pre-push, and the selected files in `hk check`, `hk fix` and CI.
 local secret_scan = new Mapping<String, Step> {
   ["betterleaks"] = Builtins.betterleaks
 }
@@ -245,6 +240,7 @@ hooks {
   ["ci"] {
     steps = (file_local) {
       ...graph_checks
+      ...secret_scan
     }
   }
   // Before a push: what CI's test jobs check apart from the tests, for the
