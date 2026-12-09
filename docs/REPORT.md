@@ -867,16 +867,20 @@ though for Go without govulncheck's reachability:
 ### CodeQL in CI
 
 Default setup is off (#159), and CI's `codeql` job runs CodeQL instead, one
-matrix entry per language the change affects:
+matrix entry per language whose code the change touches
+([ADR 27](adr/0027-run-codeql-only-for-toolchains-whose-code-changed.md)):
 
-- **Languages come from the affected projects' toolchains.** The planner reads
-  each affected project's own config files (`mise config ls`, `include`d
-  toolsets too) and maps the tools they pin to languages: `python`,
+- **Languages come from the toolchains of the projects whose files changed.**
+  The planner takes the affected projects with a changed file inside them,
+  reads each one's own config files (`mise config ls`, `include`d toolsets
+  too) and maps the tools they pin to languages: `python`,
   `node` (`javascript-typescript`), `rust` and `go`. A changed workflow or
-  action adds `actions`. A project whose test type-checks another selects
-  that project's language as well.
-- **Pushes to main and the weekly refresh scan every language.** A pull
-  request uploads nothing for a language it skips, so main's analysis stands.
+  action adds `actions`. Root config, toolsets, lockfiles and dependents add
+  nothing, so a workflow-only change (#258) scans only `actions`, where it
+  scanned all five before.
+- **A push to main scans what the push changed; the weekly refresh scans
+  every language.** The push still tests everything. A pull request uploads
+  nothing for a language it skips, so main's analysis stands.
 - **Build modes.** Every language uses `none` except Go, which has no `none`
   mode: its job puts the toolset's Go on PATH for `autobuild`.
 - **Cost.** The full run in #159 took 38–60 s per language and 116 s for
