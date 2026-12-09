@@ -1,6 +1,4 @@
-// The web Worker: serves the Vite build as static assets and forwards
-// /api/* to the API Worker through a service binding, so the browser sees
-// one origin. Built on its own by `vite build --ssr` (vite.config.ts).
+// Serves the static assets and forwards /api/* to the API Worker.
 import { API_BASE } from "./api.ts";
 
 /** A Worker binding: the static assets, or another Worker. */

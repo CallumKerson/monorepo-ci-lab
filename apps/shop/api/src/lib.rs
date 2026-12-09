@@ -26,8 +26,7 @@ pub fn stats() -> Value {
     json!(catalogue::price_stats(&catalogue::catalogue()))
 }
 
-/// The JSON body for an HTTP request to one of `routes::ROUTES`, or `None`
-/// when nothing is there.
+/// The JSON body for a request to one of `routes::ROUTES`, or `None`.
 #[must_use]
 pub fn handle(method: &str, path: &str) -> Option<Value> {
     if method != "GET" {

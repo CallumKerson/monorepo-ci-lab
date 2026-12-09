@@ -3,34 +3,18 @@
 # ///
 """Plan a CI run: one tier-2 job per affected project.
 
-mise selects the work (`mise run --affected`); this script only turns that
-selection into a GitHub Actions matrix. It never chooses projects itself.
+mise selects the work (`mise run --affected --affected-json test`); this
+script only turns it into GitHub Actions matrices and never chooses projects.
+A full run asks with every file changed.
 
-Inputs come from mise, so no project list is maintained here: the affected
-`test` tasks, each with every task it runs and the projects that own them
-(`mise run --affected --affected-json test`). A full run asks the same
-question with every file changed (see full_run_revisions()).
+CodeQL gets one job per language: the toolchains of affected projects whose
+own files changed, plus Actions when a workflow changed. With
+`--changes-base`, a full run picks languages from the push's changes.
 
-A task that another selected task runs gets no job of its own (an app group's
-components, see plan()). The plan fails if a workspace project has no `test`
-task (see untested_projects()).
-
-CodeQL analyses a language at a time, so it gets one job per language: the
-languages of the toolchains of the affected projects whose own files changed,
-from each project's own config, and GitHub Actions when a workflow or action
-changed (see codeql_languages()). A full run with `--changes-base` (a push to
-main) still checks every project, but picks CodeQL's languages from the
-changes since that revision (see codeql_revisions()).
-
-Outputs (written to $GITHUB_OUTPUT when set; the matrices are also printed as
-JSON): `codeql`, {"include": [{"language", "build-mode"}]}, with a
-`toolchain` too where the build mode compiles the code, and `codeql_any`;
-`any`, "true" when a project is selected, and `matrix`,
-{"include": [{"project", "task", "ecosystems"}]}. `project` is the project's
-directory and names the job; `ecosystems` lists, joined by "-", the ecosystem
-of every project whose tasks the job runs, so the job restores those caches
-(an app group's includes each of its components' ecosystems). Tools are not
-planned: `mise run` installs what each project needs (see toolsets/).
+Outputs (to $GITHUB_OUTPUT when set): `matrix`, {"include": [{"project",
+"task", "ecosystems"}]}, and `any`; `codeql`, {"include": [{"language",
+"build-mode", "toolchain"?}]}, and `codeql_any`. `ecosystems` names the
+caches the job restores.
 
 Usage: mise run //scripts:plan -- [--base REV [--head REV]] [--changes-base REV]
 """
@@ -60,9 +44,7 @@ def ecosystems_of(task: Mapping) -> str:
 def plan(tasks: Iterable[Mapping]) -> dict:
     """One matrix entry per selected task, from `--affected-json`'s `tasks`.
 
-    A task that another selected task runs gets no job of its own: an app
-    group's `test` depends on its components' tests, so when a component
-    changes, the group's job tests it with the rest of the app.
+    A task another selected task runs gets no job, so an app group gets one.
     """
     tasks = list(tasks)
     run_by_others = {dep["name"] for task in tasks for dep in task["dependencies"]}
@@ -92,14 +74,8 @@ def codeql_languages(
 ) -> dict:
     """One CodeQL matrix entry per language whose code the change touches.
 
-    `projects` are `--affected-json`'s and `files` the changed files. Only an
-    affected project with a changed file inside it adds its toolchains'
-    languages, from `tools_of(root)`, the tools its config pins. A change
-    outside every project (root config, toolsets, lockfiles) or only in a
-    dependency changes no project's code; the audits cover dependencies.
-    mise's reasons can't tell: it drops a project's `changed-path` reasons
-    when a file outside every project changed too. A changed workflow or
-    action adds `actions`.
+    Only affected projects with a changed file inside them count: mise's reasons
+    can't tell, as it drops them when a file outside every project changed too.
     """
     files = list(files)
     changed = sorted(
@@ -120,10 +96,7 @@ def codeql_languages(
 def untested_projects(graph: Mapping, tasks: Iterable[str]) -> list[str]:
     """Workspace projects with no `test` task, which CI would never check.
 
-    mise finds a project from its workspace manifest (pyproject.toml,
-    package.json, go.work, Cargo.toml) even when no `config_roots` glob loads
-    its tasks, and then it has no `test` task for the plan to select. A
-    `custom:` project is declared in .config/mise.toml and may have no tasks.
+    As when a manifest's project matches no `config_roots` glob.
     """
     names = set(tasks)
     return sorted(
@@ -151,9 +124,8 @@ def mise(*args: str) -> str:
 def full_run_revisions(head: str) -> tuple[str, str]:
     """A base and head between which every file at `head` was added.
 
-    `--affected` has no "everything" mode, so a full run compares two commits
-    made for it: one with an empty tree, and a child of it with `head`'s tree.
-    git writes them as unreferenced objects, which it later garbage collects.
+    Two unreferenced commits, an empty tree and `head`'s, as `--affected` has no
+    "everything" mode.
     """
     git = ("git", "-c", "user.name=ci-plan", "-c", "user.email=ci-plan@invalid", "commit-tree")
     empty = run(*git, EMPTY_TREE, "-m", "Nothing").strip()
@@ -180,11 +152,7 @@ def is_commit(rev: str) -> bool:
 def codeql_revisions(revisions: tuple[str, str], head: str, changes_base: str) -> tuple[str, str]:
     """The revisions whose changes choose CodeQL's languages.
 
-    Usually the plan's own `revisions`. A full run checks every project, but
-    a push to main changed only some: given `changes_base`, the commit before
-    the push, CodeQL scans what the push changed. Without a usable one (the
-    weekly refresh, a new branch's all-zero `before`, a force push's lost
-    commit) a full run scans everything.
+    `changes_base`, the commit before a push, when usable; otherwise `revisions`.
     """
     if not changes_base:
         return revisions
@@ -197,9 +165,7 @@ def codeql_revisions(revisions: tuple[str, str], head: str, changes_base: str) -
 def project_tools(root: str) -> set[str]:
     """The tools a project's own config files pin, `include`d toolsets too.
 
-    `root` is relative to the repository root, as mise gives it. A custom
-    project rooted at a file (root-tsconfig) has no config, and its
-    dependents are affected with it, so it has no tools.
+    A project rooted at a file has none.
     """
     top = run("git", "rev-parse", "--show-toplevel").strip()
     directory = os.path.realpath(os.path.join(top, root))

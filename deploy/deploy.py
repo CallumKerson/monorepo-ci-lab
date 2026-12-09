@@ -1,42 +1,20 @@
 """Deploy the monorepo's apps through environments, one Deploy pull request each.
 
-Environments are data in environments/. environments.toml lists them in
-`order`, with each one's defaults in a table of its own. Each Deployment, an
-app in an environment, is a directory environments/<environment>/<app>/ with
-a deployment.toml pinning the app's released `version`, and, for an app that
-deploys with Pulumi, its stack config, Pulumi.<environment>.yaml. An app's
-Chain is the environments in `order` where it has a Deployment.
+environments.toml lists the environments in order, with their defaults. A
+Deployment is environments/<environment>/<app>/: a deployment.toml pinning
+the app's released `version` (none means set up, not yet deployed), any
+Pulumi stack config, and optionally fnox.toml, its secrets age-encrypted in
+profiles `deploy` and `preview`, one per GitHub environment. An app's Chain
+is the environments where it has a Deployment.
 
-A Deployment whose deployment.toml has no `version` is unpinned: set up, with
-nothing deployed yet, as when no release of the app can deploy. Nothing
-deploys, previews or checks it for drift until the first Deploy pull request
-pins a release. A pin's release must have the tasks that deploy it, read
-from the app's mise config at the release's tag.
+An app is deployable when it has `preview` and `deploy` tasks, or `pages`.
+The tooling knows no app, only these conventions.
 
-A Deployment whose tasks need secrets also has a secrets file, fnox.toml,
-holding them age-encrypted in two fnox profiles: `deploy`, for the GitHub
-environment <app>-<environment>, and `preview`, for
-<app>-<environment>-preview. Each profile has one age provider, whose one
-post-quantum recipient is the public half of that GitHub environment's
-FNOX_AGE_KEY. Nothing else may be in it.
+A Deploy pull request changes one pin, on branch deploy/<environment>/<app>,
+pushed and opened as GH_TOKEN so its workflows run. Pins never move back: a
+rollback reverts the Deploy pull request.
 
-Apps are found as the release tooling finds them (release.py): every
-top-level directory in apps/. An app is deployable when it has `preview` and
-`deploy` tasks (it deploys with Pulumi), or a `pages` task (GitHub Pages).
-The tooling knows no app: only these conventions.
-
-A Deploy pull request changes one pin, on branch deploy/<environment>/<app>
-from main, titled `chore(deploy): <app> v<version> to <environment>`. The bot
-pushes the branch to `origin` with git, and calls GitHub's API with the token
-in GH_TOKEN for the repository in GITHUB_REPOSITORY, as release.py does. It
-pushes as GH_TOKEN too, when set, so the push starts the pull request's
-workflows (a job's GITHUB_TOKEN's pushes start none); without it, with
-origin's own credentials. It never moves a pin back: a rollback reverts the
-environment's own Deploy pull request.
-
-Commands that feed a workflow also write their JSON to $GITHUB_OUTPUT when
-it is set (`deployments`, `pull_request`, `comment` or `issue`), so each
-step is one call:
+Commands that feed a workflow also write their JSON to $GITHUB_OUTPUT:
 
   deploy.py changed <before> <after>              the Deployments whose pin changed
   deploy.py list [--task <task>]                  every Deployment, or those with a task
@@ -50,12 +28,8 @@ step is one call:
   deploy.py issue deploy|smoke|promote|drift <app> <environment> <version>
                                                   an issue about a failed stage or drift
 
-The workflows run this tooling from the checkout that pins the release
-(main, or a pull request's merge commit), and only the app's task from a
-worktree of the release's tag (`checkout`, then `run --checkout`): the
-tooling's fixes reach every app at once, and an older release still deploys
-with today's tooling. The task finds the Deployment's pin and config in
-$DEPLOY_DEPLOYMENT_DIR, the pinning checkout's environments/<environment>/<app>.
+Workflows run this tooling from the pinning checkout and only the app's task
+from the release's worktree, so tooling fixes reach every release.
 """
 
 import argparse
@@ -154,10 +128,7 @@ def environment_order(ref: str | None = None) -> list[str]:
 
 
 def deployments(ref: str | None = None) -> list[Deployment]:
-    """Every directory environments/<environment>/<app>/, in path order.
-
-    From the working tree, or from the commit `ref` names.
-    """
+    """Every directory environments/<environment>/<app>/, from the working tree or `ref`."""
     if ref is None:
         paths = [path for path in ENVIRONMENTS.glob("*/*/") if path.is_dir()]
     else:
@@ -172,9 +143,7 @@ def deployments(ref: str | None = None) -> list[Deployment]:
 
 
 def auto_merge(deployment: Deployment, config: Mapping[str, Any]) -> bool:
-    """Whether the Deployment's pull requests merge themselves: its own
-    `auto_merge`, else its environment's default from `config`
-    (environments.toml)."""
+    """Whether the Deployment's pull requests merge themselves."""
     defaults = config.get(deployment.environment, {})
     return bool({**defaults, **(deployment.settings or {})}.get("auto_merge", False))
 
@@ -213,15 +182,10 @@ def toml_keys(file: str, ref: str, table: str | None = None) -> set[str]:
 
 
 def tasks_at(root: str, tag: str) -> set[str] | None:
-    """The tasks of the project at `root` in the commit `tag` names, named
-    as `kind` expects, read from git without a checkout; None when the
-    clone hasn't got the tag.
+    """The tasks of the project at `root` at `tag`, read from git; None without the tag.
 
-    As mise does, a task directory holds tasks as executable files and as
-    TOML task files (every `.toml`, whose top-level keys are tasks), and
-    skips names starting with `.`. A file task counts under its name both
-    with and without its extension, as mise runs it by either, and a
-    directory's `_default` as the directory.
+    Finds file tasks as mise does: executable files and `.toml` files, with or
+    without extension, `_default` as its directory, and no dot-names.
     """
     ref = f"refs/tags/{tag}"
     try:
@@ -253,12 +217,7 @@ def tasks_at(root: str, tag: str) -> set[str] | None:
 
 
 def fetch_tags(tags: Iterable[str]) -> None:
-    """Fetch `tags` from origin in one call, as GH_TOKEN when it's set.
-
-    One commit deep into a shallow clone, as CI's, so it stays shallow; a
-    full clone fetches them whole, so it stays full. Raises
-    CalledProcessError when git can't.
-    """
+    """Fetch `tags` from origin in one call, keeping a shallow clone shallow."""
     shallow = release.run("git", "rev-parse", "--is-shallow-repository").strip() == "true"
     release.run(
         "git", "fetch", "-q", "--no-tags", *(["--depth", "1"] if shallow else []), "origin",
@@ -267,12 +226,7 @@ def fetch_tags(tags: Iterable[str]) -> None:
 
 
 def released_tasks(releases: Mapping[str, str]) -> dict[str, set[str] | str]:
-    """Each release's tasks, from its tag and its app's project root in
-    `releases`, or why they couldn't be read.
-
-    CI's test jobs check out one commit without tags, so the tags the clone
-    lacks are fetched from origin first, all at once.
-    """
+    """Each release's tasks, or why they couldn't be read, fetching missing tags first."""
     found = {tag: tasks_at(root, tag) for tag, root in releases.items()}
     reason = "it isn't there after fetching"
     if missing := [tag for tag, tasks in found.items() if tasks is None]:
@@ -326,11 +280,7 @@ def describe(
 
 
 def release_tags(found: Iterable[Deployment]) -> set[str]:
-    """The local tags, plus the origin's for any pin they miss.
-
-    CI's test jobs check out no tags, and a fork's clone may lack upstream's.
-    Raises CalledProcessError when the origin can't be read.
-    """
+    """The local tags, plus the origin's for any pin they miss."""
     tags = set(release.run("git", "tag", "--list").split())
     missing = [d for d in found if d.version is not None and release_tag(d, tags) is None]
     if not missing or "origin" not in release.run("git", "remote").split():
@@ -351,9 +301,7 @@ def secret_name_ok(name: str) -> bool:
 
 
 def secrets_file_problems(text: str, app: str, previews: bool) -> list[str]:
-    """What's wrong with a Deployment's secrets file, `text`: anything but
-    age-encrypted secrets in profiles `deploy` and `preview` (only when the
-    app `previews`, so has a preview GitHub environment)."""
+    """What's wrong with a secrets file: anything but encrypted secrets in its profiles."""
     try:
         config = tomllib.loads(text)
     except tomllib.TOMLDecodeError as error:
@@ -532,10 +480,7 @@ def commit_deployments(ref: str) -> list[Deployment]:
 
 
 def changed(before: str, after: str) -> None:
-    """Emit, as `deployments`, each Deployment whose pin differs between two commits.
-
-    An all-zero `before`, as a push that creates a branch gives, has none.
-    """
+    """Emit, as `deployments`, each Deployment whose pin differs between two commits."""
     olds = [] if re.fullmatch("0+", before) else commit_deployments(before)
     pins = {(d.app, d.environment): d.version for d in olds}
     found = [
@@ -569,12 +514,9 @@ def fetch_main() -> str:
 
 
 def notes(app: str, root: str, pin: str | None, version: str, ref: str) -> str:
-    """The changelog sections of every release after `pin`, up to `version`,
-    newest first, from the app's changelog at `ref`.
+    """The changelog sections after `pin` up to `version`, newest first.
 
-    At most about NOTES_LIMIT characters, as for a first pin, which lists
-    every release: then the newest, and a link to the changelog at
-    `version`'s tag for the rest.
+    Capped at about NOTES_LIMIT characters, then a link to the rest.
     """
     parts: list[str] = []
     for heading, body in release.changelog_sections(read(Path(root) / "CHANGELOG.md", ref) or ""):
@@ -606,14 +548,10 @@ def identity() -> dict[str, str]:
 
 
 def with_version(path: Path, text: str, version: str) -> str:
-    """deployment.toml's `text` with its top-level `version` set to `version`,
-    changing nothing else; exits when that isn't what it gets.
+    """deployment.toml's `text` with its top-level `version` set, nothing else changed.
 
-    It replaces a `version` line before the first table, keeping a comment
-    after it. An unpinned Deployment gets the line under its file's opening
-    comment when a blank line, a table or the end of the file follows that,
-    so the comment stays about the file; otherwise at the very top, so a
-    comment on the first key stays with it.
+    An unpinned file gets the line under its opening comment, when that comment
+    is about the file, otherwise at the top.
     """
     line = f'version = "{version}"'
     table = re.search(r"^[ \t]*\[", text, flags=re.M)
@@ -665,10 +603,8 @@ def pin_commit(deployment: Deployment, version: str, base: str, message: str) ->
 def push_env(url: str, token: str) -> dict[str, str]:
     """git's environment for pushing to `url` as `token`.
 
-    An HTTP header in git's environment config, so the token is in no
-    command line or URL that git or an error could print. Keyed to the URL,
-    which outranks the host-wide header actions/checkout persists. Keeps any
-    config the environment already gives git.
+    A URL-keyed header in environment config, so the token is in no command line
+    and outranks actions/checkout's host-wide header.
     """
     n = int(os.environ.get("GIT_CONFIG_COUNT") or 0)
     basic = base64.b64encode(f"x-access-token:{token}".encode()).decode()
@@ -731,11 +667,7 @@ def propose(
 ) -> dict[str, Any] | None:
     """Open or update the Deployment's Deploy pull request for `version`.
 
-    Force-pushes its branch from `base` (main), so it holds only the new pin,
-    and turns auto-merge on when the Deployment's `auto_merge` is true, or off
-    when it's false and an open pull request has it. None, doing nothing,
-    when the pin is already `version` or newer: rolling an environment back
-    is reverting its own Deploy pull request.
+    None when the pin is already `version` or newer.
     """
     app, environment, pinned = deployment.app, deployment.environment, deployment.version
     if pinned is not None and version_key(pinned) >= version_key(version):
@@ -767,13 +699,9 @@ def open_pull_request(app: str, version: str) -> None:
 
 
 def promote(app: str, environment: str, version: str) -> None:
-    """Propose `version`, which a job deployed to `environment` and checked,
-    to the next environment in the app's Chain; emit the pull request as
-    `pull_request`.
+    """Propose `version`, deployed to `environment`, to the next environment; emit it.
 
-    Null at the end of the Chain, or when main's pin for `environment` is no
-    longer `version`: another version merged while the job ran, and it hasn't
-    been checked, or the pin was reverted, leaving the environment unpinned.
+    Null at the end of the Chain, or when main's pin has since changed.
     """
     base = fetch_main()
     found = chain(app, base)
@@ -804,11 +732,9 @@ def promote(app: str, environment: str, version: str) -> None:
 
 
 def checkout(tag: str, directory: Path) -> None:
-    """Fetch the release `tag` from origin, as GH_TOKEN when it's set, and
-    add a detached worktree of it at `directory`, for `run --checkout`.
+    """Fetch release `tag` and add a detached worktree of it at `directory`.
 
-    Through git's environment, so a job's checkout needn't keep the token in
-    the clone's config, which a worktree shares and the app's tasks could read.
+    The token goes through git's environment, so the worktree's tasks can't read it.
     """
     try:
         fetch_tags([tag])
@@ -822,14 +748,10 @@ def task_command(root: str, task: str) -> list[str]:
 
 
 def decrypt(path: Path, profile: str, key: str, setup: str) -> dict[str, str]:
-    """The secrets of `profile` in the secrets file at `path`, decrypted
-    with the age identity `key`; exits with fnox's message when it can't,
-    with the key masked in it and no colour codes, and how to make a new key
-    with `setup`, the Deployment's setup command.
+    """The secrets of `profile` in the file at `path`, decrypted with `key`.
 
-    Only `path` counts: an empty global config directory drops the user's,
-    and FNOX_IF_MISSING=error turns fnox's warning about a secret it can't
-    decrypt, after which it would export nothing, into a failure.
+    Ignores global fnox config, and fails rather than export nothing. Errors
+    mask the key.
     """
     with tempfile.TemporaryDirectory() as empty:
         result = subprocess.run(
@@ -856,13 +778,9 @@ def decrypt(path: Path, profile: str, key: str, setup: str) -> dict[str, str]:
 
 
 def deployment_secrets(app: str, environment: str, profile: str, directory: Path) -> dict[str, str]:
-    """The Deployment's secrets for `profile` (`deploy` or `preview`), from
-    the secrets file in its `directory`, decrypted with $FNOX_AGE_KEY.
+    """The Deployment's secrets for `profile`, decrypted with $FNOX_AGE_KEY.
 
-    Empty without the file or without secrets in the profile, as for an app
-    that needs none: then the key isn't needed, and may be empty. Exits,
-    naming the GitHub environment and how to set it up, when the secrets
-    need a key and there's none.
+    Empty without any secrets, when no key is needed.
     """
     path = directory / SECRETS_FILE
     text = read(path)
@@ -891,9 +809,7 @@ MASK = "***"
 
 
 def masker(secrets: Iterable[str]) -> Any:
-    """A function that replaces each secret, and each line of a multi-line
-    one, with MASK in a line of output: longest first, so a secret that
-    starts another doesn't leave the other's end behind."""
+    """A function masking each secret, longest first, and each line of multi-line ones."""
     values = {part for value in secrets for part in (value, *value.splitlines()) if part.strip()}
     ordered = sorted(values, key=len, reverse=True)
 
@@ -919,16 +835,10 @@ def tee(
     log: Path | None,
     secrets: Iterable[str],
 ) -> int:
-    """Run `command` in `cwd`, passing its output, stderr included, to
-    stdout with every secret masked, and to `log` too when given; its exit
-    code.
+    """Run `command`, its output masked to stdout and `log`; its exit code.
 
-    The secrets come from the Deployment's secrets file, not GitHub's
-    secrets, so Actions doesn't know to mask them. They aren't registered
-    with `::add-mask::`: that means printing each value, which CodeQL
-    flags, and masking the task's output here covers everything it prints
-    anyway, including the log `comment` posts, where no Actions masking
-    reaches.
+    Masks itself: Actions doesn't know these secrets, and registering them would
+    print them.
     """
     mask = masker(secrets)
     lines = []
@@ -963,22 +873,11 @@ def run_task(
 ) -> None:
     """Run the app's task for the environment, and exit as it does.
 
-    The task gets the environment's name and its two GitHub environments'
-    names, the Deployment's directory in this checkout as
-    DEPLOY_DEPLOYMENT_DIR, and, with `secrets`, a profile (`deploy` or
-    `preview`, as the job's GitHub environment is), each of that profile's
-    secrets in the Deployment's secrets file as a variable of its own, so
-    a workflow hands an app its secrets without naming them, masked in
-    its output. FNOX_AGE_KEY, which decrypts them, isn't in the task's
-    environment: each task brings its own credentials. Not PYTHONPATH
-    either: deploy's mise env sets it for deploy.py, and an app's task sets
-    its own.
+    The task gets DEPLOY_* variables and, with `secrets`, that profile's
+    secrets as variables, masked in its output. Not FNOX_AGE_KEY or PYTHONPATH.
 
-    With `checkout`, the app and its task are found in, and run from, that
-    directory (a release's worktree), not this checkout. With `log`, a
-    directory: the task's output, secrets masked, also goes to its
-    output.log and how it ended to its outcome, for `comment`. With
-    `if_present`, an app without the task passes, running nothing.
+    `checkout` runs the task from a release's worktree. `log` also writes its
+    output and outcome there for `comment`. `if_present` passes without the task.
     """
     deployment_dir = (ENVIRONMENTS / environment / app).resolve()
     where = Path.cwd() if checkout is None else checkout
@@ -1050,14 +949,7 @@ def read_or(path: Path, default: str) -> str:
 
 
 def comment(app: str, environment: str, number: int, log: Path) -> None:
-    """Post the Deployment's preview on pull request `number`, or update the
-    comment an earlier run posted there; emit it as `comment`.
-
-    `log` is the directory `run --log` wrote: the output, and the outcome
-    (success or failure). Without it, the preview never ran, which is a
-    failure. The output loses its colour codes, and its start when it's too
-    long for a comment.
-    """
+    """Post or update the Deployment's preview comment on pull request `number`; emit it."""
     repo = release.repository()
     marker = f"<!-- deploy preview: {app}/{environment} -->"
     outcome = read_or(log / "outcome", "failure").strip()
@@ -1082,12 +974,9 @@ def comment(app: str, environment: str, number: int, log: Path) -> None:
 
 
 def issue(kind: str, app: str, environment: str, version: str) -> None:
-    """Open an issue about the Deployment, or comment on the open one with
-    the same title, linking this run; emit it as `issue`.
+    """Open an issue about the Deployment, or comment on the open one; emit it.
 
-    `kind` is the stage that failed: `deploy`, deploying `version`; `smoke`,
-    its smoke check; `promote`, proposing it to the next environment; or
-    `drift`, the drift check.
+    `kind` is the stage that failed: `deploy`, `smoke`, `promote` or `drift`.
     """
     repo = release.repository()
     run = f"see [the run]({run_url()})"
@@ -1199,9 +1088,7 @@ def has_age_key(repo: str, github_environment: str) -> bool:
 
 
 def new_identity() -> str:
-    """A new post-quantum age identity (age 1.4's default): only its
-    AGE-SECRET-KEY-PQ-1… line, without age-keygen's comments. Only ever
-    through pipes."""
+    """A new post-quantum age identity, its secret key line only. Only through pipes."""
     lines = release.run("age-keygen").splitlines()
     return next(line for line in lines if line.startswith("AGE-SECRET-KEY-"))
 
@@ -1214,12 +1101,9 @@ def public_key(identity: str) -> str:
 
 
 def save_age_key(repo: str, github_environment: str, identity: str, public: str) -> None:
-    """Save the identity in 1Password, in vault $DEPLOY_OP_VAULT, then as the
-    GitHub environment's FNOX_AGE_KEY: through standard input each time.
+    """Save the identity in 1Password ($DEPLOY_OP_VAULT), then as FNOX_AGE_KEY.
 
-    Each key gets an item of its own, titled with the date and the start of
-    its public key, so a new key's item never shares an older one's title.
-    `op` echoes what it writes, so none of its output is shown.
+    Through standard input only; `op` echoes, so its output is hidden.
     """
     vault = os.environ["DEPLOY_OP_VAULT"]
     today = datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%d")
@@ -1310,11 +1194,9 @@ def secrets_file_path(app: str, environment: str) -> Path:
 def missing_age_keys(
     repo: str, app: str, environment: str, previews: bool, new_keys: bool = False
 ) -> list[str]:
-    """The profiles of the Deployment's secrets file that need a new key
-    pair: every one with `new_keys`, else those without a recipient in the
-    file, or whose GitHub environment has no FNOX_AGE_KEY. It checks only
-    that both exist, not that they match. Exits when there are some and
-    DEPLOY_OP_VAULT, the 1Password vault for them, isn't set."""
+    """The profiles needing a new key pair: all with `new_keys`, else those
+    missing a recipient or FNOX_AGE_KEY.
+    """
     config = read_secrets_file(secrets_file_path(app, environment))
     names = dict(zip(PROFILES, github_environments(app, environment), strict=True))
     needed = [
@@ -1336,10 +1218,7 @@ def missing_age_keys(
 def set_up_age_keys(repo: str, app: str, environment: str, needed: list[str]) -> Path:
     """Give each profile in `needed` a new key pair; the secrets file's path.
 
-    The identity goes to 1Password and the profile's GitHub environment, the
-    public key into the file, as the profile's one recipient. The profile's
-    secrets, which the new key can't decrypt, are dropped, for the app's
-    setup to write again. Other profiles stay as they are.
+    Drops the profile's old secrets for the app's setup to write again.
     """
     path = secrets_file_path(app, environment)
     config = read_secrets_file(path)
@@ -1362,18 +1241,11 @@ def set_up_age_keys(repo: str, app: str, environment: str, needed: list[str]) ->
 
 
 def setup(environment: str, app: str, new_keys: bool = False) -> None:
-    """Prepare the Deployment of `app` in `environment`: its GitHub
-    environments, then, for an app with a `setup` task, an FNOX_AGE_KEY for
-    each (see `set_up_age_keys`), then whatever the app's own `setup` task
-    does, run as `run` runs a task, with DEPLOY_FNOX_CONFIG naming the
-    Deployment's secrets file for it to write the app's secrets to. Exits as
-    the task does.
+    """Prepare a Deployment: its GitHub environments, FNOX_AGE_KEYs if the app
+    has a `setup` task, then that task. Exits as the task does.
 
-    Runs locally with the user's `gh` and `op` logins, and needs
-    DEPLOY_OP_VAULT, the 1Password vault for new keys, when it makes one.
-    Never prints a private key or puts one in a command line or file. Safe
-    to rerun. With `new_keys`, every FNOX_AGE_KEY is replaced, as after a
-    suspected leak or a lost key.
+    Local only, safe to rerun, and never prints a private key. `new_keys`
+    replaces every key.
     """
     config = environments()
     if environment not in config["order"]:

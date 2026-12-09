@@ -3,19 +3,11 @@
 # ///
 """Acceptance test for the PR pipeline: run each scenario as a mutation.
 
-For every scenario this script commits a change on top of a clean base, runs
-the same commands CI runs (tier 1 through hk, tier 2 through
-`mise run --affected`), and records the selected projects, the outcome and the
-wall-clock time. A harmless change must pass and select exactly the expected
-projects; a breaking change must fail.
+Each scenario commits a change, runs CI's commands in a fresh clone, and
+records the selection, outcome and time. A harmless change must pass and
+select exactly the expected projects; a breaking change must fail.
 
-Each pipeline run happens in a fresh clone at a fixed path, like a CI runner.
-Caches emulate GitHub Actions:
-
-- cold: nothing cached (package stores aside, which are global on this machine);
-- warm: the state a run on main leaves behind (mise task cache, GOCACHE and
-  cargo's target directory), restored read-only, as PR runs restore but never
-  save.
+Caches are cold (empty) or warm (main's, restored read-only, as on a PR).
 
 Usage: uv run scripts/scenarios.py [--runs N] [--only 1,2]
 """
@@ -53,8 +45,7 @@ def replace(path: str, old: str, new: str) -> Edit:
 def pin(path: str, tool: str, version: str) -> Edit:
     """Set a tool's version in a mise config, whatever it is now.
 
-    Tool bump scenarios use this rather than replace, so Renovate bumping the
-    tool doesn't break them. Pick an old version: Renovate only moves forward.
+    So Renovate's bumps don't break scenarios. Pick an old version.
     """
     return ("pin", path, tool, version)
 
@@ -612,8 +603,7 @@ def tool_env(checkout: Path, extra: dict[str, str] | None = None) -> dict[str, s
 class Caches:
     """Directories that CI restores; copied per run so runs cannot write them.
 
-    With `remote` set (mise's remote task cache settings), runs start with an
-    empty local task cache, so every task cache hit comes from the server.
+    With `remote`, every task cache hit comes from the server.
     """
 
     root: Path
