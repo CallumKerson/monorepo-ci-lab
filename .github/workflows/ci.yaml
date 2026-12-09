@@ -6,11 +6,15 @@
 # - test: one job per affected project and dependent, named after its
 #   directory. Each runs the project's `test` task, which depends on its type
 #   checks and lint, and `mise run` installs only that project's tools.
-# - codeql: CodeQL, one job per language the affected projects use (from
-#   their toolchains, see .github/scripts/ci_plan.py), with GitHub Actions
-#   when a workflow or action changes. Replaces CodeQL's default setup, which
-#   scanned every language on every pull request. Not in ci-ok: findings
-#   never fail. The other code scanning audits run in audit.yaml.
+# - codeql: CodeQL, one job per language whose code changed: the toolchains
+#   of the affected projects with a changed file inside them (see
+#   .github/scripts/ci_plan.py), with GitHub Actions when a workflow or
+#   action changes. A change to root config, a toolset or a lockfile alone
+#   scans nothing. A push to main scans what the push changed; the weekly
+#   refresh and a manual full run scan every language. Replaces CodeQL's
+#   default setup, which scanned every language on every pull request. Not
+#   in ci-ok: findings never fail. The other code scanning audits run in
+#   audit.yaml.
 # - preview: on pull requests, preview.yaml previews each Deployment the
 #   pull request changes, in its own job, and comments the result. One that
 #   changes none runs no preview job.
@@ -130,11 +134,15 @@ jobs:
       # it lives in .github/scripts, which belongs to no project.
       - name: Test the planner
         run: mise run //scripts:test-planner
+      # A push's full run still picks CodeQL's languages from the push's own
+      # changes, since the commit before it (the planner falls back to every
+      # language when that isn't in the clone).
       - name: Plan one job per affected project
         id: plan
         env:
           BASE: ${{ steps.base.outputs.base }}
-        run: mise run //scripts:plan -- ${BASE:+--base "$BASE"}
+          BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
+        run: mise run //scripts:plan -- ${BASE:+--base "$BASE"} ${BEFORE:+--changes-base "$BEFORE"}
 
   lint:
     needs: plan
@@ -260,7 +268,8 @@ jobs:
 
   codeql:
     # A language CodeQL skips uploads nothing, so its last analysis stands.
-    # Pushes to main and the weekly refresh are full runs: every language.
+    # A push to main scans the languages the push changed; the weekly refresh
+    # and a manual full run scan every language.
     needs: plan
     if: needs.plan.outputs.codeql_any == 'true' && github.event_name != 'merge_group'
     name: codeql (${{ matrix.language }})

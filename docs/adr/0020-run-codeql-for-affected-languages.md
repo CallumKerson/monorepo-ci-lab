@@ -4,7 +4,7 @@ Date: 2026-12-03
 
 ## Status
 
-Accepted.
+Accepted, amended by [ADR 27](0027-run-codeql-only-for-toolchains-whose-code-changed.md).
 
 ## Context
 
