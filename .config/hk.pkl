@@ -117,6 +117,24 @@ local graph_checks = new Mapping<String, Step> {
     glob = List("**/.config/mise.toml", ".config/hk/scripts/group-env.sh")
     check = ".config/hk/scripts/group-env.sh"
   }
+  // .config/mise.lock must lock every tool any mise config pins (ADR 30). In
+  // pre-commit, `mise lock` refreshes it and hk stages it with the commit.
+  // The check covers only the platforms the lab runs on: some tools publish
+  // no binary for every platform `mise lock` writes, so a full check fails.
+  ["mise_lock"] {
+    glob =
+      List(
+        "**/mise.toml",
+        "**/mise.*.toml",
+        "**/.config/mise.toml",
+        "**/.config/mise/**/*.toml",
+        "toolsets/*.toml",
+        ".config/mise.lock",
+      )
+    check = "mise lock --check --platform linux-x64,macos-arm64"
+    fix = "mise lock"
+    stage = List(".config/mise.lock")
+  }
 }
 
 // Secret scanning with betterleaks (ADR 28): staged lines pre-commit, pushed

@@ -423,6 +423,14 @@ SCENARIOS = (
         harmless=(pin("toolsets/go.toml", "golangci-lint", "2.14.0"),),
     ),
     Scenario(
+        "32",
+        "mise lock file only (a checksum refresh)",
+        # In affected_ignore: the toolsets and configs whose versions it
+        # locks select the projects, so a change to it alone selects none.
+        frozenset(),
+        harmless=(append(".config/mise.lock", "\n# Refreshed by mise lock.\n"),),
+    ),
+    Scenario(
         "24",
         "root tsconfig.base.json (a project ts-core depends on)",
         TS_ALL | SHOP_TS | {"custom:root-tsconfig"},
