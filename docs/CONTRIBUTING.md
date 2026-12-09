@@ -119,6 +119,10 @@ Nothing else is needed for these.
   CI's test jobs disable these tools, so they stay out of task cache keys.
 - Only tools that both hk and project tasks run go in the root
   `.config/mise.toml` (just oxlint). Bumping one reruns everything.
+- After adding or changing a tool anywhere, run `mise lock` and commit
+  `.config/mise.lock`, which locks every project's tools. CI installs with
+  `MISE_LOCKED=1`, so a tool missing from the lock fails its job. Renovate
+  refreshes the lock in its own bumps.
 
 ## App groups
 

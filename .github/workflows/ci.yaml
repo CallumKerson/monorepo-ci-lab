@@ -77,6 +77,9 @@ env:
   # mise-action's tool cache missed them and each Rust job spent about 9 s
   # installing one. Inside it, they are cached with the other tools.
   MISE_RUSTUP_HOME: ~/.local/share/mise/rustup
+  # Install only what .config/mise.lock records (ADR 29), so a tool change
+  # without a refreshed lock fails here rather than resolving on the fly.
+  MISE_LOCKED: "1"
 
 # Tools: `mise run` installs those of the projects whose tasks it runs
 # (toolsets/, included per project), and the root's linters are lazy. So

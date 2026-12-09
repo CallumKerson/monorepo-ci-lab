@@ -70,7 +70,7 @@ Pull requests, issues and report sections behind the decision.
 | [14](0014-release-each-app-through-its-own-release-pull-request.md) | Release each app through its own release pull request | Accepted |
 | [15](0015-list-released-apps-in-packages-toml.md) | List released apps in `release/packages.toml` | Superseded by ADR 23 |
 | [16](0016-a-github-app-makes-releases.md) | A GitHub App makes releases, with its key in a main-only environment | Accepted |
-| [17](0017-pin-every-dependency-and-bump-with-renovate.md) | Pin every dependency exactly, and bump it with Renovate | Accepted |
+| [17](0017-pin-every-dependency-and-bump-with-renovate.md) | Pin every dependency exactly, and bump it with Renovate | Accepted, amended by ADR 29 |
 | [18](0018-versions-live-in-manifests-and-releases-make-tags.md) | Versions live in manifests, and GitHub releases make the tags | Accepted |
 | [19](0019-audit-through-hk-and-report-to-code-scanning.md) | Audit through hk, and report to code scanning without failing CI | Accepted |
 | [20](0020-run-codeql-for-affected-languages.md) | Run CodeQL only for the languages a change affects | Accepted, amended by ADR 27 |
@@ -83,3 +83,4 @@ Pull requests, issues and report sections behind the decision.
 | [27](0027-run-codeql-only-for-toolchains-whose-code-changed.md) | Run CodeQL only for toolchains whose code changed | Accepted |
 | [28](0028-scan-for-secrets-before-commit-push-and-in-ci.md) | Scan for secrets before a commit, before a push and in CI | Accepted |
 | [29](0029-lint-rust-with-the-google-rust-style-guide-kit.md) | Lint Rust with the Google Rust Style Guide kit | Accepted |
+| [30](0030-lock-every-tool-in-one-root-lock-file.md) | Lock every tool in one root lock file | Accepted |

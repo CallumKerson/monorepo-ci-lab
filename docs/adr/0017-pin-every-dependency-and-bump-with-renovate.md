@@ -4,7 +4,8 @@ Date: 2026-12-01
 
 ## Status
 
-Accepted.
+Accepted. Amended by
+[ADR 29](0029-lock-every-tool-in-one-root-lock-file.md).
 
 ## Context
 
@@ -32,8 +33,9 @@ dependencies used ranges.
   use what changed ([ADR 11](0011-keep-lint-only-tools-apart.md)), so the
   steady stream of Renovate pull requests is a real test of selection.
 - Bumps can break the scenarios, whose mutations edit pinned lines (#196).
-- mise lock files aren't adopted yet: Renovate can't keep them current for
-  this layout until upstream changes land (#181).
+- mise lock files waited for Renovate to keep them current for this
+  layout; [ADR 29](0029-lock-every-tool-in-one-root-lock-file.md) adopts
+  them.
 
 ## Links
 
