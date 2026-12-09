@@ -56,8 +56,8 @@ local file_local = new Mapping<String, Step> {
   ["toml_format"] = Builtins.tombi_format
   ["yaml"] = Builtins.ryl
   ["shellcheck"] = Builtins.shellcheck
-  // Python: syntax-level only; ty runs per project in tier 2
-  ["python_check_ast"] = Builtins.python_check_ast
+  // Python: ruff reports syntax errors against target-version in the root
+  // pyproject.toml, so no step needs a Python. ty runs per project in tier 2.
   ["python_debug_statements"] = Builtins.python_debug_statements
   ["ruff"] = Builtins.ruff
   ["ruff_format"] = Builtins.ruff_format
