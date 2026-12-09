@@ -1797,3 +1797,40 @@ def test_checkout_fails_clearly_without_the_tag(
 
     assert str(exit.value.code).startswith("couldn't fetch shop-v9.9.9 from origin: ")
     assert not (tmp_path / "release").exists()
+
+
+def test_run_logs_why_its_secrets_failed(
+    repo: Path, task: Path, keys: Keys, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    encrypt(keys, {"preview": {"TOKEN": "token"}}, tmp_path)
+    monkeypatch.delenv("FNOX_AGE_KEY", raising=False)
+    log = tmp_path / "preview"
+
+    code = run_task(
+        monkeypatch, "shop", "staging", "preview", "--secrets", "preview", "--log", str(log)
+    )
+
+    message = (
+        "shop-staging-preview has no FNOX_AGE_KEY; run `mise run //deploy:setup -- staging shop`"
+    )
+    assert code == message
+    assert (log / "outcome").read_text() == "failure\n"
+    assert message in (log / "output.log").read_text()
+
+
+def test_run_in_a_checkout_reads_the_pinning_checkout_s_secrets_file(
+    repo: Path,
+    checkout: Path,
+    task: Path,
+    keys: Keys,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Only the pinning checkout has the file, so rotating a token needs no release.
+    encrypt(keys, {"preview": {"TOKEN": "preview-token"}}, tmp_path)
+    monkeypatch.setenv("FNOX_AGE_KEY", keys.private("preview"))
+
+    args = ("shop", "staging", "preview", "--secrets", "preview", "--checkout", str(checkout))
+    assert run_task(monkeypatch, *args) == 0
+
+    assert json.loads(task.read_text())["env"]["TOKEN"] == "preview-token"
