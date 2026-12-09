@@ -282,26 +282,41 @@ only the conventions below.
   its stack config. `environments/environments.toml` lists the environments
   in order with their defaults. `mise run //environments:test` checks them
   all, and every deployable app needs at least one Deployment.
+- A Deployment whose tasks need secrets has a secrets file, `fnox.toml`,
+  that holds them age-encrypted: profile `deploy` for deploys and smoke
+  checks, `preview` for previews and drift checks. Each GitHub environment
+  holds one secret, `FNOX_AGE_KEY`, which decrypts its profile, and the
+  workflows hand the task nothing else. An app without secrets, like
+  pages-site, has no file and no key. Never add other secrets to a GitHub
+  environment, and never decrypt a secrets file locally: nobody but CI
+  holds a key.
 - Don't edit pins by hand, except a new Deployment's first pin. A release
   opens the Deploy pull request for its first environment; merging deploys,
   and a successful deploy opens the next environment's. To roll back, revert
   a Deploy pull request.
 - To add a Deployment, first run
-  `mise run //deploy:setup -- <environment> <app>` locally; it doesn't need
-  the Deployment's directory. It creates the GitHub environment
-  `<app>-<environment>`, and `<app>-<environment>-preview` for an app with a
-  `preview` task (a Pages app gets only the first; its preview runs in no
-  environment), then runs the app's own `setup` task, which for the shop
-  needs the Cloudflare Global API Key (see
-  `apps/shop/infra/.config/mise.toml`). Rerunning it is safe. Then commit the
-  directory, pinning the current release's version: a new directory counts
-  as a changed pin, so its pull request previews it and merging deploys it.
+  `DEPLOY_OP_VAULT=<vault> mise run //deploy:setup -- <environment> <app>`
+  locally; it doesn't need the Deployment's directory. It creates the GitHub
+  environment `<app>-<environment>`, and `<app>-<environment>-preview` for
+  an app with a `preview` task (a Pages app gets only the first; its preview
+  runs in no environment). For an app with a `setup` task, it then gives
+  each GitHub environment an `FNOX_AGE_KEY`, saving the private key in the
+  1Password vault `DEPLOY_OP_VAULT` names and the public key in the secrets
+  file, and runs the app's own `setup` task, which writes the app's secrets
+  into that file. For the shop that needs the Cloudflare Global API Key (see
+  `apps/shop/infra/.config/mise.toml`). Rerunning it is safe: it keeps keys
+  that are both in the file and on GitHub. Then commit the directory,
+  secrets file included, pinning the current release's version: a new
+  directory counts as a changed pin, so its pull request previews it and
+  merging deploys it.
+- To rotate a token, or replace a lost key, rerun setup and commit the
+  secrets file it changes through a pull request.
 - `mise run //deploy:run -- <app> <environment> preview` runs a task locally
   with your own logins. It runs this checkout's app code: to preview the
   pinned release, add a worktree of its tag with
   `mise run //deploy:checkout -- <app>-v<version> <directory>` and pass
-  `--checkout <directory>` (an absolute path). The shop's tasks also need
-  that environment's parent `CLOUDFLARE_API_TOKEN`, set from your own
-  secrets by running under `fnox exec` or `op run`: its `fnox.toml` declares
-  the token with `env = false`, and `FNOX_IF_MISSING=error` fails the task
-  without it.
+  `--checkout <directory>` (an absolute path). Without `--secrets`, `run`
+  doesn't read the secrets file, so the shop's tasks need that
+  environment's parent `CLOUDFLARE_API_TOKEN` from your own secrets: run
+  under `fnox exec` or `op run`. Its `fnox.toml` declares the token with
+  `env = false`, and `FNOX_IF_MISSING=error` fails the task without it.

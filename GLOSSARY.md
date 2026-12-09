@@ -146,6 +146,22 @@ An app in an environment: one `environments/<environment>/<app>/`
 directory, whose `deployment.toml` pins the released version it runs.
 _Avoid_: deploy (as a noun), instance
 
+**Secrets file**:
+A Deployment's optional `fnox.toml`, beside its `deployment.toml`, holding
+the secrets its tasks need, age-encrypted, in two profiles: `deploy` for
+the GitHub environment `<app>-<environment>` and `preview` for
+`<app>-<environment>-preview`. An app that needs no secrets has none.
+_Avoid_: environment secrets file (a GitHub environment has secrets of its
+own), env file
+
+**`FNOX_AGE_KEY`**:
+The one secret in each of a Deployment's GitHub environments: the
+post-quantum age identity that decrypts its profile of the Secrets file.
+Its public key is that profile's recipient; the identity is kept in
+1Password and the GitHub environment, nowhere else. `//deploy:setup`
+makes it.
+_Avoid_: deploy key, age key (alone)
+
 **Deploy pull request**:
 The pull request `chore(deploy): <app> v<version> to <environment>`, on
 branch `deploy/<environment>/<app>`, that changes a Deployment's pin.

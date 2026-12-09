@@ -26,7 +26,11 @@ the free plan, with Pulumi for its infrastructure.
 The options considered for where infrastructure lives were a separate
 infrastructure project per platform, as `infra/pulumi-py` was, or a
 component of each app. For how deploys are triggered: on release, on merge
-to `main`, or through pull requests that change a pinned version.
+to `main`, or through pull requests that change a pinned version. For how a
+deploy task gets its secrets: every secret of the job's GitHub environment,
+handed over as `toJSON(secrets)` (which CodeQL flags as
+`actions/excessive-secrets-exposure`), or one key per GitHub environment
+with the secrets committed, encrypted to it.
 
 ## Decision
 
@@ -54,8 +58,10 @@ to `main`, or through pull requests that change a pinned version.
 - Each Deployment is one directory, `environments/<environment>/<app>/`,
   with a `deployment.toml` pinning a released `version` (and optional
   overrides, such as `auto_merge`) and, for a Pulumi app, its stack config
-  `Pulumi.<environment>.yaml`, whose secrets Pulumi Cloud encrypts. An
-  app's Chain is the environments in `order` where it has a directory.
+  `Pulumi.<environment>.yaml`, whose secrets Pulumi Cloud encrypts. A
+  Deployment whose tasks need secrets also has a secrets file, `fnox.toml`
+  (see Credentials and identity). An app's Chain is the environments in
+  `order` where it has a directory.
 - `environments/` is one project, `custom:environments`, whose `test` runs
   the deploy bot's `check`. It has no edge to any app: a Deployment changes
   when its pin does, never when the app's code does.
@@ -113,12 +119,34 @@ to `main`, or through pull requests that change a pinned version.
 ### Credentials and identity
 
 - The bot and workflows know only repository conventions. A job picks the
-  GitHub environment, grants `id-token: write` and hands the environment's
-  secrets to the app's task through the bot's `run`, as `DEPLOY_SECRETS`
-  (`toJSON(secrets)`, less `github_token`). No step names a cloud, token or
-  login. Jobs that run app tasks have only `contents: read` and
-  `id-token: write` (and `pages: write` for Pages), and don't persist
-  credentials.
+  GitHub environment, grants `id-token: write` and names one secret,
+  `FNOX_AGE_KEY`, which it hands to the bot's `run` with the profile
+  matching its GitHub environment (`--secrets deploy` or `preview`). No
+  step names a cloud, token or login. Jobs that run app tasks have only
+  `contents: read` and `id-token: write` (and `pages: write` for Pages),
+  and don't persist credentials.
+- **Secrets are committed, encrypted.** Each of a Deployment's GitHub
+  environments holds exactly one secret, `FNOX_AGE_KEY`: a post-quantum age
+  identity (age 1.4's default, read natively by fnox 1.52.0 and later).
+  Everything else a Deployment's tasks need is in its secrets file,
+  `environments/<environment>/<app>/fnox.toml`, age-encrypted in two fnox
+  profiles: `deploy` for `<app>-<environment>`, `preview` for
+  `<app>-<environment>-preview`, each with one age provider whose one
+  recipient is that environment's public key. Nothing is at the top level,
+  and `check` fails anything else. The private keys are in 1Password and
+  the GitHub environments only; the maintainer isn't a recipient, as
+  writing a secret needs only the public key.
+- `run` reads the secrets file from the pinning commit, like
+  `deployment.toml`, so rotating a token needs no release. With no file, or
+  no secrets in the profile, it runs the task with none and never calls
+  fnox, so an app without secrets, such as pages-site, needs no key and no
+  file. With secrets but an empty key it fails before the task, naming the
+  GitHub environment and the setup command. Otherwise fnox decrypts the
+  profile with only that file in play and `FNOX_IF_MISSING=error`, since
+  by default a key that can't decrypt gives a warning and no secrets. Each
+  value goes into the task's environment and is masked, in Actions with
+  `::add-mask::`, since Actions doesn't know these values. `FNOX_AGE_KEY`
+  itself never reaches the task.
 - Each Deployment has two GitHub environments: `<app>-<environment>` for
   deploys, with the branch policy from `environments.toml`, and
   `<app>-<environment>-preview` for previews and drift checks, with no
@@ -126,7 +154,13 @@ to `main`, or through pull requests that change a pinned version.
   lists only real deploys. A Pages app has only `<app>-<environment>`: its
   preview runs in no environment. One local command,
   `mise run //deploy:setup -- <environment> <app>`, creates them
-  idempotently and runs the app's own `setup` task.
+  idempotently. For an app with a `setup` task it then makes sure each
+  GitHub environment has an `FNOX_AGE_KEY` matching its profile's
+  recipient, making a new key pair where either is missing (the identity
+  piped to 1Password, in the vault `$DEPLOY_OP_VAULT` names, and to
+  `gh secret set`; the public key into the file, dropping that profile's
+  secrets), and runs the app's own `setup` task with `DEPLOY_FNOX_CONFIG`
+  naming the file. The maintainer commits the file through a pull request.
 - **Pulumi.** Stacks live in the Pulumi organisation `kerson` and are named
   after environments, qualified as `kerson/<environment>` so a local login
   with another default organisation can't reach a same-named stack. CI logs
@@ -136,14 +170,17 @@ to `main`, or through pull requests that change a pinned version.
   prefix, as `GET /repos/{owner}/{repo}/actions/oidc/customization/sub`
   reports it, plus `:environment:*`. Locally, the templates use the user's
   own login.
-- **Cloudflare.** Each of the shop's GitHub environments holds one
-  long-lived parent token, account-owned and scoped to that environment's
-  two Workers: Workers editor for deploys, read-only for previews, each with
-  `Account API Tokens Write`. The shop's tasks run Pulumi under `fnox exec`
-  with a 30-minute child token leased from the parent, fail when the parent
-  is missing, and revoke the lease afterwards whatever Pulumi's result. The
+- **Cloudflare.** Each profile of the shop's secrets files holds one
+  long-lived parent token, `CLOUDFLARE_API_TOKEN`, account-owned and scoped
+  to that environment's two Workers: Workers editor for deploys, read-only
+  for previews, each with `Account API Tokens Write`. The shop's tasks run
+  Pulumi under `fnox exec` with a 30-minute child token leased from the
+  parent, fail when the parent is missing, and revoke the lease afterwards
+  whatever Pulumi's result. The
   setup CLI mints the parents with the Global API Key and pipes each
-  straight into `gh secret set`; it never prints or writes one.
+  straight into `fnox set`, which encrypts it into the secrets file's
+  `deploy` or `preview` profile; it never prints one or writes one
+  unencrypted.
 - The Cloudflare account ID (in `apps/shop/infra/fnox.toml`) and the
   account's `workers.dev` subdomain (in the shop's Pulumi program) are
   committed in plain text, by choice. Neither is a secret: the subdomain is
@@ -155,16 +192,11 @@ The lab uses one Cloudflare account for every environment. A parent token
 with `Account API Tokens Write` can list, roll, edit and delete every token
 in the account and mint children beyond its own scope (tested 2026-12-08).
 So scoping parents to one environment's Workers separates environments only
-as far as the GitHub environments holding them do, as Pulumi's separation
+as far as the GitHub environments holding their keys do, as Pulumi's separation
 rests on the issuer policy and the personal token. **Real production would
 use one Cloudflare account per environment** (leases still work), **or
 scoped tokens without `Account API Tokens Write`**. Don't copy the lab's
 shortcut.
-
-Likewise, `run` hands a job every secret it can see. The repository has no
-repository or organisation secrets, so a job sees only its GitHub
-environment's; any added later would reach every deploy task through
-`DEPLOY_SECRETS`.
 
 ### The Pages exception
 
@@ -197,10 +229,19 @@ Pages itself.
   from `main` on every release, so this is accepted until it proves wrong.
 - Environment separation in Cloudflare is by convention and GitHub
   environment, not by account; see above.
+- Every environment's tokens are public as ciphertext. Post-quantum keys
+  guard against storing them now to decrypt later, and tokens rotate.
+- Rotating a token is a pull request that changes the secrets file, not
+  `gh secret set`. A workflow names one secret, so no job is handed
+  secrets it doesn't need, and CodeQL's
+  `actions/excessive-secrets-exposure` has nothing to flag.
+- Losing a private key costs a rerun of setup, which makes a new key and
+  mints the app's tokens again.
 - Deploying needs the maintainer once, for the repository: the Pulumi OIDC
   issuer on `kerson`, and auto-merge allowed. Each new Deployment needs the
-  maintainer to run `//deploy:setup` locally, and a Cloudflare app's needs
-  the Global API Key for it, rotated afterwards.
+  maintainer to run `//deploy:setup` locally, with a 1Password vault for
+  its keys, and to commit the secrets file it writes; a Cloudflare app's
+  needs the Global API Key for it, rotated afterwards.
 
 ## Links
 

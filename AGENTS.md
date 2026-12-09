@@ -27,6 +27,10 @@ changing it.
   (`environments/<environment>/<app>/`), and is one project whose `test`
   validates them all. Pins change only through Deploy pull requests
   (ADR 25); a deployable app's Pulumi program is a component of its app.
+- A deploy task's secrets live age-encrypted in its Deployment's
+  `fnox.toml`, written by `//deploy:setup`; each GitHub environment holds
+  only `FNOX_AGE_KEY`. Never add a workflow step that hands a job other
+  secrets, and never commit a private key or a plain-text secret.
 
 `docs/CONTRIBUTING.md` has the steps for adding a project, app group,
 declared edge, tool or release artefact. Follow it when adding any of
