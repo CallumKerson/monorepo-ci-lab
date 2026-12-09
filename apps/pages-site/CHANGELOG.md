@@ -1,5 +1,12 @@
 # Changelog
 
+## pages-site [v0.2.0](https://github.com/CallumKerson/monorepo-ci-lab/releases/tag/pages-site-v0.2.0) (2026-12-09)
+
+### Features
+
+- Deploy pages-site through a Deploy pull request (#251) (e6faf8f)
+
+
 ## pages-site-v0.1.0 (2026-12-01)
 
 ### Features
