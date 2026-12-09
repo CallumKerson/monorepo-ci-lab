@@ -1,5 +1,12 @@
 # Changelog
 
+## shop [v0.4.1](https://github.com/CallumKerson/monorepo-ci-lab/releases/tag/shop-v0.4.1) (2026-12-09)
+
+### Bug Fixes
+
+- **pulumi:** Stop forced colour breaking uv export for Pulumi (#259) (a308c72)
+
+
 ## shop [v0.4.0](https://github.com/CallumKerson/monorepo-ci-lab/releases/tag/shop-v0.4.0) (2026-12-09)
 
 ### Features
