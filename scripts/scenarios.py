@@ -400,7 +400,7 @@ SCENARIOS = (
         "19",
         "Python toolset bump (uv)",
         # The projects whose config includes toolsets/python.toml.
-        PY_ALL | {"custom:scripts", "custom:release"},
+        PY_ALL | {"custom:scripts", "custom:release", "custom:deploy", "custom:environments"},
         harmless=(pin("toolsets/python.toml", "uv", "0.13.8"),),
     ),
     Scenario(
