@@ -292,7 +292,7 @@ jobs:
         with:
           version: ${{ env.MISE_VERSION }}
           monorepo: false
-          cache_key_prefix: mise-v6-codeql-${{ matrix.toolchain }}
+          cache_key_prefix: mise-v6-codeql-${{ matrix.toolchain }}-${{ hashFiles(format('toolsets/{0}.toml', matrix.toolchain)) }}
           cache_save: ${{ env.SAVE_CACHE }}
           cache_save_post: true
       - if: matrix.toolchain

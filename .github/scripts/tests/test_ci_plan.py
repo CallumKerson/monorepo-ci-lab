@@ -168,6 +168,10 @@ def test_codeql_entries_carry_their_build_mode_and_any_toolchain_it_needs() -> N
         {"language": "go", "build-mode": "autobuild", "toolchain": "go"},
         {"language": "python", "build-mode": "none"},
     ]
+    workflow = ci_plan.codeql_languages(
+        [project("x")], [".github/workflows/ci.yaml"], lambda root: set()
+    )
+    assert workflow["include"] == [{"language": "actions", "build-mode": "none"}]
 
 
 def test_codeql_reads_only_the_changed_projects_tools() -> None:
