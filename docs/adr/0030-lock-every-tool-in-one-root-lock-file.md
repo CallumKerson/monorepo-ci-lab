@@ -36,21 +36,25 @@ scratch run, a tombi bump that should select none selected all 24.
   32).
 - CI installs with `MISE_LOCKED=1`: a tool the lock doesn't record fails
   its job instead of resolving.
+- hk's `mise_lock` step checks the lock whenever a mise config changes,
+  for linux-x64 and macos-arm64 only: some tools publish no binary for
+  every platform `mise lock` writes, so a check of them all fails. In
+  pre-commit it runs `mise lock` and stages the result; in CI's lint
+  job it fails a stale lock.
 
 ## Consequences
 
-- A tool change needs `mise lock` and the refreshed lock in the same
-  pull request. Renovate does this for its bumps; anyone else has to run
-  it, or CI fails the jobs that install the tool.
+- A tool change needs the refreshed lock in the same pull request. The
+  pre-commit hook adds it, needing network access to verify the new
+  downloads; Renovate does this for its bumps. A commit that skips the
+  hook fails CI's lint job.
 - Every install, locally and in CI, downloads the URLs and checksums
   the lock records, so a replaced release asset fails the install rather
   than slipping in. `MISE_LOCKED` adds only that CI never resolves a
   tool the lock leaves out.
-- A lock that drifts without failing anything, such as a stale entry for
-  a tool no job installs, goes unnoticed until someone runs `mise lock`.
 - Renovate reads the root config only when it trusts it, which
-  renovatebot/renovate#48626 ties to `mise` being an allowed command. If the hosted app doesn't, its
-  toolset bumps leave the root lock stale and `MISE_LOCKED` fails them.
+  renovatebot/renovate#48626 ties to `mise` being an allowed command. If
+  the hosted app doesn't, its toolset bumps leave the root lock stale and `MISE_LOCKED` fails them.
 
 ## Links
 
