@@ -279,7 +279,9 @@ only the conventions below.
   a Pulumi app extends the `pulumi:*` templates, as `apps/shop/infra` does.
 - Each Deployment is a directory, `environments/<environment>/<app>/`, with
   a `deployment.toml` pinning a released `version` and, for a Pulumi app,
-  its stack config. `environments/environments.toml` lists the environments
+  its stack config. Without a `version` it's unpinned: set up, with nothing
+  deployed, and skipped by previews, deploys and drift checks. A pin's
+  release must have the app's deploy tasks; `check` fails one that doesn't. `environments/environments.toml` lists the environments
   in order with their defaults. `mise run //environments:test` checks them
   all, and every deployable app needs at least one Deployment.
 - A Deployment whose tasks need secrets has a secrets file, `fnox.toml`,
@@ -290,7 +292,7 @@ only the conventions below.
   pages-site, has no file and no key. Never add other secrets to a GitHub
   environment, and never decrypt a secrets file locally: only 1Password
   and the GitHub environments hold the keys.
-- Don't edit pins by hand, except a new Deployment's first pin. A release
+- Don't edit pins by hand. A release
   opens the Deploy pull request for its first environment; merging deploys,
   and a successful deploy opens the next environment's. To roll back, revert
   a Deploy pull request.
@@ -307,9 +309,10 @@ only the conventions below.
   `apps/shop/infra/.config/mise.toml`). Rerunning it is safe: it keeps a
   key when the file has a recipient and the GitHub environment has an
   `FNOX_AGE_KEY`, without checking that they match. Then commit the
-  directory, secrets file included, pinning the current release's version:
-  a new directory counts as a changed pin, so its pull request previews it
-  and merging deploys it.
+  directory, secrets file included, unpinned: a `deployment.toml` with
+  your settings, such as `auto_merge`, and no `version`. The next release
+  of the app opens the Deploy pull request that pins it, for the first
+  environment in its Chain, and Promotion pins the rest.
 - Merge a secrets file's pull request promptly after setup. Until it
   merges, jobs read `main`'s file: when setup made a new key, that key
   can't decrypt the file, so the environment's jobs fail. And the shop's

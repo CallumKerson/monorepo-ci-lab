@@ -62,6 +62,11 @@ with the secrets committed, encrypted to it.
   Deployment whose tasks need secrets also has a secrets file, `fnox.toml`
   (see Credentials and identity). An app's Chain is the environments in
   `order` where it has a directory.
+- A `deployment.toml` with no `version` is an unpinned Deployment: set up,
+  with nothing deployed. Nothing previews, deploys, promotes from or checks
+  it for drift, and the first Deploy pull request writes its pin. A
+  Deployment starts unpinned when no release of the app has its deploy
+  tasks yet, as the shop's did when this flow arrived.
 - `environments/` is one project, `custom:environments`, whose `test` runs
   the deploy bot's `check`. It has no edge to any app: a Deployment changes
   when its pin does, never when the app's code does.
@@ -114,7 +119,11 @@ with the secrets committed, encrypted to it.
   directory for the pin and stack config. So a fix to the deploy tooling
   reaches every app at once, and no environment ever runs `main`'s app code.
 - A release older than the app's deploy tasks can't deploy: `run` fails
-  with a plain message. Pin only releases that have the tasks.
+  with a plain message. So `check` reads each pinned release's task names
+  from the app's mise config at its tag, without a checkout, and fails a
+  pin whose release has none of the deploy tasks. When the clone hasn't
+  got the tag, as in CI's one-commit test jobs, it can't tell and lets the
+  pin pass; a local run, or the pull request's preview, still catches it.
 
 ### Credentials and identity
 
@@ -233,7 +242,8 @@ Pages itself.
 - The shop's group gains a third language, so its CI job installs Python
   too.
 - A pin bump selects only `custom:environments`, and an app change selects
-  nothing there (scenarios 27, 28 and 29).
+  nothing there (scenarios 27, 28 and 29). Scenario 27 is a first pin, and
+  its breaking case a release from before the shop could deploy.
 - There are no saved Pulumi plans, so a preview can be stale if a stack
   changes between preview and merge. A Deployment changes only through its
   own Deploy pull request or drift, and `open` force-updates the branch
