@@ -2,32 +2,15 @@
 
     cloudflare-worker-setup [--account-id ID] WORKER...
 
-An app's `setup` task runs this locally (see the task contract in the root
-.config/mise.toml). It is idempotent:
+Run locally by an app's `setup` task; idempotent. It creates any missing
+Worker, then mints two parent tokens scoped to these Workers (deploy and
+read-only preview), each able to lease children, and encrypts them into
+$DEPLOY_FNOX_CONFIG's `deploy` and `preview` profiles. It keeps the previous
+parents until the new file merges, so merge that before the next run.
 
-1. It creates each named Worker that doesn't exist yet, with its workers.dev
-   subdomain on. Pulumi (WorkerDeployment) then manages what runs on it, but
-   never the Worker itself, so per-Worker tokens keep working.
-2. It mints two account-owned parent tokens, each holding `Account API Tokens
-   Write`, so fnox can lease short-lived children from it, plus a role on
-   exactly these Workers: `Individual Workers Editor` for deploys, and
-   `Individual Workers Content Read-Only` for previews and drift checks.
-3. It pipes each straight into `fnox set CLOUDFLARE_API_TOKEN`, which
-   encrypts it into the Deployment's secrets file, $DEPLOY_FNOX_CONFIG: the
-   deploy parent under profile `deploy` (GitHub environment
-   $DEPLOY_GITHUB_ENVIRONMENT), the preview one under `preview`
-   ($DEPLOY_PREVIEW_GITHUB_ENVIRONMENT). The maintainer commits the file.
-4. It keeps the newest two parents for each environment, the one just made
-   and the one before it, which main's committed file may still hold until
-   the new file merges, and deletes older ones. So merge the file's pull
-   request before the next run.
-
-A token created with an API token can't hold `Account API Tokens Write`, so
-this authenticates with the account's Global API Key, from CLOUDFLARE_EMAIL and
-CLOUDFLARE_API_KEY. It never prints a token, or writes one unencrypted.
-
-The account defaults to the one the Cloudflare lease names in ./fnox.toml, the
-app's only copy of it (fnox can't read a lease's account from anywhere else).
+Authenticates with the Global API Key (CLOUDFLARE_EMAIL, CLOUDFLARE_API_KEY):
+an API token can't grant `Account API Tokens Write`. Never prints a token.
+The account defaults to the one in ./fnox.toml's lease.
 """
 
 import argparse
@@ -106,9 +89,7 @@ def ensure_workers(account: str, names: list[str]) -> dict[str, str]:
 def group_ids(permission_groups: list[dict[str, Any]], names: list[str]) -> dict[str, str]:
     """The ID of each named permission group an account token can hold.
 
-    Names aren't unique across scopes (a zone group can share an account
-    group's name), so zone groups are dropped first, and a name that is still
-    missing or ambiguous fails rather than picking one.
+    Zone groups are dropped; a name still missing or ambiguous fails.
     """
     usable = [
         g
@@ -142,11 +123,7 @@ def parent_policies(account: str, tags: list[str], groups: dict[str, str], role:
 
 
 def store(config: Path, profile: str, value: str) -> None:
-    """Encrypt `value` into `config`'s `profile` as SECRET, through fnox's
-    standard input, so it is in no command line.
-
-    With an empty global config directory, so only `config` counts.
-    """
+    """Encrypt `value` into `config`'s `profile` as SECRET, through standard input."""
     with tempfile.TemporaryDirectory() as empty:
         subprocess.run(
             ["fnox", "-c", str(config), "-P", profile, "set", SECRET, "--provider", "age"],
@@ -161,11 +138,9 @@ def store(config: Path, profile: str, value: str) -> None:
 def replace_parent(
     account: str, environment: str, policies: list, config: Path, profile: str
 ) -> None:
-    """Mint a parent for GitHub environment `environment` and encrypt it into
-    `config`'s `profile`.
+    """Mint a parent for `environment` and encrypt it into `config`'s `profile`.
 
-    The newest earlier parent stays, as main's committed file may still hold
-    it until the new file merges; any older ones go.
+    Keeps the newest earlier parent, which main may still hold; deletes older ones.
     """
     name = f"{TOKEN_PREFIX}{environment}"
     tokens = f"/accounts/{account}/tokens"

@@ -225,11 +225,7 @@ def test_a_breaking_change_on_0x_bumps_the_minor_version(repo: dict[str, list[st
 def fake_github(
     tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
 ) -> list[dict[str, Any]]:
-    """Stand in for GitHub's API; returns the releases created.
-
-    Creating a release tags its target, as GitHub does. The repository gets a
-    remote, so publish can fetch tags.
-    """
+    """Stand in for GitHub's API, tagging each release's target; returns those created."""
     created: list[dict[str, Any]] = []
 
     def github(path: str, body: dict[str, Any] | None = None) -> Any:

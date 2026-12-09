@@ -1,9 +1,4 @@
-"""Pulumi's mock runtime for tests of programs built on WorkerDeployment.
-
-`mock_runtime` replaces Pulumi's engine with a Recorder for one stack,
-`declare` runs a program under it, and the Recorder then lists the resources
-the program declared, by type.
-"""
+"""Pulumi's mock runtime, for testing programs built on WorkerDeployment."""
 
 import asyncio
 from collections.abc import Callable

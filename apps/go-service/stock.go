@@ -49,9 +49,7 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-// routes serves GET /stock/{sku} and POST /stock with an adjustment. Each
-// request gets an ID, and a panic becomes a 500 rather than a dropped
-// connection.
+// routes serves GET /stock/{sku} and POST /stock, recovering panics as 500s.
 func (s *store) routes() http.Handler {
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID, middleware.Recoverer)

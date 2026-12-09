@@ -1,7 +1,4 @@
-"""`deploy.py setup <environment> <app>`, against a fake GitHub that keeps
-its environments and branch policies, and a fake `mise`, `gh` and `op` that
-record what they're asked to do. Key pairs are real, from age-keygen (the
-test task's tool), and thrown away with the test."""
+"""`deploy.py setup`, with a fake GitHub, `mise`, `gh` and `op`, and real throwaway keys."""
 
 import json
 import os

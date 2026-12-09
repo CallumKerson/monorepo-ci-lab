@@ -1,14 +1,9 @@
 """Deploy Cloudflare Workers with Pulumi.
 
-`WorkerDeployment` publishes a version of an existing Worker from a bundle
-and deploys it to all of the Worker's traffic. It refers to the Worker by
-name and never declares the Worker itself or its workers.dev subdomain:
-`cloudflare-worker-setup` (setup.py) creates the Workers once, and per-Worker
-tokens can neither create nor delete one.
+`WorkerDeployment` deploys a bundle to an existing Worker, which
+`cloudflare-worker-setup` creates: per-Worker tokens can't create one.
 
-A bundle is a directory holding the Worker's main module, `index.js`, the
-modules it imports (JavaScript or WebAssembly) beside it, and optionally its
-static assets in `assets/`.
+A bundle holds `index.js`, the modules it imports, and optionally `assets/`.
 """
 
 from collections.abc import Sequence
@@ -30,8 +25,7 @@ def service_binding(name: str, worker: str) -> cloudflare.WorkerVersionBindingAr
 class WorkerDeployment(pulumi.ComponentResource):
     """A version of the Worker `name` built from `bundle`, serving all its traffic.
 
-    A bundle with an `assets/` directory serves it as the Worker's static
-    assets, through a binding named `assets_binding`.
+    Any `assets/` are bound as `assets_binding`.
     """
 
     def __init__(
@@ -89,10 +83,7 @@ class WorkerDeployment(pulumi.ComponentResource):
 
 
 def modules(bundle: Path) -> list[cloudflare.WorkerVersionModuleArgs]:
-    """Every module at the top of the bundle.
-
-    The provider hashes each file itself, so a changed file makes a new version.
-    """
+    """Every module at the top of the bundle."""
     return [
         cloudflare.WorkerVersionModuleArgs(
             name=path.name,

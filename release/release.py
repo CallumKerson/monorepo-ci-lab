@@ -7,52 +7,23 @@
                                      the notes
     release.py publish               create a GitHub release for each merged
                                      release that has none; print the new ones
-                                     to build or deploy, as JSON: "assets"
-                                     (build and binary), "binary" and
-                                     "deployable"
+                                     to build or deploy, as JSON
     release.py check BASE            fail if a release since BASE missed changes
 
-Every top-level directory in apps/ with files in git is an app, named after
-its directory, and is released on its own (docs/adr/0023). An app group such
-as apps/shop is one app; its components aren't apps of their own. Nothing
-outside apps/ is released. An app's release covers commits under its root and
-under the roots of every project it depends on in mise's project graph
-(`mise tasks graph --json`), so a library change releases the apps that use
-it. Tags are `<name>-v<version>`, and each release is titled `<name>
-v<version>`; its notes are its changelog section's body, as is its release
-pull request's description. Each changelog section is headed
-`## <name> [v<version>](<release URL>) (<date>)`. Tags and pull request titles
-from before the `v` (`<name>-<version>`) still count as releases.
+Every top-level directory in apps/ is an app (docs/adr/0023). Its release
+covers commits under its root and under every project it depends on in
+mise's project graph, so a library change releases the apps that use it.
+Tags are `<name>-v<version>`; older `<name>-<version>` tags still count.
 
-Each package records its version in its manifest's own version field
-(pyproject.toml, Cargo.toml or package.json), also updating the version that
-uv.lock or Cargo.lock records for it. A package with no manifest at its root
-(Go modules, app groups) uses a `.release-version` file there instead, and
-`prepare` also writes that version into every manifest below it, so an app
-group's components carry their app's version. `prepare`
-writes the version in the package's release pull request, titled
-`chore(release): <name> v<version>`. After the merge, `publish` creates a
-GitHub release for the commit that pull request merged as, and GitHub creates
-its tag, so the release is the version the pull request showed, not one
-worked out again. A manifest's version from before any release has no such
-commit, so it isn't released. Each package's files are its own, so the
-release pull requests don't conflict and each package is released whenever
-its pull request is merged (the lockfile lines differ too).
+`prepare` records the version in the package's manifest (and lockfile), or
+`.release-version` where there is none. `publish` releases the commit the
+release pull request merged as, so the version is the one it showed.
 
-A release pull request in the merge queue can go stale: a change that merges
-ahead of it would ship in its release without being in its changelog. `check`
-runs in the merge queue and fails the group in that case, so the queue drops
-the pull request and the release workflow refreshes it.
+`check` runs in the merge queue and fails a group whose release pull request
+misses a change queued ahead of it.
 
-`publish` and `plan --skip-queued` call GitHub's API with the token in
-GH_TOKEN, for the repository in GITHUB_REPOSITORY (`owner/name`, as Actions
-sets it). `prepare` links the release from the changelog with it too, or with
-the `origin` remote's repository when it isn't set.
-
-`publish` and `plan` also write their JSON to $GITHUB_OUTPUT when it is set,
-as `published` and `releases`, so each workflow step is one call that fails
-when the script does. `published` lists the new releases to build (`assets`,
-`binary`) and offer to the deploy tooling (`deployable`).
+GitHub calls use GH_TOKEN and GITHUB_REPOSITORY. `publish` and `plan` also
+write their JSON to $GITHUB_OUTPUT, as `published` and `releases`.
 """
 
 import json
@@ -92,9 +63,10 @@ def emit(key: str, value: Any) -> None:
 
 
 def github(path: str, body: Mapping[str, Any] | None = None, method: str | None = None) -> Any:
-    """Call GitHub's API: GET, or POST with `body`, unless `method` says
-    otherwise. None when it answers with no content, or a GET answers 404;
-    a write that answers 404 raises, as it changed nothing."""
+    """Call GitHub's API: GET, or POST with `body`, unless `method` says otherwise.
+
+    None for no content or a GET's 404; a write's 404 raises.
+    """
     request = urllib.request.Request(
         os.environ.get("GITHUB_API_URL", "https://api.github.com") + path,
         data=None if body is None else json.dumps(body).encode(),
@@ -115,11 +87,7 @@ def github(path: str, body: Mapping[str, Any] | None = None, method: str | None 
 
 
 def find_apps() -> dict[str, str]:
-    """App name to project root: each top-level directory in apps/ that git tracks.
-
-    Tracked files only, so a directory left behind with just ignored files
-    (node_modules, say) isn't an app.
-    """
+    """App name to project root: each top-level directory in apps/ with tracked files."""
     files = run("git", "ls-files", "--", APPS).splitlines()
     names = sorted({f.split("/")[1] for f in files if f.count("/") > 1})
     return {name: f"{APPS}/{name}" for name in names}
@@ -164,8 +132,7 @@ def recorded_version(root: str, rev: str | None = None) -> str | None:
 def write_version(root: str, version: str) -> None:
     """Record the package's version.
 
-    An app with no manifest at its root (an app group) records it in
-    .release-version, and every manifest in its components follows it.
+    An app group uses .release-version, and its components' manifests follow it.
     """
     path = version_path(root)
     if path.name == VERSION_FILE:
@@ -289,11 +256,7 @@ def plan(roots: Mapping[str, list[str]]) -> dict[str, str]:
 
 
 def prepare(name: str, roots: list[str], root: str) -> str:
-    """Write one package's next changelog section and version; return the notes.
-
-    The notes are the section's body: the release pull request's title names
-    the package and version already.
-    """
+    """Write one package's next changelog section and version; return the notes."""
     if awaiting_publish(name, root) or not has_unreleased_commits(name, roots):
         return ""
     version = next_version(name, roots)
@@ -316,10 +279,7 @@ def prepare(name: str, roots: list[str], root: str) -> str:
 
 
 def release_commit(name: str, version: str) -> str:
-    """The commit that released `version`, from its release pull request's title.
-
-    Titles took a `v` (`<name> v<version>`) after the first releases.
-    """
+    """The commit that released `version`, from its release pull request's title."""
     escaped = (re.escape(part) for part in (name, version))
     title = r"chore\(release\): {} v?{}".format(*escaped)
     return run("git", "log", "-1", "--format=%H", "-E", f"--grep=^{title}( |$)").strip()
@@ -328,10 +288,7 @@ def release_commit(name: str, version: str) -> str:
 def awaiting_publish(name: str, root: str) -> bool:
     """Whether a merged release pull request recorded the version, untagged yet.
 
-    The release workflow can merge a release pull request between planning and
-    preparing. Until `publish` tags it, git-cliff counts its commits as
-    unreleased, and preparing again would open a second pull request for the
-    same version. The next run publishes it, then prepares what came after.
+    Preparing again then would open a second pull request for the same version.
     """
     version = recorded_version(root)
     if not version or not release_commit(name, version):
@@ -343,10 +300,7 @@ def awaiting_publish(name: str, root: str) -> bool:
 def releases(packages: Mapping[str, str]) -> list[dict[str, str]]:
     """Each package's recorded version that a release pull request merged.
 
-    Its target is the commit that pull request merged as, not HEAD: a merge
-    queue can land a release with later commits in one push, and a run can
-    start a few pushes late, so HEAD may hold changes the release didn't
-    include.
+    Targets the merge commit, not HEAD, which may hold later changes.
     """
     found = []
     for name, version in released_versions(packages).items():
@@ -377,13 +331,9 @@ def tag_commit(name: str) -> str | None:
 def publish(packages: Mapping[str, str]) -> list[dict[str, str]]:
     """Create a GitHub release, and so its tag, for each release that has none.
 
-    Every merged release, not only the latest, so one a failed run missed is
-    made by the next. Fetches the tags after, so git-cliff sees them. Returns
-    the releases created, each as its package, version, tag and commit.
-
-    Stops before creating any if a missing release's tag already exists at
-    another commit: GitHub would release the tag's commit, ignoring the
-    target, and the jobs that build at the tag would fail far from the cause.
+    Every merged release, so the next run makes one a failed run missed.
+    Returns those created. Stops first if a missing release's tag exists at
+    another commit, which GitHub would release instead.
     """
     repo = os.environ["GITHUB_REPOSITORY"]
     missing = [
@@ -425,13 +375,7 @@ def task_names() -> set[str]:
 def with_task(
     packages: Mapping[str, str], created: Iterable[Mapping[str, str]], tasks: set[str], task: str
 ) -> list[dict[str, str]]:
-    """The created releases whose package has `task`, each with its root.
-
-    The release workflow runs the task at each one's tag: `build` leaves
-    artefacts in the package's dist/ to attach to the release, `binary`
-    leaves an executable there on each platform the workflow builds for, to
-    attach and sign with packslip.
-    """
+    """The created releases whose package has `task`, each with its root."""
     return [
         {**r, "root": packages[r["package"]], "task": task}
         for r in created
@@ -442,9 +386,7 @@ def with_task(
 def deployable(
     packages: Mapping[str, str], created: Iterable[Mapping[str, str]], tasks: set[str]
 ) -> list[dict[str, str]]:
-    """The created releases whose package the deploy tooling can deploy: it
-    has a `deploy` task, or a `pages` task (deploy/deploy.py). The release
-    workflow offers each to the package's first environment."""
+    """The created releases with a `deploy` or `pages` task."""
     return [
         {**r, "root": packages[r["package"]]}
         for r in created
@@ -472,11 +414,7 @@ def changelog_sections(changelog: str) -> list[tuple[str, str]]:
 
 
 def heads_release(heading: str, name: str, version: str) -> bool:
-    """Whether a changelog section with this heading is `version`'s.
-
-    Sections are headed `<name> [v<version>](...)`, or by the tag before
-    headings linked the release.
-    """
+    """Whether a changelog section with this heading is `version`'s."""
     tags = (tag(name, version), legacy_tag(name, version))
     return heading.startswith(f"{name} [v{version}]") or heading.split(" ")[0] in tags
 
@@ -507,8 +445,7 @@ def stale_releases(
 ) -> list[str]:
     """Releases recorded since `base` whose changelog misses releasable commits.
 
-    Each is checked at its own release commit, so a change merged after the
-    release (later in the same merge group) doesn't count against it.
+    Each is checked at its own release commit, so later merges don't count.
     """
     before = released_versions(packages, base)
     after = released_versions(packages)

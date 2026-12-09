@@ -1,13 +1,7 @@
 """The shop's Pulumi program: its two Workers in one environment.
 
-The stack is the environment. The API Worker, shop-api-<environment>, runs
-the API's bundle; the web Worker, shop-web-<environment>, serves the page as
-static assets and forwards /api/* to the API through the SHOP_API service
-binding, so the browser sees one origin. Both bundles come from the pinned
-shop release, unpacked into $DEPLOY_ASSETS by the pulumi:* task templates.
-
-The stack output `url` is the web Worker's address on the account's
-workers.dev subdomain, which deploy passes on to the workflow.
+The web Worker serves the page and forwards /api/* to the API Worker through
+the SHOP_API binding. Exports the web Worker's `url`.
 """
 
 import os

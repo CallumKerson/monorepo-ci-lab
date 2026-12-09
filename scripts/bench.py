@@ -3,19 +3,13 @@
 # ///
 """Micro-benchmarks for the tool comparisons in docs/REPORT.md.
 
-Each benchmark runs in a fresh clone (the same fixed path every time, as on a
-CI runner) so it never touches the working copy, and records the median of
-several runs. Results go to docs/results/bench.json.
+Each runs in a fresh clone and records the median of several runs, in
+docs/results/bench.json:
 
-Benchmarks:
-- ts-checker: tsrs vs TypeScript 7's tsc over every TS project.
-- vitest: whole affected projects vs `vitest run --changed <base>` for the
-  projects scenarios 3 and 4 select, and whether `--changed` still catches a
-  runtime break that only a dependent's test sees.
-- nextest: one `cargo nextest run -E 'rdeps(=rs-core)'` vs the per-crate mise
-  tasks.
-- hakari: serde builds when crates are built one at a time, with and without
-  a cargo-hakari workspace-hack crate.
+- ts-checker: tsrs vs tsc.
+- vitest: affected projects vs `vitest run --changed`.
+- nextest: one `rdeps(=rs-core)` run vs per-crate tasks.
+- hakari: serde builds with and without a workspace-hack crate.
 
 Usage: uv run scripts/bench.py [--runs N] [--only ts-checker,vitest,...]
 """

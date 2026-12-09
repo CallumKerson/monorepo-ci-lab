@@ -1,5 +1,4 @@
-//! The API's routes. routes.json is the contract the TypeScript client is
-//! tested against, so a route changed here must change there too.
+//! The API's routes. Keep routes.json, the client's contract, in step.
 
 /// Every route the API serves, as `METHOD /path`.
 pub const ROUTES: &[&str] = &["GET /products", "GET /products/{sku}", "GET /stats"];

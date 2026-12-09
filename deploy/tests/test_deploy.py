@@ -236,9 +236,7 @@ def test_a_deployment_without_a_version_passes(
 
 
 def release_without_deploy_tasks(app: str, version: str) -> None:
-    """Tag `app`'s release `version` on a commit where the app has only a
-    `test` task, as a release from before it could deploy, then restore its
-    tasks on main."""
+    """Tag a release of `app` from before it could deploy, then restore its tasks."""
     config = Path(f"apps/{app}/.config/mise.toml")
     tasks = config.read_text()
     config.write_text(CONFIGS["tool"])
@@ -321,9 +319,7 @@ def test_a_release_s_file_that_mise_skips_doesn_t_count(
 
 
 def ci_clone(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shallow: bool) -> None:
-    """Push `repo`, tags and all, to a bare origin, and move into a clone of
-    its main without tags, as CI's test jobs check out: one commit deep
-    when `shallow`."""
+    """Move into a tagless clone of `repo`'s main, as CI checks out; shallow if asked."""
     origin = tmp_path / "origin.git"
     git("clone", "-q", "--bare", str(repo), str(origin))
     clone = tmp_path / "clone"
@@ -842,9 +838,10 @@ def test_changed_skips_an_unpinned_deployment(
 
 @pytest.fixture
 def task(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Stand in for `mise run`: the task records its name, directory and
-    environment in the file returned, prints the secret LEAK when set, and
-    fails when the secret FAIL is set."""
+    """Stand in for `mise run`, recording the task in the returned file.
+
+    Prints the secret LEAK when set, and fails when FAIL is set.
+    """
     record = tmp_path / "task.json"
     script = (
         "import json, os, sys\n"
@@ -1458,10 +1455,7 @@ CHANGELOG = """\
 
 
 class FakeGitHub:
-    """Stands in for release.github: records each request and answers it.
-
-    `pulls` are the open pull requests a search for one finds.
-    """
+    """Stands in for release.github: records each request and answers it."""
 
     def __init__(self) -> None:
         self.requests: list[tuple[str, object]] = []
