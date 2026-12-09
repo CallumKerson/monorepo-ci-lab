@@ -5,3 +5,6 @@
 # its tool cache in every Rust job. clippy and rustfmt are listed instead.
 rust = { version = "1.100.1", profile = "minimal", components = "clippy,rustfmt" }
 cargo-nextest = "0.9.152"
+# Checks dependency licences, sources and banned crates in each crate's lint
+# task, against .config/deny.toml.
+cargo-deny = "0.22.3"

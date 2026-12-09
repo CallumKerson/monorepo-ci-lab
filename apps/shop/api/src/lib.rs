@@ -9,22 +9,26 @@ mod worker;
 use serde_json::{Value, json};
 
 /// `GET /products`: every product.
+#[must_use]
 pub fn products() -> Value {
     json!(catalogue::catalogue())
 }
 
 /// `GET /products/{sku}`: one product, or `None` when no product has the SKU.
+#[must_use]
 pub fn product(sku: &str) -> Option<Value> {
     catalogue::find(&catalogue::catalogue(), sku).map(|p| json!(p))
 }
 
 /// `GET /stats`: the count and mean price of the products.
+#[must_use]
 pub fn stats() -> Value {
     json!(catalogue::price_stats(&catalogue::catalogue()))
 }
 
 /// The JSON body for an HTTP request to one of `routes::ROUTES`, or `None`
 /// when nothing is there.
+#[must_use]
 pub fn handle(method: &str, path: &str) -> Option<Value> {
     if method != "GET" {
         return None;

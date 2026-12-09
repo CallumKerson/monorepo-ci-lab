@@ -126,12 +126,14 @@ VIRTUAL_ENV = "{{ config_root }}/.venv"
 _.path = ["{{ config_root }}/node_modules/.bin"]
 GOWORK = "{{ config_root }}/go.work"
 CARGO_TERM_COLOR = "always"
-# Linter configs live in .config/, where golangci-lint, oxlint and rustfmt do
-# not look on their own. Project tasks run in their own directories, so they
-# pass these paths explicitly.
+# Linter configs live in .config/, where golangci-lint, oxlint, rustfmt and
+# clippy do not look on their own. Project tasks run in their own directories,
+# so they pass these paths explicitly, or the tool reads its variable.
+# cargo-deny finds .config/deny.toml itself.
 GOLANGCI_CONFIG = "{{ config_root }}/.config/golangci.yaml"
 OXLINT_CONFIG = "{{ config_root }}/.config/oxlintrc.json"
 RUSTFMT_CONFIG = "{{ config_root }}/.config/rustfmt.toml"
+CLIPPY_CONF_DIR = "{{ config_root }}/.config"
 # cargo's default for this workspace, set so nextest.toml's report paths, which
 # climb out of target/nextest/<profile>, always reach the workspace root.
 CARGO_TARGET_DIR = "{{ config_root }}/target"
@@ -190,7 +192,8 @@ rs = [
   ".config/mise.toml",
   "Cargo.toml",
   "Cargo.lock",
-  "clippy.toml",
+  ".config/clippy.toml",
+  ".config/deny.toml",
   ".config/rustfmt.toml",
   ".config/nextest.toml",
 ]
@@ -282,6 +285,9 @@ run = 'cargo fmt ${usage_check:+--check} -- --config-path "$RUSTFMT_CONFIG"'
 run = [
   'cargo fmt --check -- --config-path "$RUSTFMT_CONFIG"',
   "cargo clippy --all-targets --locked -- -D warnings",
+  # Advisories are left to osv-scanner in the audit hook (ADR 19): they change
+  # without a commit, so a cached lint task would hide new ones.
+  "cargo deny --locked check --hide-inclusion-graph bans licenses sources",
 ]
 depends = ["^lint"]
 sources = ["src/**", "Cargo.toml", "@group:rs"]

@@ -96,6 +96,11 @@ GitHub Issues on `CallumKerson/monorepo-ci-lab`, via `gh`. See
 Default vocabulary (`needs-triage`, `needs-info`, `ready-for-agent`,
 `ready-for-human`, `wontfix`). See `docs/agents/triage-labels.md`.
 
+### Rust style
+
+The Google Rust Style Guide, with every rule in shared root config. See
+`docs/agents/rust-style.md`.
+
 ### Domain docs
 
 Single-context: `GLOSSARY.md` and `docs/adr/` at the root. See

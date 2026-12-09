@@ -62,7 +62,7 @@ Pull requests, issues and report sections behind the decision.
 | [6](0006-each-language-has-a-toolset-and-task-templates.md) | Each language has a toolset and task templates | Accepted |
 | [7](0007-one-ci-job-per-affected-project.md) | One CI job per affected project | Accepted |
 | [8](0008-cache-rust-builds-with-rust-cache.md) | Cache Rust builds with rust-cache on hosted runners | Accepted |
-| [9](0009-one-lint-config-per-language-at-the-root.md) | One lint config per language, at the root | Accepted |
+| [9](0009-one-lint-config-per-language-at-the-root.md) | One lint config per language, at the root | Accepted, amended by ADR 29 |
 | [10](0010-a-polyglot-app-is-an-app-group.md) | A polyglot app is an app group | Accepted |
 | [11](0011-keep-lint-only-tools-apart.md) | Keep lint-only tools apart from project tools | Accepted |
 | [12](0012-ci-ok-is-the-only-required-check.md) | `ci-ok` is the only required check, and fails closed | Accepted |
@@ -82,3 +82,4 @@ Pull requests, issues and report sections behind the decision.
 | [26](0026-run-the-scenarios-locally-not-in-ci.md) | Run the scenarios locally, not in CI | Accepted |
 | [27](0027-run-codeql-only-for-toolchains-whose-code-changed.md) | Run CodeQL only for toolchains whose code changed | Accepted |
 | [28](0028-scan-for-secrets-before-commit-push-and-in-ci.md) | Scan for secrets before a commit, before a push and in CI | Accepted |
+| [29](0029-lint-rust-with-the-google-rust-style-guide-kit.md) | Lint Rust with the Google Rust Style Guide kit | Accepted |

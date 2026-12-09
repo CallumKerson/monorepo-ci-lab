@@ -5,12 +5,18 @@ pub mod table;
 
 use serde::Serialize;
 
+/// How many values a sample has, and their mean.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[non_exhaustive]
 pub struct Stats {
+    /// The number of values.
     pub count: usize,
+    /// The arithmetic mean, or 0 for no values.
     pub mean: f64,
 }
 
+/// The count and mean of `values`.
+#[must_use]
 pub fn stats(values: &[f64]) -> Stats {
     let count = values.len();
     let mean = if count == 0 {
@@ -21,6 +27,8 @@ pub fn stats(values: &[f64]) -> Stats {
     Stats { count, mean }
 }
 
+/// The number of whitespace-separated words in `text`.
+#[must_use]
 pub fn word_count(text: &str) -> usize {
     text.split_whitespace().count()
 }

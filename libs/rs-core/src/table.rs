@@ -1,17 +1,26 @@
 //! A minimal CSV reader for numeric columns, with quoted fields.
 
 use std::collections::BTreeMap;
-use std::fmt;
+use std::{error, fmt, mem};
 
+/// Why a CSV document could not be read.
 #[derive(Debug, PartialEq)]
+#[non_exhaustive]
 pub enum TableError {
+    /// The document has no header row.
     Empty,
+    /// A row has a different number of fields from the header.
     Ragged {
+        /// The 1-based line number of the row.
         line: usize,
+        /// The number of fields in the header.
         expected: usize,
+        /// The number of fields in the row.
         found: usize,
     },
+    /// A line ends inside a quoted field.
     UnclosedQuote {
+        /// The 1-based line number.
         line: usize,
     },
 }
@@ -32,9 +41,13 @@ impl fmt::Display for TableError {
     }
 }
 
-impl std::error::Error for TableError {}
+impl error::Error for TableError {}
 
 /// Split one CSV line, honouring double quotes and `""` escapes.
+///
+/// # Errors
+///
+/// [`TableError::UnclosedQuote`], with line `number`, when a quote is left open.
 pub fn split_line(line: &str, number: usize) -> Result<Vec<String>, TableError> {
     let mut fields = Vec::new();
     let mut field = String::new();
@@ -47,7 +60,7 @@ pub fn split_line(line: &str, number: usize) -> Result<Vec<String>, TableError> 
                 chars.next();
             }
             ('"', _) => quoted = !quoted,
-            (',', false) => fields.push(std::mem::take(&mut field)),
+            (',', false) => fields.push(mem::take(&mut field)),
             _ => field.push(c),
         }
     }
@@ -58,12 +71,23 @@ pub fn split_line(line: &str, number: usize) -> Result<Vec<String>, TableError> 
     Ok(fields)
 }
 
+/// A CSV document: its header and the rows below it.
 #[derive(Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Table {
+    /// The fields of the first non-blank line.
     pub header: Vec<String>,
+    /// Every later non-blank line, each with as many fields as the header.
     pub rows: Vec<Vec<String>>,
 }
 
+/// Parse a CSV document, skipping blank lines.
+///
+/// # Errors
+///
+/// [`TableError::Empty`] when there is no header row,
+/// [`TableError::Ragged`] when a row and the header differ in length, and
+/// [`TableError::UnclosedQuote`] when a line ends inside quotes.
 pub fn parse(text: &str) -> Result<Table, TableError> {
     let mut lines = text
         .lines()
@@ -90,6 +114,7 @@ pub fn parse(text: &str) -> Result<Table, TableError> {
 
 impl Table {
     /// Numeric values of each column that has any, skipping cells that do not parse.
+    #[must_use]
     pub fn numeric_columns(&self) -> BTreeMap<&str, Vec<f64>> {
         self.header
             .iter()

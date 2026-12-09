@@ -2,13 +2,20 @@
 
 use serde::Serialize;
 
+/// One product the shop sells.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[non_exhaustive]
 pub struct Product {
+    /// The stock-keeping unit that identifies the product.
     pub sku: &'static str,
+    /// The name shown to customers.
     pub name: &'static str,
+    /// The price in pence.
     pub pence: u32,
 }
 
+/// Every product, in catalogue order.
+#[must_use]
 pub fn catalogue() -> Vec<Product> {
     vec![
         Product {
@@ -29,11 +36,14 @@ pub fn catalogue() -> Vec<Product> {
     ]
 }
 
+/// The product with SKU `sku`, compared ignoring ASCII case.
+#[must_use]
 pub fn find<'a>(products: &'a [Product], sku: &str) -> Option<&'a Product> {
     products.iter().find(|p| p.sku.eq_ignore_ascii_case(sku))
 }
 
 /// Count and mean price, from the repository-wide rs-core library.
+#[must_use]
 pub fn price_stats(products: &[Product]) -> rs_core::Stats {
     let prices: Vec<f64> = products.iter().map(|p| f64::from(p.pence)).collect();
     rs_core::stats(&prices)
