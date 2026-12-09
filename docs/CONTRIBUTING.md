@@ -112,7 +112,7 @@ Nothing else is needed for these.
   `pyproject.toml`, not the root's. mise attributes `uv.lock` changes to
   workspace members only, so a package that only the root's dev group pulled
   in would select no project when it changed.
-- Tools that only hk runs (file-local linters, and hk itself) go in
+- Tools that only hk runs (linters, scanners and hk itself) go in
   `.config/mise/conf.d/lint.toml`, which is in `affected_ignore`. Bumping one
   selects no projects, and
   `mise run lint --base` then checks every file, not just the changed ones.

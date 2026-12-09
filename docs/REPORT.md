@@ -73,7 +73,7 @@ comparison used mr-boxington-action 1.7.4, and cargo-hakari runs only in
 
 | Tier              | Runs                                                                                                        | Selected by                                                              |
 | ----------------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| 1. File-local     | hygiene checks, typos, rumdl, tombi, ryl, pkl, jactionlint, ruff, oxfmt, oxlint (syntax)                     | `mise run lint --base <merge base>` (hk's `ci` hook, changed files only) |
+| 1. File-local     | hygiene checks, typos, rumdl, tombi, ryl, pkl, jactionlint, betterleaks, ruff, oxfmt, oxlint (syntax)        | `mise run lint --base <merge base>` (hk's `ci` hook, changed files only) |
 | 2. Project-level  | ty + pytest; tsrs + type-aware oxlint + vitest; golangci-lint (with gofmt) + go test; rustfmt + clippy + nextest | `mise run --affected test`; each `test` depends on its project's checks  |
 | 3. Within-project | Go's test cache; mise's per-task artifact cache                                                             | content hashes                                                           |
 
@@ -83,9 +83,10 @@ through each project's `fmt` task; `mise run fmt` fixes everything.
 
 ### Before a push
 
-The `pre-commit` hook runs tier 1 only, so type errors and the project
-linters (ty, tsrs, type-aware oxlint, golangci-lint, clippy) used to show up
-first in CI. hk's `pre-push` hook runs them for the affected projects
+The `pre-commit` hook runs tier 1 and a secret scan of the staged lines,
+so type errors and the project linters (ty, tsrs, type-aware oxlint,
+golangci-lint, clippy) used to show up first in CI. hk's `pre-push` hook
+runs them for the affected projects
 (`.config/hk/scripts/affected-checks.sh`):
 
 ```sh
@@ -121,6 +122,10 @@ A machine without the toolchains also downloads them on the first push,
 which takes minutes, mostly for Rust. The hook checks HEAD, so pushing a
 branch other than the checked-out one checks the wrong commits, and a stale
 `origin/main` selects more projects, never fewer.
+
+The `pre-push` hook also scans every pushed commit for secrets with
+betterleaks, so a secret that a later commit removes still can't leave the
+machine ([ADR 28](adr/0028-scan-for-secrets-before-commit-push-and-in-ci.md)).
 
 `.github/workflows/ci.yaml` has four jobs:
 

@@ -1,4 +1,4 @@
-# The file-local linters hk runs (tier 1), and hk itself. Nothing in a
+# Tools only hk runs (tier 1): linters, scanners and hk itself. Nothing in a
 # project's tasks uses them, so they live apart from the root .config/mise.toml:
 #
 # - Selection: this directory is in `affected_ignore`, so bumping one
@@ -29,5 +29,7 @@ osv-scanner = { version = "2.7.1", lazy = true }
 # hk lints shell scripts with it, and jactionlint checks run: scripts with it
 shellcheck = { version = "0.11.0", lazy = true }
 "aqua:owenlamont/ryl" = { version = "0.30.0", lazy = true, lazy_bins = ["ryl"] }
+# Secret scanning: hk's betterleaks steps, in every hook
+betterleaks = { version = "1.10.1", lazy = true }
 hk = { version = "2.16.0", lazy = true }
 pkl = { version = "0.33.1", lazy = true }

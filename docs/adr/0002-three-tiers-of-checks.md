@@ -4,7 +4,7 @@ Date: 2026-11-23
 
 ## Status
 
-Accepted.
+Accepted, amended by [ADR 28](0028-scan-for-secrets-before-commit-push-and-in-ci.md).
 
 ## Context
 
