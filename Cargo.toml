@@ -16,15 +16,11 @@ serde_json = "=1.0.157"
 # Keep at the version of worker-build in apps/shop/api/.config/mise.toml.
 worker = "=0.9.0"
 
-# The Google Rust Style Guide lints, from the enforcement kit at
-# https://github.com/DaniAkash/Google-Rust-Style-Guide (Apache-2.0). Every
-# member opts in with `lints.workspace = true`. Each lint names the guide
-# section it enforces. Settings for some are in .config/clippy.toml.
-# Guide: https://google.github.io/styleguide/rustguide.html
+# Google Rust Style Guide lints, from the kit at
+# https://github.com/DaniAkash/Google-Rust-Style-Guide (Apache-2.0), each
+# labelled with its guide section.
 
 [workspace.lints.clippy]
-# Clippy's default groups (correctness, suspicious, style, complexity, perf) stay on.
-# Pedantic, restriction and nursery lints are opted into one at a time below.
 all = { level = "warn", priority = -1 }
 
 # #qualify-calls-to-top-level-functions-with-a-module-name and

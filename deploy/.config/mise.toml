@@ -1,8 +1,5 @@
 include = ["../../toolsets/python.toml"]
 
-# The deploy tooling (deploy.py): Deploy pull requests and the checks on
-# environments/. It imports release.py for app discovery and task lookup.
-
 [env]
 PYTHONPATH = "{{ config_root }}:{{ config_root }}/../release"
 
@@ -30,8 +27,6 @@ run = "uv run --no-project deploy.py list"
 description = "Fetch a release's tag and add a worktree of it, for run --checkout: <tag> <directory>"
 run = "uv run --no-project deploy.py checkout"
 
-# With `--secrets deploy|preview`, the task also gets that profile's secrets
-# from the Deployment's secrets file, decrypted with $FNOX_AGE_KEY.
 [tasks.run]
 description = "Run an app's task for an environment, with its Deployment's secrets when given --secrets deploy|preview"
 tools = { fnox = "1.52.0" }
@@ -45,14 +40,9 @@ run = "uv run --no-project deploy.py comment"
 description = "Open an issue about a failed stage or drift, or comment on the open one: deploy|smoke|promote|drift <app> <environment> <version> (needs GH_TOKEN)"
 run = "uv run --no-project deploy.py issue"
 
-# Run locally: `DEPLOY_OP_VAULT=<vault> mise run //deploy:setup -- <environment>
-# <app>`. GitHub calls use the user's `gh` login. For an app with a `setup`
-# task, new FNOX_AGE_KEYs (age-keygen) go to the 1Password vault
-# $DEPLOY_OP_VAULT through the user's own `op` (not pinned here: another `op`
-# binary needs the 1Password app's approval again), and the app's task writes
-# its secrets to $DEPLOY_FNOX_CONFIG. The app's own `setup` task may need more
-# (see its description). Add `--new-keys` after the app to replace every
-# FNOX_AGE_KEY, after a suspected leak or a lost key.
+# Local only: `DEPLOY_OP_VAULT=<vault> mise run //deploy:setup -- <env> <app>
+# [--new-keys]`. Uses your own `op`: another binary needs 1Password's
+# approval again.
 [tasks.setup]
 description = "Create or update a Deployment's GitHub environments and FNOX_AGE_KEYs, then run the app's setup task"
 tools = { gh = "2.106.1", age = "1.4.0" }
@@ -60,7 +50,6 @@ run = "uv run --no-project deploy.py setup"
 
 [tasks.test]
 description = "Tests for deploy.py, against throwaway repositories"
-# Real fnox and age, with throwaway keys, for the secrets files.
 tools = { fnox = "1.52.0", age = "1.4.0" }
 run = "uv run --no-project --with pytest==9.2.0 pytest -q --junit-xml=reports/pytest.junit.xml tests"
 sources = ["*.py", "tests/**/*.py", "../release/release.py", ".config/mise.toml", "../toolsets/python.toml"]

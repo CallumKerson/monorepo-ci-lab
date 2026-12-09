@@ -1,35 +1,16 @@
-# Tools only hk runs (tier 1): linters, scanners and hk itself. Nothing in a
-# project's tasks uses them, so they live apart from the root .config/mise.toml:
-#
-# - Selection: this directory is in `affected_ignore`, so bumping one
-#   selects no tier-2 jobs. `mise run lint --base` checks every
-#   file instead of only the changed ones when this file changes.
-# - Cache keys: root tools reach every task, and mise puts every resolved tool
-#   in a task's cache key. CI's test jobs disable these
-#   (`MISE_DISABLE_TOOLS`, built from this file), so a bump keeps their
-#   results cached.
-#
-# oxlint is not here: the TypeScript projects' lint tasks run it, so it stays
-# in the root config.
-#
-# These are lazy, so `mise run` does not install them ahead of time either: a
-# task installs one the first time it runs one of its commands.
-# `mise install --include-lazy` installs them all.
+# Tools only hk runs. Apart from the root config so a bump selects no
+# projects, and CI's test jobs disable them to keep cache keys stable.
 [tools]
 ruff = { version = "0.17.6", lazy = true }
-# The aqua binary, not the default npm package: tier 1 runs without Node.
+# Not the npm package: tier 1 runs without Node.
 "aqua:oxc-project/oxc/oxfmt" = { version = "0.79.0", lazy = true, lazy_bins = ["oxfmt"] }
 typos = { version = "1.53.0", lazy = true }
 rumdl = { version = "0.3.10", lazy = true }
 tombi = { version = "1.11.3", lazy = true }
 jactionlint = { version = "2.7.0", lazy = true }
-# Not a linter: the dependency audit (//scripts:audit-dependencies), which
-# needs no language toolchain either.
 osv-scanner = { version = "2.7.1", lazy = true }
-# hk lints shell scripts with it, and jactionlint checks run: scripts with it
 shellcheck = { version = "0.11.0", lazy = true }
 "aqua:owenlamont/ryl" = { version = "0.30.0", lazy = true, lazy_bins = ["ryl"] }
-# Secret scanning: hk's betterleaks steps, in every hook
 betterleaks = { version = "1.10.1", lazy = true }
 hk = { version = "2.16.0", lazy = true }
 pkl = { version = "0.33.1", lazy = true }

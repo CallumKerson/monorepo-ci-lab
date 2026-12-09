@@ -1,17 +1,7 @@
 #!/usr/bin/env bash
-# Fail when an app group's [env] sets a variable that task_config.global_env
-# in the root .config/mise.toml does not list.
-#
-# A group's components inherit its [env], but a task's cache key holds only
-# the config file that defines the task, and [env] from any other config only
-# through global_env. A variable missing from it would let a component restore
-# a result from before the variable changed.
-#
-# A group is a project whose directory holds other projects (apps/shop), from
-# mise's project graph. Only plain `NAME = value` entries count, not [env]
-# directives such as `_.path`, which mise prints after them as a [_] table.
-#
-# Usage: group-env.sh (from the repository root; hk's group_env step)
+# Fail when an app group's [env] sets a variable missing from the root's
+# task_config.global_env, which components' cache keys need to see it.
+# Only plain `NAME = value` entries count, not directives such as `_.path`.
 set -euo pipefail
 
 global_env=$(mise config get -f .config/mise.toml task_config.global_env)

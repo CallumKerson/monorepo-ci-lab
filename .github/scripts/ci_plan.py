@@ -74,14 +74,9 @@ def plan(tasks: Iterable[Mapping]) -> dict:
     return {"include": include}
 
 
-# CodeQL language -> (build mode, the tool whose presence in a project's
-# config means the project has code in it). Actions has no tool: a change to
-# a workflow or action selects it. A build mode other than `none` compiles the
-# code, so its entry names the tool as `toolchain`, and the job puts the
-# version that tool's toolset pins on PATH. The toolset file is named after
-# the tool listed here (toolsets/<tool>.toml), which matches the per-language
-# toolsets because the names coincide. Only Go needs one: it has no `none`
-# build mode.
+# CodeQL language -> build mode and the tool marking a project's code in it.
+# Actions is selected by workflow changes. Go needs its toolchain: it has no
+# `none` build mode.
 CODEQL = {
     "actions": ("none", None),
     "go": ("autobuild", "go"),

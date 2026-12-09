@@ -1,10 +1,6 @@
-# cargo-deny configuration for every Rust crate. The bans come from the Google
-# Rust Style Guide enforcement kit at
-# https://github.com/DaniAkash/Google-Rust-Style-Guide (Apache-2.0); licences
-# and sources are this repository's. Each crate's lint task runs
-# `cargo deny check bans licenses sources`, finding this file by walking up
-# from the crate. Advisories are osv-scanner's job in the hk audit hook.
-# Guide: https://google.github.io/styleguide/rustguide.html
+# Bans from the Google Rust Style Guide kit at
+# https://github.com/DaniAkash/Google-Rust-Style-Guide (Apache-2.0).
+# Advisories are left to osv-scanner.
 
 [graph]
 all-features = true

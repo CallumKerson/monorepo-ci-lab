@@ -3,11 +3,8 @@ min_version = "2026.12.3"  # mise audit --monorepo (//scripts:audit-tools)
 monorepo_root = true
 
 [monorepo]
-# Lock every project's tools in the root's .config/mise.lock (ADR 30).
-lockfile = true
-# Every directory that has its own .config/mise.toml. Globs are one level deep.
-# An app group's components are one level further down. `[!.]*`, not `*`:
-# `*` also matches the group's own .config directory and makes it a project.
+lockfile = true  # ADR 30
+# `[!.]*`, not `*`, so an app group's .config directory isn't a project.
 config_roots = [
   "libs/*",
   "apps/*",
@@ -18,22 +15,16 @@ config_roots = [
   "environments",
 ]
 
-# Files no task reads, so changing one selects no tier-2 jobs. Without this, a
-# file in no project selects every project. A README inside a project belongs
-# to that project, so editing one starts its and its dependents' CI jobs, which
-# restore every result from the task cache.
-#
-# The lint-only tools (.config/mise/conf.d/lint.toml) and the configs of the
-# linters only hk runs: CI's test jobs disable those tools, and
-# `mise run lint --base` checks every file when any of these change.
+# Files no task reads; otherwise a file in no project selects every project.
+# Lint-only tools and configs are here too: `mise run lint --base` checks
+# every file when they change.
 affected_ignore = [
   "/*.md",
   "LICENSE",
   "docs/**",
   ".github/renovate.json",
   ".config/mise/**",
-  # The tool versions it locks are in the toolsets and configs, which select
-  # the projects that use them, so a lock-only change needs no jobs.
+  # Locked versions also change the toolsets and configs that select projects.
   ".config/mise.lock",
   ".config/hk.pkl",
   ".config/hk/**",
@@ -43,19 +34,10 @@ affected_ignore = [
   ".config/tombi.toml",
 ]
 
-# What mise selects on its own, so this file declares no edge for it:
-# - a toolset file (toolsets/*.toml) selects the projects that `include` it;
-# - a root workspace manifest (pyproject.toml, package.json,
-#   pnpm-workspace.yaml, go.work, Cargo.toml) selects its language's projects;
-# - a lockfile (uv.lock, pnpm-lock.yaml, Cargo.lock) selects the projects whose
-#   locked dependencies changed;
-# - Go edges come from go.mod `require` lines.
+# mise finds edges itself from toolset includes, root manifests, lockfiles
+# and go.mod. Below are only the edges it can't see.
 
-# --- Edges the workspace manifests cannot see -------------------------------
-# An app group: one app made of several projects (apps/shop/*), see
-# docs/CONTRIBUTING.md. Declared as a project so its own files (its
-# .config/mise.toml) select only it, not every project, and depending on its
-# components so a change in any of them selects the whole app.
+# An app group (docs/CONTRIBUTING.md): a change to any component selects it.
 [monorepo.projects."custom:shop"]
 root = "apps/shop"
 depends_add = [
@@ -69,53 +51,40 @@ depends_add = [
 [monorepo.projects."node:@mono/shop-client"]
 depends_add = ["cargo:shop-api"]
 
-# tsconfig.base.json is not a workspace manifest, so mise would select every
-# project for it. Every TypeScript project extends it, and every one depends on
-# ts-core, so it is a project of one file that ts-core depends on.
+# Not a workspace manifest, so a one-file project; every TS project reaches
+# it through ts-core.
 [monorepo.projects."custom:root-tsconfig"]
 root = "tsconfig.base.json"
 
 [monorepo.projects."node:@mono/ts-core"]
 depends_add = ["custom:root-tsconfig"]
 
-# The script the Pulumi task templates below run. Deploys run it from the
-# app's release tag, so a fix to it only takes effect in a new release: as
-# a project of one file that each Pulumi project depends on, a change to it
-# releases those apps and selects their tests, rather than everything.
+# Deploys run it from the release tag, so a change must release the Pulumi
+# apps rather than select everything.
 [monorepo.projects."custom:pulumi-task"]
 root = ".config/pulumi-task.sh"
 
 [monorepo.projects."uv:shop-infra"]
 depends_add = ["custom:pulumi-task"]
 
-# CI glue (scenario harness, CI planner) with its own unit tests.
 [monorepo.projects."custom:scripts"]
 root = "scripts"
 
-# Release tooling (release/release.py).
 [monorepo.projects."custom:release"]
 root = "release"
 
-# Deploy tooling (deploy/deploy.py), which imports release.py.
+# deploy.py imports release.py.
 [monorepo.projects."custom:deploy"]
 root = "deploy"
 depends_add = ["custom:release"]
 
-# Every Deployment, checked by the deploy tooling. No edge to any app: a
-# Deployment changes when its pinned version does, not when the app's code
-# does.
+# No edge to any app: a Deployment changes with its pin, not the app's code.
 [monorepo.projects."custom:environments"]
 root = "environments"
 depends_add = ["custom:deploy"]
 
-# Language toolchains live in toolsets/, included by each project, so
-# `mise run` installs a language only for runs that touch it: a task's tools
-# come from the config files of the project that owns it, plus the root's.
-# Tools here reach every project's tasks and cache keys, so only oxlint is
-# here: hk's tier-1 step and the TS projects' lint tasks both run it. The
-# lint-only tools are in .config/mise/conf.d/lint.toml.
-#
-# Lazy, so `mise run` installs it the first time a task runs it.
+# Root tools are in every task's cache key, so toolchains live in toolsets/.
+# oxlint is here because both hk and the TS lint tasks run it.
 [tools]
 oxlint = { version = "1.94.0", lazy = true }
 
@@ -123,33 +92,24 @@ oxlint = { version = "1.94.0", lazy = true }
 experimental = true  # task artifact cache, input groups and --affected
 
 [env]
-# ty and uv use the single workspace venv at the root.
-# Make uv use the mise-pinned Python, not one it downloads itself.
 UV_PYTHON_PREFERENCE = "only-system"
 VIRTUAL_ENV = "{{ config_root }}/.venv"
-# pnpm installs the TS tools (tsrs, tsgo, vitest) at the root.
 _.path = ["{{ config_root }}/node_modules/.bin"]
 GOWORK = "{{ config_root }}/go.work"
 CARGO_TERM_COLOR = "always"
-# Linter configs live in .config/, where golangci-lint, oxlint, rustfmt and
-# clippy do not look on their own. Project tasks run in their own directories,
-# so they pass these paths explicitly, or the tool reads its variable.
-# cargo-deny finds .config/deny.toml itself.
+# These linters don't look in .config/ on their own.
 GOLANGCI_CONFIG = "{{ config_root }}/.config/golangci.yaml"
 OXLINT_CONFIG = "{{ config_root }}/.config/oxlintrc.json"
 RUSTFMT_CONFIG = "{{ config_root }}/.config/rustfmt.toml"
 CLIPPY_CONF_DIR = "{{ config_root }}/.config"
-# cargo's default for this workspace, set so nextest.toml's report paths, which
-# climb out of target/nextest/<profile>, always reach the workspace root.
+# Explicit, so nextest.toml's relative report paths reach the root.
 CARGO_TARGET_DIR = "{{ config_root }}/target"
 
 # --- Repository-wide tasks -----------------------------------------------------
-# hk decides which steps run (.config/hk.pkl); these tasks only choose the files.
 [tasks.lint]
 description = "File-local checks (hk's ci hook): changed files since --base, or all"
 usage = 'flag "--base <ref>" help="Check only files changed since this revision"'
-# A change to the linters or their config can fail files the change did not
-# touch, so it checks every file.
+# A linter config change checks every file.
 run = """
 lint_config=".config/mise.toml .config/hk.pkl .config/hk .config/mise/conf.d .config/typos.toml .config/rumdl.toml .config/ryl.toml .config/tombi.toml .config/oxlintrc.json"
 if [ -n "${usage_base:-}" ] && git diff --quiet "$usage_base" HEAD -- $lint_config; then
@@ -164,25 +124,13 @@ run = "hk fix --all"
 
 # --- Task inputs --------------------------------------------------------------
 [task_config]
-# Cascade to every project's config root, so templates can use the groups.
 cascade = true
-# Every variable an app group's [env] sets (apps/shop/.config/mise.toml). Its
-# components inherit them, but a task's cache key holds only the config file
-# that defines the task, and [env] from any other config only through
-# `cache.env` or this list. Elsewhere the variables are unset, so other tasks'
-# keys don't change with them. hk's group_env step fails when a group sets a
-# variable missing from this list.
+# Every app group [env] variable: cache keys miss [env] from other configs
+# otherwise. hk's group_env step enforces this.
 global_env = ["SHOP_API_URL"]
 
-# Each language's shared inputs, which the templates list in their sources.
-# Every group includes this file, whose [env] and templates every task uses,
-# so changing it invalidates every cached result. (For `--affected`, a file
-# in no project already selects every project.) Tool versions need no entry:
-# every resolved version is already in each task's cache key.
-#
-# Not `global_inputs`: a task with no sources of its own (lint, fmt, plan)
-# also gets those as sources, with automatic outputs, so mise skips it until
-# they change. Locally, a second `mise run lint` would pass without checking.
+# Not `global_inputs`: that makes source-less tasks (lint, fmt) skip after
+# one run.
 [task_config.input_groups]
 py = [".config/mise.toml", "pyproject.toml", "uv.lock"]
 ts = [
@@ -204,20 +152,10 @@ rs = [
 ]
 
 # --- Templates: each project extends these ----------------------------------
-# Package installs are [deps] providers in each project, not task
-# dependencies: a dependency without a cache key makes every dependent task
-# miss the artifact cache ("dependency completed without a cache key").
+# Package installs are [deps] providers, not task dependencies: a dependency
+# without a cache key makes its dependents miss the cache.
 #
-# Upstream projects' sources reach the cache key through `^typecheck` /
-# `^build`, whose cache keys propagate to dependents.
-#
-# An app group's [env] reaches its components' keys through
-# `task_config.global_env` above, and its [tools] through the resolved tool
-# versions every key holds.
-#
-# Every test task writes a report to reports/ in its project for CI's test
-# reporter (`*.junit.xml`, or `*.gotest.json` for Go). Each report is the
-# task's output, so a cached result restores its report too.
+# Test reports are task outputs, so a cache hit restores them.
 [task_templates."py:typecheck"]
 run = "ty check src tests"
 depends = ["^typecheck"]
@@ -233,8 +171,7 @@ outputs = ["reports/pytest.junit.xml"]
 cache = { enabled = true }
 
 [task_templates."ts:typecheck"]
-# TS_CHECKER picks the checker for the comparison in docs/REPORT.md: tsrs
-# (default) or tsc, which is TypeScript 7's native compiler.
+# TS_CHECKER=tsc for the comparison in docs/REPORT.md.
 run = "${TS_CHECKER:-tsrs} -p tsconfig.json"
 depends = ["^typecheck"]
 sources = ["src/**", "*.ts", "package.json", "tsconfig.json", "@group:ts"]
@@ -242,7 +179,6 @@ outputs = []
 cache = { enabled = true, env = ["TS_CHECKER"] }
 
 [task_templates."ts:lint"]
-# Type-aware rules need the type checker's view of the whole program.
 run = 'oxlint --config "$OXLINT_CONFIG" --type-aware --deny-warnings src'
 depends = ["^typecheck"]
 sources = ["src/**", "package.json", "tsconfig.json", "@group:ts"]
@@ -257,14 +193,12 @@ outputs = ["reports/vitest.junit.xml"]
 cache = { enabled = true }
 
 [task_templates."go:fmt"]
-# hk's gofmt step runs this, so formatting uses the project's own Go.
+# Run by hk, so formatting uses the project's own Go.
 usage = 'flag "--check" help="Print the diff and fail instead of rewriting"'
 run = 'golangci-lint fmt --config "$GOLANGCI_CONFIG" ${usage_check:+--diff} ./...'
 
 [task_templates."go:lint"]
-# Also reports gofmt issues: .config/golangci.yaml enables the gofmt formatter.
-# mise runs the Go projects' lint tasks in parallel; without this flag
-# golangci-lint exits with "parallel golangci-lint is running".
+# mise runs these in parallel, which golangci-lint refuses by default.
 run = 'golangci-lint run --config "$GOLANGCI_CONFIG" --allow-parallel-runners ./...'
 depends = ["^lint"]
 sources = ["**/*.go", "go.mod", "go.sum", "@group:go"]
@@ -272,8 +206,6 @@ outputs = []
 cache = { enabled = true }
 
 [task_templates."go:test"]
-# Go's own test cache narrows within the module (tier 3); persist GOCACHE.
-# gotestsum runs `go test -json`, prints readable results and keeps the JSON.
 run = "mkdir -p reports && gotestsum --format pkgname --jsonfile reports/go.gotest.json -- ./..."
 depends = [":lint"]
 sources = ["**/*.go", "go.mod", "go.sum", "@group:go"]
@@ -281,17 +213,15 @@ outputs = ["reports/go.gotest.json"]
 cache = { enabled = true }
 
 [task_templates."rs:fmt"]
-# hk's rustfmt step runs this, so formatting uses the project's own Rust.
+# Run by hk, so formatting uses the project's own Rust.
 usage = 'flag "--check" help="Print the diff and fail instead of rewriting"'
 run = 'cargo fmt ${usage_check:+--check} -- --config-path "$RUSTFMT_CONFIG"'
 
 [task_templates."rs:lint"]
-# Run from the crate directory, so cargo checks only this package.
 run = [
   'cargo fmt --check -- --config-path "$RUSTFMT_CONFIG"',
   "cargo clippy --all-targets --locked -- -D warnings",
-  # Advisories are left to osv-scanner in the audit hook (ADR 19): they change
-  # without a commit, so a cached lint task would hide new ones.
+  # No advisories: a cached result would hide new ones. osv-scanner has them.
   "cargo deny --locked check --hide-inclusion-graph bans licenses sources",
 ]
 depends = ["^lint"]
@@ -300,11 +230,8 @@ outputs = []
 cache = { enabled = true }
 
 [task_templates."rs:test"]
-# Each crate has a nextest profile named after the crate
-# (.config/nextest.toml), which writes the JUnit report to the crate's
-# reports/. Not after its directory: two app groups can each have an `api`. It can't stay in target/nextest/<profile>/junit.xml, which
-# test-reports-action also finds: mise caches only outputs inside the task's
-# directory, and a cache hit has to restore the report.
+# Each crate's nextest profile (named after the crate, not its directory)
+# writes the report into the crate, where mise can cache it.
 run = """
 crate=$(sed -n 's/^name = "\\(.*\\)"$/\\1/p' Cargo.toml | head -n 1)
 cargo nextest run --locked --no-tests=fail --profile "$crate"
@@ -315,18 +242,9 @@ outputs = ["reports/nextest.junit.xml"]
 cache = { enabled = true }
 
 # --- Release builds -----------------------------------------------------------
-# The release workflow checks out a release's tag, runs the app's `build` or
-# `binary` task and uploads every file it leaves in the app's dist/
-# (gitignored). Not cached: a release builds from a clean checkout, at a
-# commit CI has already tested.
-#
-# `binary` cross-compiles a CLI on Linux for Linux x64 and macOS arm64, each
-# file named after its platform, and the workflow signs the release with
-# packslip so `mise use packslip:github.com/<repo>/<app>` installs it. Go
-# cross-compiles on its own, and its linker ad-hoc signs darwin/arm64
-# binaries, which Apple silicon requires. Rust links with zig through
-# cargo-zigbuild: zig ships the macOS system library stubs, so pure-Rust
-# crates need no Apple SDK. Both list the same two platforms.
+# The release workflow uploads whatever `build` or `binary` leaves in dist/.
+# `binary` cross-compiles for linux-x64 and darwin-arm64; Rust uses zig for
+# the macOS stubs, so needs no Apple SDK.
 [task_templates."go:binary"]
 env = { CGO_ENABLED = "0" }
 run = """
@@ -338,8 +256,7 @@ done
 """
 
 [task_templates."rs:binary"]
-# Only this task needs them, so they stay out of the Rust toolset and the
-# other Rust tasks' cache keys.
+# Here, not the toolset, to keep them out of other tasks' cache keys.
 tools = { zig = "0.17.1", "aqua:rust-cross/cargo-zigbuild" = "0.24.1" }
 run = """
 crate=$(sed -n 's/^name = "\\(.*\\)"$/\\1/p' Cargo.toml | head -n 1)
@@ -352,45 +269,24 @@ done
 """
 
 [task_templates."py:build"]
-# A wheel and a source distribution of this project alone.
 run = "rm -rf dist && uv build --out-dir dist"
 
-# A static site for GitHub Pages: the deploy workflow deploys what an app's
-# `pages` task leaves in dist/ when a Deploy pull request pins a release of
-# it. GitHub Pages serves one site per repository, so only one app has one.
+# The deploy workflow publishes dist/ to GitHub Pages (one site per repo).
 [task_templates."ts:pages"]
 run = "rm -rf dist && vite build"
 
 # --- Deploying ----------------------------------------------------------------
-# An app is deployable when it has `preview` and `deploy` tasks (or a `pages`
-# task). The deploy tooling runs an app's tasks with DEPLOY_ENVIRONMENT set to
-# the environment to act on, and DEPLOY_GITHUB_ENVIRONMENT and
-# DEPLOY_PREVIEW_GITHUB_ENVIRONMENT to its Deployment's two GitHub
-# environments, <app>-<environment> and <app>-<environment>-preview:
+# An app with `preview` and `deploy` tasks (or `pages`) is deployable. The
+# deploy tooling sets DEPLOY_ENVIRONMENT, DEPLOY_GITHUB_ENVIRONMENT and
+# DEPLOY_PREVIEW_GITHUB_ENVIRONMENT. Tasks:
 #
-# - `preview`: show what `deploy` would change. No writes.
-# - `deploy`: deploy to the environment.
-# - `smoke` (optional): check the deployed app; must pass before promotion.
-# - `setup` (optional): prepare the app's platform for the environment,
-#   idempotently, storing any credentials the other tasks need in the
-#   Deployment's secrets file, $DEPLOY_FNOX_CONFIG, with `fnox set`: profile
-#   `deploy` for deploys and smoke checks, `preview` for previews and drift
-#   checks. Never prints a secret or writes one unencrypted.
-# - `drift` (optional): fail when the live state differs from what was
-#   deployed. No writes.
+# - `preview`, `drift` (optional): read-only.
+# - `deploy`; `smoke` (optional) must pass before promotion.
+# - `setup` (optional, idempotent): stores credentials encrypted in
+#   $DEPLOY_FNOX_CONFIG, profile `deploy` or `preview`.
 #
-# Each task brings its own credentials. These templates are the Pulumi side,
-# for a Pulumi program in apps/<app>/<component>: they run in the program's
-# directory, log in to Pulumi Cloud, and use the stack named after the
-# environment, with the config in
-# environments/<environment>/<app>/Pulumi.<environment>.yaml.
-# `preview` and `deploy` first download the release that
-# environments/<environment>/<app>/deployment.toml pins and unpack its
-# assets for the program, in $DEPLOY_ASSETS. See .config/pulumi-task.sh,
-# which lives beside these templates rather than in scripts/: there it would
-# belong to the scripts project, and a change to it would select only that.
-# Outside every project, it selects every project, as a change to the
-# templates does (ADR 13), so each app that deploys with it is checked.
+# Each task brings its own credentials. The Pulumi templates use the stack
+# named after the environment; see .config/pulumi-task.sh.
 [task_templates."pulumi:setup"]
 description = "Create this environment's Pulumi stack"
 tools = { pulumi = "3.279.0", gh = "2.106.1", jq = "1.8.2" }

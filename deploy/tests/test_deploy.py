@@ -11,10 +11,8 @@ import pytest
 import deploy
 import release
 
-# Every app task in the throwaway repository: `shop` deploys with Pulumi,
-# `site` is a Pages app, and `tool` has no deploy tasks. The tests stand in
-# for `mise tasks` with these; the apps' mise configs (CONFIGS) hold the
-# same tasks, for the check that reads a release's tasks at its tag.
+# Stands in for `mise tasks`: `shop` uses Pulumi, `site` is a Pages app and
+# `tool` has no deploy tasks. CONFIGS holds the same tasks as mise configs.
 TASKS = {
     "//apps/shop:test",
     "//apps/shop:preview",
@@ -268,8 +266,7 @@ def test_a_release_without_deploy_tasks_fails(
 def test_a_release_s_file_tasks_count(
     valid: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    # mise also finds tasks as executable files in a task directory, named
-    # without a script extension, and a directory's `_default` as the directory.
+    # Executable task files, with `_default` named after its directory.
     write("apps/shop/.config/mise.toml", CONFIGS["tool"])
     write("apps/shop/mise-tasks/preview.sh", "#!/bin/sh\n")
     write("apps/shop/.mise/tasks/deploy/_default", "#!/bin/sh\n")
@@ -525,8 +522,7 @@ def test_a_deployment_describes_how_it_deploys(repo: Path) -> None:
     }
 
 
-# A Deployment's secrets file, as `//deploy:setup` writes it: placeholders
-# stand in for the post-quantum recipients and ciphertexts.
+# As `//deploy:setup` writes it, with placeholder keys and ciphertexts.
 RECIPIENT = "age1pq1" + "q" * 40
 SECRETS_FILE = f"""\
 [profiles.deploy.providers.age]
@@ -1119,8 +1115,7 @@ def test_run_masks_decrypted_secrets_in_the_task_s_output(
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    # Actions knows only GitHub's secrets, so run masks these itself, and
-    # never prints one to have Actions mask it.
+    # Actions can't mask these, so run masks them itself.
     encrypt(keys, {"deploy": {"TOKEN": "deploy-token", "PEM": "first\nsecond"}}, tmp_path)
     monkeypatch.setenv("FNOX_AGE_KEY", keys.private("deploy"))
     script = (
@@ -1946,8 +1941,7 @@ def test_open_pushes_with_gh_token_in_a_header(
 
     args, env = calls.push()
     url = git("remote", "get-url", "origin").strip()
-    # Keyed to origin's URL, so it outranks the header actions/checkout
-    # persists for the host.
+    # Keyed to origin's URL, to outrank actions/checkout's host header.
     assert env == {
         "GIT_CONFIG_COUNT": "1",
         "GIT_CONFIG_KEY_0": f"http.{url}.extraheader",
