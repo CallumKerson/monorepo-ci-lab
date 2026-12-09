@@ -49,10 +49,16 @@ class FakeCloudflare:
                     {"id": id_, "name": name, "scopes": [scope]} for name, id_, scope in self.groups
                 ]
             case "GET", "/tokens":
-                return [{"id": id_, "name": t["name"]} for id_, t in self.tokens.items()]
+                # In no particular order, as Cloudflare doesn't promise one.
+                return [
+                    {"id": id_, "name": t["name"], "issued_on": t.get("issued_on", "")}
+                    for id_, t in reversed(self.tokens.items())
+                ]
             case "POST", "/tokens":
-                id_ = f"token{next(self.ids)}"
-                self.tokens[id_] = {**body, "value": f"secret-{id_}"}
+                n = next(self.ids)
+                id_ = f"token{n}"
+                issued_on = f"2026-12-09T00:00:{n:02}Z"
+                self.tokens[id_] = {**body, "value": f"secret-{id_}", "issued_on": issued_on}
                 return {"id": id_, "name": body["name"], "value": f"secret-{id_}"}
             case "DELETE", other if other.startswith("/tokens/"):
                 del self.tokens[other.removeprefix("/tokens/")]
@@ -172,20 +178,42 @@ def test_keeps_tokens_out_of_fnox_s_arguments_and_its_global_config(cloudflare, 
         assert call["config_dir_files"] == []
 
 
-def test_a_rerun_replaces_the_parents_it_made_before(cloudflare, fnox):
+def parents(cloudflare: FakeCloudflare, environment: str) -> list[str]:
+    """The IDs of an environment's parents, oldest first."""
+    name = f"cloudflare-worker-setup {environment}"
+    found = [(t["issued_on"], id_) for id_, t in cloudflare.tokens.items() if t["name"] == name]
+    return [id_ for _, id_ in sorted(found)]
+
+
+def test_a_rerun_keeps_the_parent_main_may_still_hold(cloudflare, fnox):
     cloudflare.tokens["admin"] = {"name": "admin token"}
     run_setup()
-    first = dict(cloudflare.workers), set(cloudflare.tokens)
+    first = {e: parents(cloudflare, e) for e in ["shop-staging", "shop-staging-preview"]}
 
     run_setup()
 
-    assert cloudflare.workers == first[0]
-    assert len(cloudflare.tokens) == 3
+    assert cloudflare.workers
     assert "admin" in cloudflare.tokens
-    assert not set(cloudflare.tokens) & (first[1] - {"admin"})
+    for environment, [earlier] in first.items():
+        assert parents(cloudflare, environment)[0] == earlier
+        assert len(parents(cloudflare, environment)) == 2
     assert set(secrets_set(fnox).values()) == {
-        t["value"] for id_, t in cloudflare.tokens.items() if id_ != "admin"
+        cloudflare.tokens[parents(cloudflare, e)[-1]]["value"] for e in first
     }
+
+
+def test_a_rerun_deletes_all_but_the_two_newest_parents(cloudflare, fnox):
+    cloudflare.tokens["admin"] = {"name": "admin token"}
+    run_setup()
+    run_setup()
+    second = {e: parents(cloudflare, e) for e in ["shop-staging", "shop-staging-preview"]}
+
+    run_setup()
+
+    assert "admin" in cloudflare.tokens
+    assert len(cloudflare.tokens) == 5
+    for environment, [_, newer] in second.items():
+        assert parents(cloudflare, environment)[0] == newer
 
 
 def test_prints_nothing(cloudflare, fnox, capsys: pytest.CaptureFixture[str]):

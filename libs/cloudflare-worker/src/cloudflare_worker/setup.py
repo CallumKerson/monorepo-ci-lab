@@ -16,8 +16,11 @@ An app's `setup` task runs this locally (see the task contract in the root
    encrypts it into the Deployment's secrets file, $DEPLOY_FNOX_CONFIG: the
    deploy parent under profile `deploy` (GitHub environment
    $DEPLOY_GITHUB_ENVIRONMENT), the preview one under `preview`
-   ($DEPLOY_PREVIEW_GITHUB_ENVIRONMENT). Then it deletes the parents an
-   earlier run made for those environments. The maintainer commits the file.
+   ($DEPLOY_PREVIEW_GITHUB_ENVIRONMENT). The maintainer commits the file.
+4. It keeps the newest two parents for each environment, the one just made
+   and the one before it, which main's committed file may still hold until
+   the new file merges, and deletes older ones. So merge the file's pull
+   request before the next run.
 
 A token created with an API token can't hold `Account API Tokens Write`, so
 this authenticates with the account's Global API Key, from CLOUDFLARE_EMAIL and
@@ -158,15 +161,22 @@ def store(config: Path, profile: str, value: str) -> None:
 def replace_parent(
     account: str, environment: str, policies: list, config: Path, profile: str
 ) -> None:
-    """Mint a parent for GitHub environment `environment`, encrypt it into
-    `config`'s `profile`, then delete the ones it replaces."""
+    """Mint a parent for GitHub environment `environment` and encrypt it into
+    `config`'s `profile`.
+
+    The newest earlier parent stays, as main's committed file may still hold
+    it until the new file merges; any older ones go.
+    """
     name = f"{TOKEN_PREFIX}{environment}"
     tokens = f"/accounts/{account}/tokens"
-    earlier = [t["id"] for t in cloudflare("GET", tokens) if t["name"] == name]
+    earlier = sorted(
+        (t for t in cloudflare("GET", tokens) if t["name"] == name),
+        key=lambda t: t["issued_on"],
+    )
     token = cloudflare("POST", tokens, {"name": name, "policies": policies})
     store(config, profile, token["value"])
-    for id_ in earlier:
-        cloudflare("DELETE", f"{tokens}/{id_}")
+    for old in earlier[:-1]:
+        cloudflare("DELETE", f"{tokens}/{old['id']}")
 
 
 def main(argv: list[str] | None = None) -> None:
