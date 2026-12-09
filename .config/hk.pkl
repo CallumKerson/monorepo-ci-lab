@@ -119,9 +119,36 @@ local graph_checks = new Mapping<String, Step> {
   }
 }
 
+// Secret scanning with betterleaks, so a secret is caught before it is
+// committed or leaves the machine; GitHub's push protection covers the server
+// side. Not in the "ci" hook: by the time CI runs, the commit is already on
+// GitHub, so a CI scan could only report a leak, not prevent it, and GitHub's
+// secret scanning already reports those.
+//
+// `hk check` and `hk fix` scan the whole of each selected file.
+local secret_scan = new Mapping<String, Step> {
+  ["betterleaks"] = Builtins.betterleaks
+}
+
+// pre-commit scans only the lines the commit adds.
+local secret_scan_staged = new Mapping<String, Step> {
+  ["betterleaks"] = (Builtins.betterleaks) {
+    scan = "staged"
+  }
+}
+
+// pre-push scans every pushed commit, so a secret that a later commit removes
+// still fails the push.
+local secret_scan_commits = new Mapping<String, Step> {
+  ["betterleaks"] = (Builtins.betterleaks) {
+    scan = "commits"
+  }
+}
+
 local linters = (file_local) {
   ...toolchain_formatters
   ...graph_checks
+  ...secret_scan
 }
 
 local commit_message_check = new Mapping<String, Step> {
@@ -199,7 +226,9 @@ hooks {
   ["pre-commit"] {
     fix = true
     stash = "git"
-    steps = linters
+    steps = (linters) {
+      ...secret_scan_staged
+    }
   }
   ["commit-msg"] {
     steps = commit_message_check
@@ -219,13 +248,15 @@ hooks {
     }
   }
   // Before a push: what CI's test jobs check apart from the tests, for the
-  // affected projects only. Too slow for every commit, as it needs each
-  // project's toolchain and packages.
+  // affected projects only, and the secret scan of the pushed commits. Too
+  // slow for every commit, as the checks need each project's toolchain and
+  // packages.
   ["pre-push"] {
     steps {
       ["affected_checks"] {
         check = ".config/hk/scripts/affected-checks.sh"
       }
+      ...secret_scan_commits
     }
   }
   // Security audits for code scanning; not part of any git hook.
