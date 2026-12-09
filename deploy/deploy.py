@@ -872,7 +872,7 @@ def toml_key(name: str) -> str:
     return name if re.fullmatch(r"[A-Za-z0-9_-]+", name) else json.dumps(name)
 
 
-def render_secrets_file(profiles: Mapping[str, Any]) -> str:
+def render_fnox_config(profiles: Mapping[str, Any]) -> str:
     """A secrets file holding `profiles`, in the shape `check` allows."""
     parts = [
         "# This Deployment's secrets, age-encrypted, one profile per GitHub\n"
@@ -947,7 +947,7 @@ def set_up_age_keys(repo: str, app: str, environment: str, needed: list[str]) ->
             "providers": {"age": {"type": "age", "recipients": [public]}}
         }
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(render_secrets_file(config["profiles"]))
+        path.write_text(render_fnox_config(config["profiles"]))
         print(f"{names[profile]}: new {AGE_KEY}, with its public key in {path.name}")
     return path
 
