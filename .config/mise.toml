@@ -3,7 +3,7 @@ min_version = "2026.12.3"  # mise audit --monorepo (//scripts:audit-tools)
 monorepo_root = true
 
 [monorepo]
-# Lock every project's tools in the root's .config/mise.lock (ADR 27).
+# Lock every project's tools in the root's .config/mise.lock (ADR 28).
 lockfile = true
 # Every directory that has its own .config/mise.toml. Globs are one level deep.
 # An app group's components are one level further down. `[!.]*`, not `*`:
