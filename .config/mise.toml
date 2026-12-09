@@ -331,8 +331,10 @@ run = "rm -rf dist && vite build"
 # - `deploy`: deploy to the environment.
 # - `smoke` (optional): check the deployed app; must pass before promotion.
 # - `setup` (optional): prepare the app's platform for the environment,
-#   idempotently, storing any credentials the other tasks need as secrets in
-#   the two GitHub environments. Never prints or writes a secret.
+#   idempotently, storing any credentials the other tasks need in the
+#   Deployment's secrets file, $DEPLOY_FNOX_CONFIG, with `fnox set`: profile
+#   `deploy` for deploys and smoke checks, `preview` for previews and drift
+#   checks. Never prints a secret or writes one unencrypted.
 # - `drift` (optional): fail when the live state differs from what was
 #   deployed. No writes.
 #

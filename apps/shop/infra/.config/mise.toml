@@ -32,9 +32,11 @@ depends = ["setup-workers"]
 # `mise run //deploy:setup -- <environment> shop` under `fnox exec` or
 # `op run`, with CLOUDFLARE_EMAIL and CLOUDFLARE_API_KEY (the account's Global
 # API Key) set from their own secrets. They can't be in this project's
-# fnox.toml, which CI reads and whose only secret is the parent token.
+# fnox.toml, which CI reads and whose only secret is the parent token. The
+# parents go, encrypted, into the Deployment's secrets file,
+# $DEPLOY_FNOX_CONFIG, which the deploy tooling's setup names.
 [tasks.setup-workers]
-description = "Create the environment's Workers and its two parent Cloudflare tokens (needs CLOUDFLARE_EMAIL and CLOUDFLARE_API_KEY)"
+description = "Create the environment's Workers and its two parent Cloudflare tokens, encrypted into $DEPLOY_FNOX_CONFIG (needs CLOUDFLARE_EMAIL and CLOUDFLARE_API_KEY)"
 run = 'uv run --frozen --no-sync cloudflare-worker-setup "shop-api-$DEPLOY_ENVIRONMENT" "shop-web-$DEPLOY_ENVIRONMENT"'
 
 # Cloudflare credentials come from fnox (fnox.toml): Pulumi runs with a
@@ -43,7 +45,7 @@ run = 'uv run --frozen --no-sync cloudflare-worker-setup "shop-api-$DEPLOY_ENVIR
 # parent fails instead of running without credentials. The templates run
 # Pulumi under $PULUMI_EXEC and then $PULUMI_AFTER.
 [tools]
-fnox = "1.51.0"
+fnox = "1.52.0"
 
 [env]
 PULUMI_EXEC = "fnox exec --"

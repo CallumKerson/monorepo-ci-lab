@@ -12,13 +12,16 @@ An app's `setup` task runs this locally (see the task contract in the root
    Write`, so fnox can lease short-lived children from it, plus a role on
    exactly these Workers: `Individual Workers Editor` for deploys, and
    `Individual Workers Content Read-Only` for previews and drift checks.
-3. It pipes each straight into `gh secret set CLOUDFLARE_API_TOKEN --env`, for
-   $DEPLOY_GITHUB_ENVIRONMENT and $DEPLOY_PREVIEW_GITHUB_ENVIRONMENT, then
-   deletes the parents an earlier run made for those environments.
+3. It pipes each straight into `fnox set CLOUDFLARE_API_TOKEN`, which
+   encrypts it into the Deployment's secrets file, $DEPLOY_FNOX_CONFIG: the
+   deploy parent under profile `deploy` (GitHub environment
+   $DEPLOY_GITHUB_ENVIRONMENT), the preview one under `preview`
+   ($DEPLOY_PREVIEW_GITHUB_ENVIRONMENT). Then it deletes the parents an
+   earlier run made for those environments. The maintainer commits the file.
 
 A token created with an API token can't hold `Account API Tokens Write`, so
 this authenticates with the account's Global API Key, from CLOUDFLARE_EMAIL and
-CLOUDFLARE_API_KEY. It never prints or writes a token.
+CLOUDFLARE_API_KEY. It never prints a token, or writes one unencrypted.
 
 The account defaults to the one the Cloudflare lease names in ./fnox.toml, the
 app's only copy of it (fnox can't read a lease's account from anywhere else).
@@ -28,6 +31,7 @@ import argparse
 import json
 import os
 import subprocess
+import tempfile
 import tomllib
 import urllib.error
 import urllib.request
@@ -134,19 +138,33 @@ def parent_policies(account: str, tags: list[str], groups: dict[str, str], role:
     ]
 
 
-def replace_parent(account: str, environment: str, policies: list) -> None:
-    """Mint a parent for `environment`, store it there, then delete the ones it replaces."""
+def store(config: Path, profile: str, value: str) -> None:
+    """Encrypt `value` into `config`'s `profile` as SECRET, through fnox's
+    standard input, so it is in no command line.
+
+    With an empty global config directory, so only `config` counts.
+    """
+    with tempfile.TemporaryDirectory() as empty:
+        subprocess.run(
+            ["fnox", "-c", str(config), "-P", profile, "set", SECRET, "--provider", "age"],
+            input=value,
+            text=True,
+            check=True,
+            stdout=subprocess.DEVNULL,
+            env={**os.environ, "FNOX_CONFIG_DIR": empty},
+        )
+
+
+def replace_parent(
+    account: str, environment: str, policies: list, config: Path, profile: str
+) -> None:
+    """Mint a parent for GitHub environment `environment`, encrypt it into
+    `config`'s `profile`, then delete the ones it replaces."""
     name = f"{TOKEN_PREFIX}{environment}"
     tokens = f"/accounts/{account}/tokens"
     earlier = [t["id"] for t in cloudflare("GET", tokens) if t["name"] == name]
     token = cloudflare("POST", tokens, {"name": name, "policies": policies})
-    subprocess.run(
-        ["gh", "secret", "set", SECRET, "--env", environment],
-        input=token["value"],
-        text=True,
-        check=True,
-        stdout=subprocess.DEVNULL,
-    )
+    store(config, profile, token["value"])
     for id_ in earlier:
         cloudflare("DELETE", f"{tokens}/{id_}")
 
@@ -159,6 +177,7 @@ def main(argv: list[str] | None = None) -> None:
     try:
         deploy = os.environ["DEPLOY_GITHUB_ENVIRONMENT"]
         preview = os.environ["DEPLOY_PREVIEW_GITHUB_ENVIRONMENT"]
+        config = Path(os.environ["DEPLOY_FNOX_CONFIG"])
     except KeyError as missing:
         raise SystemExit(f"{missing} is not set") from None
     account = args.account_id or lease_account_id(Path("fnox.toml"))
@@ -166,8 +185,10 @@ def main(argv: list[str] | None = None) -> None:
     tags = list(ensure_workers(account, args.workers).values())
     permission_groups = cloudflare("GET", f"/accounts/{account}/tokens/permission_groups")
     groups = group_ids(permission_groups, [TOKENS_WRITE, DEPLOY_ROLE, PREVIEW_ROLE])
-    replace_parent(account, deploy, parent_policies(account, tags, groups, DEPLOY_ROLE))
-    replace_parent(account, preview, parent_policies(account, tags, groups, PREVIEW_ROLE))
+    deploy_policies = parent_policies(account, tags, groups, DEPLOY_ROLE)
+    replace_parent(account, deploy, deploy_policies, config, "deploy")
+    preview_policies = parent_policies(account, tags, groups, PREVIEW_ROLE)
+    replace_parent(account, preview, preview_policies, config, "preview")
 
 
 if __name__ == "__main__":
