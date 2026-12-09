@@ -61,6 +61,8 @@ ORDER_FILE = ENVIRONMENTS / "environments.toml"
 SECRETS_FILE = "fnox.toml"
 # The secrets file's profiles: one per GitHub environment of a Deployment.
 PROFILES = ("deploy", "preview")
+# The table of a profile in a secrets file that holds its encrypted values.
+SECRETS_TABLE = "secrets"
 MAIN = "main"
 # Who commits a pin when git has no identity configured, as in CI.
 BOT = {
@@ -888,12 +890,13 @@ def render_fnox_config(profiles: Mapping[str, Any]) -> str:
                 f"[profiles.{name}.providers.{toml_key(provider)}]\n"
                 f'type = "age"\nrecipients = [{recipients}]\n'
             )
-        if secrets := profiles[name].get("secrets"):
+        # Only ciphertext: each value is age-encrypted to the recipient.
+        if encrypted := profiles[name].get(SECRETS_TABLE):
             lines = [
-                f"{toml_key(secret)} = {{ "
+                f"{toml_key(variable)} = {{ "
                 + ", ".join(f"{key} = {json.dumps(value)}" for key, value in fields.items())
                 + " }"
-                for secret, fields in secrets.items()
+                for variable, fields in encrypted.items()
             ]
             parts.append(f"[profiles.{name}.secrets]\n" + "\n".join(lines) + "\n")
     return "\n".join(parts)
