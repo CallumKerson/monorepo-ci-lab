@@ -1580,6 +1580,42 @@ def test_open_keeps_the_rest_of_deployment_toml(
     )
 
 
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ('version="1.1.0"\n', 'version = "1.2.0"\n'),
+        ("version = '1.1.0'\n", 'version = "1.2.0"\n'),
+        ('version = "1.1.0"  # the pin\n', 'version = "1.2.0"  # the pin\n'),
+        # Only the top-level key, never one in a table.
+        (
+            'auto_merge = true\n\n[notes]\nversion = "9"\n',
+            'version = "1.2.0"\nauto_merge = true\n\n[notes]\nversion = "9"\n',
+        ),
+        # Under the opening comment when a blank line, a table or the end
+        # follows it, so it stays a comment about the file...
+        ("# A.\n\nauto_merge = true\n", '# A.\nversion = "1.2.0"\n\nauto_merge = true\n'),
+        ("# A.\n[notes]\nx = 1\n", '# A.\nversion = "1.2.0"\n[notes]\nx = 1\n'),
+        ("# A.\n# B.\n", '# A.\n# B.\nversion = "1.2.0"\n'),
+        ("# A.", '# A.\nversion = "1.2.0"\n'),
+        # ...else at the top, leaving a comment on the key after it.
+        ("# Reviewed.\nauto_merge = true\n", 'version = "1.2.0"\n# Reviewed.\nauto_merge = true\n'),
+        ("", 'version = "1.2.0"\n'),
+    ],
+)
+def test_a_pin_writes_only_the_top_level_version(before: str, after: str) -> None:
+    assert deploy.with_version(Path("deployment.toml"), before, "1.2.0") == after
+
+
+def test_a_pin_it_can_t_write_safely_exits() -> None:
+    with pytest.raises(SystemExit) as exit:
+        deploy.with_version(Path("deployment.toml"), 'version = """1.1.0"""\n', "1.2.0")
+
+    assert exit.value.code == (
+        "deployment.toml: couldn't pin 1.2.0 safely: make its top-level version"
+        ' a line of its own, version = "<version>"'
+    )
+
+
 def test_open_lists_the_notes_of_skipped_versions_newest_first(
     github: FakeGitHub, output: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1766,6 +1802,35 @@ def test_open_pins_an_unpinned_deployment(
     notes = [line for line in body.splitlines() if line.startswith("- ")]
     assert notes == ["- Two", "- One", "- Zero"]
     assert github.mutations() == []
+
+
+def test_a_first_pin_s_notes_stop_well_under_github_s_limit(
+    github: FakeGitHub, output: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write(
+        "apps/shop/CHANGELOG.md",
+        "# Changelog\n\n"
+        + "".join(
+            f"## shop [v1.{n}.0](https://github.com/owner/lab/releases/tag/shop-v1.{n}.0)"
+            f" (2026-12-02)\n\n### Features\n\n- {n}: {'x' * 1000}\n\n"
+            for n in range(200, -1, -1)
+        ),
+    )
+    unpin("staging", "shop")
+    commit_all("chore(release): shop v1.200.0")
+    git("push", "-q", "origin", "main")
+
+    cli(monkeypatch, "open", "shop", "1.200.0")
+
+    body = opened(github)["body"]
+    assert isinstance(body, str)
+    # GitHub refuses a body over 65,536 characters: the newest notes, then a link.
+    assert 45_000 < len(body) < 51_000
+    assert body.startswith("## shop [v1.200.0]")
+    assert body.endswith(
+        "Older releases are in [shop's changelog]"
+        "(https://github.com/owner/lab/blob/shop-v1.200.0/apps/shop/CHANGELOG.md).\n"
+    )
 
 
 def test_promote_pins_an_unpinned_next_environment(

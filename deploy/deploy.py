@@ -84,6 +84,9 @@ PROFILES = ("deploy", "preview")
 # The table of a profile in a secrets file that holds its encrypted values.
 SECRETS_TABLE = "secrets"
 MAIN = "main"
+# A Deploy pull request's release notes stop at about this many characters,
+# well under the 65,536 GitHub allows in a pull request's body.
+NOTES_LIMIT = 50_000
 # Who commits a pin when git has no identity configured, as in CI.
 BOT = {
     "GIT_AUTHOR_NAME": "github-actions[bot]",
@@ -574,13 +577,27 @@ def fetch_main() -> str:
 
 def notes(app: str, root: str, pin: str | None, version: str, ref: str) -> str:
     """The changelog sections of every release after `pin`, up to `version`,
-    newest first, from the app's changelog at `ref`."""
-    parts = []
+    newest first, from the app's changelog at `ref`.
+
+    At most about NOTES_LIMIT characters, as for a first pin, which lists
+    every release: then the newest, and a link to the changelog at
+    `version`'s tag for the rest.
+    """
+    parts: list[str] = []
     for heading, body in release.changelog_sections(read(Path(root) / "CHANGELOG.md", ref) or ""):
         if pin is not None and release.heads_release(heading, app, pin):
             break
-        if parts or release.heads_release(heading, app, version):
-            parts.append(f"## {heading}\n\n{body.strip()}\n")
+        if not parts and not release.heads_release(heading, app, version):
+            continue
+        part = f"## {heading}\n\n{body.strip()}\n"
+        if parts and sum(len(p) + 1 for p in parts) + len(part) > NOTES_LIMIT:
+            url = (
+                f"https://github.com/{release.repository()}/blob/"
+                f"{release.tag(app, version)}/{root}/CHANGELOG.md"
+            )
+            parts.append(f"Older releases are in [{app}'s changelog]({url}).\n")
+            break
+        parts.append(part)
     if not parts:
         sys.exit(f"{app}'s changelog has no section for {version} after {pin}")
     return "\n".join(parts)
@@ -595,17 +612,52 @@ def identity() -> dict[str, str]:
         return BOT
 
 
-def pin_commit(deployment: Deployment, version: str, base: str, message: str) -> str:
-    """A commit on `base` that changes only the Deployment's `version` line.
+def with_version(path: Path, text: str, version: str) -> str:
+    """deployment.toml's `text` with its top-level `version` set to `version`,
+    changing nothing else; exits when that isn't what it gets.
 
-    An unpinned Deployment gets the line under its file's opening comment,
-    so it stays a top-level key before any table.
+    It replaces a `version` line before the first table, keeping a comment
+    after it. An unpinned Deployment gets the line under its file's opening
+    comment when a blank line, a table or the end of the file follows that,
+    so the comment stays about the file; otherwise at the very top, so a
+    comment on the first key stays with it.
     """
-    path = deployment.path / "deployment.toml"
     line = f'version = "{version}"'
-    text, found = re.subn(r'^version = ".*"$', line, read(path, base) or "", count=1, flags=re.M)
-    if not found:
-        text = re.sub(r"\A((?:#.*\n)*)", lambda m: f"{m[1]}{line}\n", text, count=1)
+    table = re.search(r"^[ \t]*\[", text, flags=re.M)
+    end = len(text) if table is None else table.start()
+    top, found = re.subn(
+        r"""^[ \t]*version[ \t]*=[ \t]*(?:"[^"\n]*"|'[^'\n]*')([ \t]*#.*)?$""",
+        lambda m: line + (m[1] or ""),
+        text[:end],
+        count=1,
+        flags=re.M,
+    )
+    if found:
+        text = top + text[end:]
+    else:
+        comment = re.match(r"(?:[ \t]*#[^\n]*(?:\n|\Z))*", text)
+        block = comment[0] if comment else ""
+        if block and re.match(r"[ \t]*(?:\n|\[|\Z)", text[len(block) :]):
+            text = block + ("" if block.endswith("\n") else "\n") + f"{line}\n" + text[len(block) :]
+        else:
+            text = f"{line}\n{text}"
+    try:
+        written = tomllib.loads(text).get("version")
+    except tomllib.TOMLDecodeError:
+        written = None
+    if written != version:
+        sys.exit(
+            f"{path}: couldn't pin {version} safely: make its top-level version"
+            ' a line of its own, version = "<version>"'
+        )
+    return text
+
+
+def pin_commit(deployment: Deployment, version: str, base: str, message: str) -> str:
+    """A commit on `base` that changes only the Deployment's top-level
+    `version` (see `with_version`)."""
+    path = deployment.path / "deployment.toml"
+    text = with_version(path, read(path, base) or "", version)
     with tempfile.TemporaryDirectory() as tmp:
         # A throwaway index, so the working tree and its index stay as they are.
         env = {"GIT_INDEX_FILE": str(Path(tmp) / "index"), **identity()}
