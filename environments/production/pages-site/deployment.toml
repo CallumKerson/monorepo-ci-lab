@@ -1,5 +1,5 @@
 # Written by the deploy tooling: the pages-site release this environment runs.
-version = "0.1.0"
+version = "0.2.0"
 
 # The site's only environment, so nothing tests a release before it: merge
 # its Deploy pull requests once their preview builds the site.
