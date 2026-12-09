@@ -334,9 +334,9 @@ done
 # A wheel and a source distribution of this project alone.
 run = "rm -rf dist && uv build --out-dir dist"
 
-# A static site for GitHub Pages: the release workflow deploys an app's dist/
-# when it releases an app with a `pages` task. GitHub Pages serves one site
-# per repository, so only one app has one.
+# A static site for GitHub Pages: the deploy workflow deploys what an app's
+# `pages` task leaves in dist/ when a Deploy pull request pins a release of
+# it. GitHub Pages serves one site per repository, so only one app has one.
 [task_templates."ts:pages"]
 run = "rm -rf dist && vite build"
 

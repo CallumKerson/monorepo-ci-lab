@@ -241,9 +241,11 @@ merging its pull request, whenever suits it: the others wait.
   - Anything else, such as a Python wheel, gets a `build` task
     (`extends = "py:build"`), built once on Linux.
 - `apps/pages-site` is the repository's GitHub Pages site. Its `pages` task
-  (`extends = "ts:pages"`) builds it into `dist/`, and when the release
-  workflow publishes a `pages-site` release, its `pages` job builds the site
-  at the release's tag and deploys it to the `github-pages` environment.
+  (`extends = "ts:pages"`) builds it into `dist/`. It deploys like any other
+  app, to `production` only: when the release workflow publishes a
+  `pages-site` release, it opens a Deploy pull request that auto-merges once
+  its preview builds the site, and the deploy workflow then builds it at the
+  release's tag and deploys it from the `pages-site-production` environment.
   Merge the site's release pull request to publish a change to it.
 - `mise run //release:plan` lists the apps with changes to release.
 - The workflow acts as a GitHub App, so release pull requests start CI and

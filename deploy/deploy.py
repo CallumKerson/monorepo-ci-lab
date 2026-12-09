@@ -374,15 +374,12 @@ def problems(apps: Mapping[str, str], tasks: set[str]) -> list[str]:
             lines.append(
                 f"{where}{d.app} {d.version} has no release tag ({release.tag(d.app, d.version)})"
             )
-    # Pages apps don't need a Deployment yet: the release workflow still
-    # deploys them directly until #238 moves them onto the deploy flow.
     deployed = {d.app for d in found}
+    needs = {"pulumi": "`preview` and `deploy` tasks", "pages": "a `pages` task"}
     for app, root in apps.items():
-        if kind(root, tasks) == "pulumi" and app not in deployed:
-            lines.append(
-                f"{root}: {app} has `preview` and `deploy` tasks but no Deployment"
-                f" in {ENVIRONMENTS}/"
-            )
+        how = kind(root, tasks)
+        if how is not None and app not in deployed:
+            lines.append(f"{root}: {app} has {needs[how]} but no Deployment in {ENVIRONMENTS}/")
     return lines
 
 
