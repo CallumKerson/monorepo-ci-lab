@@ -6,7 +6,15 @@ monorepo_root = true
 # Every directory that has its own .config/mise.toml. Globs are one level deep.
 # An app group's components are one level further down. `[!.]*`, not `*`:
 # `*` also matches the group's own .config directory and makes it a project.
-config_roots = ["libs/*", "apps/*", "apps/shop/[!.]*", "scripts", "release"]
+config_roots = [
+  "libs/*",
+  "apps/*",
+  "apps/shop/[!.]*",
+  "scripts",
+  "release",
+  "deploy",
+  "environments",
+]
 
 # Files no task reads, so changing one selects no tier-2 jobs. Without this, a
 # file in no project selects every project. A README inside a project belongs
@@ -72,6 +80,18 @@ root = "scripts"
 # Release tooling (release/release.py).
 [monorepo.projects."custom:release"]
 root = "release"
+
+# Deploy tooling (deploy/deploy.py), which imports release.py.
+[monorepo.projects."custom:deploy"]
+root = "deploy"
+depends_add = ["custom:release"]
+
+# Every Deployment, checked by the deploy tooling. No edge to any app: a
+# Deployment changes when its pinned version does, not when the app's code
+# does.
+[monorepo.projects."custom:environments"]
+root = "environments"
+depends_add = ["custom:deploy"]
 
 # Language toolchains live in toolsets/, included by each project, so
 # `mise run` installs a language only for runs that touch it: a task's tools

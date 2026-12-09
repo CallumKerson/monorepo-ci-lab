@@ -1,0 +1,2 @@
+# The shop's Pulumi stack config for staging. The program reads no keys yet.
+config: {}

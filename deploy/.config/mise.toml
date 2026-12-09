@@ -1,0 +1,18 @@
+include = ["../../toolsets/python.toml"]
+
+# The deploy tooling (deploy.py): Deploy pull requests and the checks on
+# environments/. It imports release.py for app discovery and task lookup.
+
+[env]
+PYTHONPATH = "{{ config_root }}:{{ config_root }}/../release"
+
+[tasks.check]
+description = "Fail, naming each problem, if environments/ isn't valid"
+run = "uv run --no-project deploy.py check"
+
+[tasks.test]
+description = "Tests for deploy.py, against throwaway repositories"
+run = "uv run --no-project --with pytest==9.2.0 pytest -q --junit-xml=reports/pytest.junit.xml tests"
+sources = ["*.py", "tests/**/*.py", "../release/release.py", ".config/mise.toml", "../toolsets/python.toml"]
+outputs = ["reports/pytest.junit.xml"]
+cache = { enabled = true }

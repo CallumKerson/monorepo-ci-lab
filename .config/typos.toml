@@ -1,2 +1,10 @@
 [files]
-extend-exclude = ["pnpm-lock.yaml", "uv.lock", "Cargo.lock", "go.work.sum"]
+# Deployments' secrets files hold age recipients and ciphertexts, which are
+# random text.
+extend-exclude = [
+  "pnpm-lock.yaml",
+  "uv.lock",
+  "Cargo.lock",
+  "go.work.sum",
+  "environments/*/*/fnox.toml",
+]
