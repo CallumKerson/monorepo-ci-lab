@@ -4,7 +4,8 @@ Date: 2026-11-23
 
 ## Status
 
-Accepted.
+Accepted. `infra/pulumi-py`, which it describes, was removed in
+[#230](https://github.com/CallumKerson/monorepo-ci-lab/issues/230).
 
 ## Context
 

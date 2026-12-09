@@ -104,7 +104,7 @@ TS_ALL = frozenset(
     f"node:@mono/{p}"
     for p in ("ts-core", "ts-ui-kit", "web-ui", "ts-lambda", "ts-cli", "pages-site")
 )
-PY_DIRS = ("libs/py-common", "apps/py-cli", "apps/py-lambda", "apps/py-agent", "infra/pulumi-py")
+PY_DIRS = ("libs/py-common", "apps/py-cli", "apps/py-lambda", "apps/py-agent")
 PY_ALL = frozenset(f"uv:{d.rsplit('/', 1)[1]}" for d in PY_DIRS)
 
 SCENARIOS = (
@@ -118,7 +118,7 @@ SCENARIOS = (
     Scenario(
         "2",
         "py-common public function",
-        frozenset({"uv:py-common", "uv:py-cli", "uv:py-lambda", "uv:pulumi-py"}),
+        frozenset({"uv:py-common", "uv:py-cli", "uv:py-lambda"}),
         harmless=(
             append(
                 PY_COMMON,
@@ -143,7 +143,7 @@ SCENARIOS = (
     Scenario(
         "3",
         "ts-core export",
-        TS_ALL | SHOP_TS | {"uv:pulumi-py"},  # through ts-lambda
+        TS_ALL | SHOP_TS,
         harmless=(
             append(
                 TS_CORE,
@@ -182,16 +182,9 @@ SCENARIOS = (
     ),
     Scenario(
         "5",
-        "ts-lambda handler (undeclared edge to pulumi-py)",
-        frozenset({"node:@mono/ts-lambda", "uv:pulumi-py"}),
+        "ts-lambda handler (an app nothing depends on)",
+        frozenset({"node:@mono/ts-lambda"}),
         harmless=(append(TS_LAMBDA, '\nexport const RUNTIME = "nodejs24.x";\n'),),
-        # Renamed handler: ts-lambda's own tests follow, pulumi-py's do not.
-        breaking=(
-            replace(TS_LAMBDA, "export async function handler(", "export async function handle("),
-            replace("apps/ts-lambda/src/index.test.ts", "{ handler }", "{ handle }"),
-            replace("apps/ts-lambda/src/index.test.ts", "await handler(", "await handle("),
-            replace("apps/ts-lambda/src/index.test.ts", "(await handler(", "(await handle("),
-        ),
     ),
     Scenario(
         "6",
@@ -289,7 +282,7 @@ SCENARIOS = (
         "11",
         "ts-cli dependency bump (package.json and pnpm-lock.yaml), as Renovate makes it",
         frozenset({"node:@mono/ts-cli"}),
-        acceptable=TS_ALL | SHOP_TS | {"uv:pulumi-py"},
+        acceptable=TS_ALL | SHOP_TS,
         # Dependencies are pinned exactly, so the base pins the previous kleur.
         setup=(cmd("apps/ts-cli", "pnpm", "add", "kleur@4.1.4", "--filter", "@mono/ts-cli"),),
         harmless=(restore("apps/ts-cli/package.json"), restore("pnpm-lock.yaml")),
@@ -305,7 +298,7 @@ SCENARIOS = (
     Scenario(
         "12b",
         "uv.lock change (jmespath, through py-lambda's powertools)",
-        frozenset({"uv:py-lambda", "uv:pulumi-py"}),
+        frozenset({"uv:py-lambda"}),
         setup=(cmd("apps/py-lambda", "uv", "lock", "--upgrade-package", "jmespath==1.0.1"),),
         harmless=(restore("uv.lock"),),
     ),
@@ -422,7 +415,7 @@ SCENARIOS = (
     Scenario(
         "24",
         "root tsconfig.base.json (a project ts-core depends on)",
-        TS_ALL | SHOP_TS | {"custom:root-tsconfig", "uv:pulumi-py"},
+        TS_ALL | SHOP_TS | {"custom:root-tsconfig"},
         harmless=(
             replace(
                 "tsconfig.base.json",

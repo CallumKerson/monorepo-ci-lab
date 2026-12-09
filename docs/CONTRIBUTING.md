@@ -38,20 +38,22 @@ Nothing else is needed for these.
 ### Dependencies you must declare
 
 - **Across languages, or through files**: when a project reads, packages or
-  tests another project's files (as `infra/pulumi-py` does with the Lambda
-  handlers in `apps/ts-lambda` and `apps/py-lambda`), add an edge in the root
+  tests another project's files (as the shop client's tests do with the API's
+  contract, `apps/shop/api/routes.json`), add an edge in the root
   `.config/mise.toml`:
 
   ```toml
-  [monorepo.projects."uv:pulumi-py"]
-  depends_add = ["node:@mono/ts-lambda", "uv:py-lambda"]
+  [monorepo.projects."node:@mono/shop-client"]
+  depends_add = ["cargo:shop-api"]
   ```
 
   The project IDs come from `mise tasks graph`. A changed file in a project
   now selects every project that depends on it, and the dependent's
   `typecheck` task runs the upstream project's `typecheck` first (`^typecheck`),
   which also puts the upstream project's sources into the dependent's cache
-  key.
+  key. When the upstream project has no `typecheck` task, list the files the
+  dependent reads in its `sources` too, as the shop client does with
+  `../api/routes.json` in `apps/shop/client/.config/mise.toml`.
 
 ### Check your edge
 
@@ -67,7 +69,7 @@ Nothing else is needed for these.
 
 ### New projects
 
-- Put the project under `libs/`, `apps/` or `infra/`, with a
+- Put the project under `libs/` or `apps/`, with a
   `.config/mise.toml` whose tasks extend the shared templates in the root
   `.config/mise.toml` (for example `extends = "py:test"`). The config root
   globs pick it up; for a new top-level directory, add one to `config_roots`.
@@ -223,10 +225,7 @@ merging its pull request, whenever suits it: the others wait.
 - A new directory in `apps/` is released as soon as it has releasable
   commits; there is no list to add it to, and no opt-out. An app group is one
   app, released as a whole, and its components aren't released on their own.
-  Nothing outside `apps/` is released: `infra/pulumi-py` stopped at
-  `pulumi-py-v0.2.0` until
-  [#217](https://github.com/CallumKerson/monorepo-ci-lab/issues/217) decides
-  how `infra/` is released.
+  Nothing outside `apps/` is released.
 - To attach build artefacts to an app's releases, give it a task that writes
   them to its `dist/` directory, which is gitignored. When the release
   workflow publishes a release, its `assets` job checks out the release's

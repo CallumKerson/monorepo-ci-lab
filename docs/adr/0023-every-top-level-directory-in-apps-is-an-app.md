@@ -5,6 +5,8 @@ Date: 2026-12-08
 ## Status
 
 Accepted. Supersedes [ADR 15](0015-list-released-apps-in-packages-toml.md).
+`infra/pulumi-py`, which it describes, was removed in
+[#230](https://github.com/CallumKerson/monorepo-ci-lab/issues/230).
 
 ## Context
 

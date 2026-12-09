@@ -25,7 +25,7 @@ JSON): `codeql`, {"include": [{"language", "build-mode"}]}, and `codeql_any`;
 {"include": [{"project", "task", "ecosystems"}]}. `project` is the project's
 directory and names the job; `ecosystems` lists, joined by "-", the ecosystem
 of every project whose tasks the job runs, so the job restores those caches
-(pulumi-py's includes node, for ts-lambda's type check). Tools are not
+(an app group's includes each of its components' ecosystems). Tools are not
 planned: `mise run` installs what each project needs (see toolsets/).
 
 Usage: mise run //scripts:plan -- [--base REV [--head REV]]

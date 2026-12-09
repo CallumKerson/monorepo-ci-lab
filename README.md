@@ -9,7 +9,6 @@ not changed.
 - `apps/`: apps, including `apps/shop`, one app made of a Rust API and two
   TypeScript projects, and `apps/pages-site`, the
   [GitHub Pages site](https://callumkerson.github.io/monorepo-ci-lab/).
-- `infra/`: the Pulumi program that packages the Lambda apps.
 - `toolsets/`: each language's tool versions.
 
 Start with [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) for how to run the

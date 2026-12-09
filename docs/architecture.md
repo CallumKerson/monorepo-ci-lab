@@ -1,14 +1,11 @@
 # Architecture
 
-Shared libraries live in `libs/`, deployable apps in `apps/`, and the Pulumi
-program that packages the Lambda apps in `infra/`.
+Shared libraries live in `libs/` and deployable apps in `apps/`.
 
 Every top-level directory in `apps/` is an app, named after its directory,
 and gets its own release pull request
 ([ADR 23](adr/0023-every-top-level-directory-in-apps-is-an-app.md)). An app
-group is one app. `libs/` is released only as part of the apps that use it,
-and `infra/` isn't released for now
-([#217](https://github.com/CallumKerson/monorepo-ci-lab/issues/217)).
+group is one app. `libs/` is released only as part of the apps that use it.
 
 Apps share code only through `libs/`: no project's workspace manifest may
 depend on an app, except a part of its own app group. hk's

@@ -4,8 +4,7 @@
 #
 # It reads the workspace manifests' dependencies from mise's project graph, so
 # it covers pnpm, uv, Cargo and Go at once and needs no toolchain. Edges
-# declared in mise config, such as infra's on the apps it deploys, have no
-# manifest source, so it does not check them.
+# declared in mise config have no manifest source, so it does not check them.
 #
 # Usage: project-boundaries.sh (from the repository root; hk's
 # project_boundaries step)
