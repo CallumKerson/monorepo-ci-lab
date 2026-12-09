@@ -284,21 +284,22 @@ jobs:
       matrix: ${{ fromJSON(needs.plan.outputs.codeql) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # Go has no `none` build mode: autobuild compiles the go.work modules
-      # with the toolset's Go, put on PATH from mise.
-      - if: matrix.language == 'go'
+      # A build mode that compiles the code (Go's autobuild, as Go has no
+      # `none`) needs its toolchain: the plan names it, and the script puts
+      # the version its toolset pins on PATH. Other languages skip both.
+      - if: matrix.toolchain
         uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
         with:
           version: ${{ env.MISE_VERSION }}
           monorepo: false
-          cache_key_prefix: mise-v6-codeql-go
+          cache_key_prefix: mise-v6-codeql-${{ matrix.toolchain }}
           cache_save: ${{ env.SAVE_CACHE }}
           cache_save_post: true
-      - if: matrix.language == 'go'
-        name: Put the toolset's Go on PATH
-        run: |
-          mise -C apps/go-cli install go
-          echo "$(mise -C apps/go-cli where go)/bin" >> "$GITHUB_PATH"
+      - if: matrix.toolchain
+        name: Put the toolset's toolchain on PATH
+        env:
+          TOOLCHAIN: ${{ matrix.toolchain }}
+        run: .github/scripts/toolchain-path.sh "$TOOLCHAIN"
       - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           languages: ${{ matrix.language }}

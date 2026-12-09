@@ -78,8 +78,6 @@ some projects need.
   - Declared edges in the root `.config/mise.toml` name projects, because
     mise has no per-project way to add them
     ([ADR 4](0004-declare-edges-mise-cannot-infer.md)).
-- Known breaches to fix: the CodeQL job in `ci.yaml` finds Go through
-  `apps/go-cli` instead of the Go toolset.
 
 ## Links
 

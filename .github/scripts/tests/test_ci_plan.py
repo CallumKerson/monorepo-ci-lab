@@ -162,10 +162,10 @@ def test_codeql_scans_actions_with_the_changed_code() -> None:
     assert languages([".github/workflows/ci.yaml", "apps/go-cli/main.go"]) == ["actions", "go"]
 
 
-def test_codeql_entries_carry_their_build_mode() -> None:
+def test_codeql_entries_carry_their_build_mode_and_any_toolchain_it_needs() -> None:
     include = ci_plan.codeql_languages([project("x")], ["x/main.go"], lambda root: {"go", "python"})
     assert include["include"] == [
-        {"language": "go", "build-mode": "autobuild"},
+        {"language": "go", "build-mode": "autobuild", "toolchain": "go"},
         {"language": "python", "build-mode": "none"},
     ]
 
