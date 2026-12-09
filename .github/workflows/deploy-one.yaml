@@ -20,7 +20,7 @@
 #   from the `release` environment, which holds its key: a pull request
 #   opened with GITHUB_TOKEN starts no workflows, so it would never preview
 #   or merge. A job of its own, so the key never reaches the app's tasks,
-#   which get every secret of the job's environment.
+#   which get their Deployment's `deploy` secrets.
 # - report: when either fails, open an issue naming the stage that failed
 #   (deploy, smoke or promote), the Deployment, version and run, or comment
 #   on the open one. A job of its own, so the jobs that run the app's tasks
@@ -102,11 +102,14 @@ jobs:
         env:
           APP: ${{ inputs.app }}
           ENVIRONMENT: ${{ inputs.environment }}
-          # The environment's secrets, for deploy.py run to hand the task.
-          # jactionlint ignore=overprovisioned-secrets
-          DEPLOY_SECRETS: ${{ toJSON(secrets) }}
+          # The environment's one secret: deploy.py run decrypts the
+          # Deployment's secrets file with it for the task. Empty where the
+          # environment has none, as an app without secrets needs none.
+          FNOX_AGE_KEY: ${{ secrets.FNOX_AGE_KEY }}
           GITHUB_TOKEN: ${{ github.token }} # the job's own: tasks download the release
-        run: mise run -q //deploy:run "$APP" "$ENVIRONMENT" deploy --checkout "$RUNNER_TEMP/release"
+        run: >-
+          mise run -q //deploy:run "$APP" "$ENVIRONMENT" deploy --secrets deploy
+          --checkout "$RUNNER_TEMP/release"
       # GitHub Pages has to be deployed by a workflow step (ADR 24's
       # exception), keyed on the `pages` task's kind, not on an app.
       - name: Build the site
@@ -114,10 +117,13 @@ jobs:
         env:
           APP: ${{ inputs.app }}
           ENVIRONMENT: ${{ inputs.environment }}
-          # The environment's secrets, for deploy.py run to hand the task.
-          # jactionlint ignore=overprovisioned-secrets
-          DEPLOY_SECRETS: ${{ toJSON(secrets) }}
-        run: mise run -q //deploy:run "$APP" "$ENVIRONMENT" pages --checkout "$RUNNER_TEMP/release"
+          # The environment's one secret: deploy.py run decrypts the
+          # Deployment's secrets file with it for the task. Empty where the
+          # environment has none, as an app without secrets needs none.
+          FNOX_AGE_KEY: ${{ secrets.FNOX_AGE_KEY }}
+        run: >-
+          mise run -q //deploy:run "$APP" "$ENVIRONMENT" pages --secrets deploy
+          --checkout "$RUNNER_TEMP/release"
       - if: inputs.kind == 'pages'
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
@@ -130,13 +136,14 @@ jobs:
         env:
           APP: ${{ inputs.app }}
           ENVIRONMENT: ${{ inputs.environment }}
-          # The environment's secrets, for deploy.py run to hand the task.
-          # jactionlint ignore=overprovisioned-secrets
-          DEPLOY_SECRETS: ${{ toJSON(secrets) }}
+          # The environment's one secret: deploy.py run decrypts the
+          # Deployment's secrets file with it for the task. Empty where the
+          # environment has none, as an app without secrets needs none.
+          FNOX_AGE_KEY: ${{ secrets.FNOX_AGE_KEY }}
           GITHUB_TOKEN: ${{ github.token }}
         run: >-
           mise run -q //deploy:run "$APP" "$ENVIRONMENT" smoke --if-present
-          --checkout "$RUNNER_TEMP/release"
+          --secrets deploy --checkout "$RUNNER_TEMP/release"
 
   promote:
     needs: deploy

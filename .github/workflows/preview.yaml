@@ -20,10 +20,12 @@
 #   that runs the app's task can't write to the pull request.
 #
 # Each task brings its own credentials: the job only picks the GitHub
-# environment, allows an OIDC token, and hands the environment's secrets to
-# the task (DEPLOY_SECRETS). The preview environments have no protection
-# rules, so this runs on any branch of this repository; what a preview can
-# reach is up to what the app's setup stores there.
+# environment, allows an OIDC token, and hands deploy.py run the
+# environment's one secret, FNOX_AGE_KEY, which decrypts the `preview`
+# profile of the Deployment's secrets file for the task. The preview
+# environments have no protection rules, so this runs on any branch of this
+# repository; what a preview can reach is up to what the app's setup stores
+# in that profile.
 name: Preview
 
 on:
@@ -126,12 +128,13 @@ jobs:
           APP: ${{ matrix.app }}
           ENVIRONMENT: ${{ matrix.environment }}
           TASK: ${{ matrix.kind == 'pages' && 'pages' || 'preview' }}
-          # The environment's secrets, for deploy.py run to hand the task.
-          # jactionlint ignore=overprovisioned-secrets
-          DEPLOY_SECRETS: ${{ toJSON(secrets) }}
+          # The environment's one secret: deploy.py run decrypts the
+          # Deployment's secrets file with it for the task. Empty where the
+          # environment has none, as an app without secrets needs none.
+          FNOX_AGE_KEY: ${{ secrets.FNOX_AGE_KEY }}
           GITHUB_TOKEN: ${{ github.token }} # the job's own: tasks download the release
         run: >-
-          mise run -q //deploy:run "$APP" "$ENVIRONMENT" "$TASK"
+          mise run -q //deploy:run "$APP" "$ENVIRONMENT" "$TASK" --secrets preview
           --checkout "$RUNNER_TEMP/release" --log "$RUNNER_TEMP/preview"
       - name: Keep the preview for the comment
         if: ${{ !cancelled() }}

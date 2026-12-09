@@ -308,9 +308,9 @@ jobs:
       id-token: write # the app's tasks may log in with the job's OIDC token
       pull-requests: write # comment the preview
     # secrets: inherit, as a called workflow sees an environment's secrets
-    # only when the caller passes them, and naming them would name the app's
-    # credentials. The repository has no repository-level secrets, so each
-    # preview job gets only its own environment's.
+    # only when the caller passes them. The repository has no
+    # repository-level secrets, so each preview job gets only its own
+    # environment's one secret, FNOX_AGE_KEY.
     # jactionlint ignore=secrets-inherit
     uses: ./.github/workflows/preview.yaml
     secrets: inherit

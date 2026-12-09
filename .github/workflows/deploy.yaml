@@ -20,7 +20,8 @@
 #   job fails, it opens an issue, or comments on the open one.
 #
 # The workflows name no app, platform or credential: each app's tasks bring
-# their own, from the job's GitHub environment's secrets (DEPLOY_SECRETS)
+# their own, from the Deployment's secrets file, which deploy.py run
+# decrypts with the job's GitHub environment's one secret, FNOX_AGE_KEY,
 # and, where they ask for one, the job's OIDC token. Previews, deploys and
 # drift checks of a Deployment share the concurrency group
 # deploy-<app>-<environment>, so they never run at once, and none is
@@ -89,9 +90,9 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.deployments) }}
     # secrets: inherit, as a called workflow sees an environment's secrets
-    # only when the caller passes them, and naming them would name the app's
-    # credentials. The repository has no repository-level secrets, so each
-    # job gets only its own environment's.
+    # only when the caller passes them. The repository has no
+    # repository-level secrets, so each job gets only its own environment's:
+    # FNOX_AGE_KEY, or the release app's key for promote.
     # jactionlint ignore=secrets-inherit
     uses: ./.github/workflows/deploy-one.yaml
     with:

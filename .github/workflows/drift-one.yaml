@@ -73,13 +73,14 @@ jobs:
         env:
           APP: ${{ inputs.app }}
           ENVIRONMENT: ${{ inputs.environment }}
-          # The environment's secrets, for deploy.py run to hand the task.
-          # jactionlint ignore=overprovisioned-secrets
-          DEPLOY_SECRETS: ${{ toJSON(secrets) }}
+          # The environment's one secret: deploy.py run decrypts the
+          # Deployment's secrets file with it for the task. Empty where the
+          # environment has none, as an app without secrets needs none.
+          FNOX_AGE_KEY: ${{ secrets.FNOX_AGE_KEY }}
           GITHUB_TOKEN: ${{ github.token }}
         run: >-
           mise run -q //deploy:run "$APP" "$ENVIRONMENT" drift --if-present
-          --checkout "$RUNNER_TEMP/release"
+          --secrets preview --checkout "$RUNNER_TEMP/release"
 
   report:
     needs: drift
