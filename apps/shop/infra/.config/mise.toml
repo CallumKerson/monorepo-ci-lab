@@ -1,9 +1,6 @@
 include = ["../../../../toolsets/python.toml"]
 
-# The shop's Pulumi program: it deploys the Worker bundles of a shop release
-# to the environment's two Workers, shop-api-<environment> and
-# shop-web-<environment>. It never builds them: the pulumi:* templates
-# download and unpack the release's assets into $DEPLOY_ASSETS.
+# Deploys a release's Worker bundles; it never builds them.
 
 [tasks.typecheck]
 extends = "py:typecheck"
@@ -14,7 +11,6 @@ extends = "py:test"
 sources = ["src/**/*.py", "tests/**/*.py", "pyproject.toml", "fnox.toml", "@group:py"]
 
 # --- Deploying (the task contract in the root .config/mise.toml) -------------
-# The app's own tasks (../.config/mise.toml) run these.
 [tasks.preview]
 extends = "pulumi:preview"
 
@@ -28,22 +24,13 @@ extends = "pulumi:drift"
 extends = "pulumi:setup"
 depends = ["setup-workers"]
 
-# Only the maintainer runs this, locally, through the app's `setup`: they run
-# `mise run //deploy:setup -- <environment> shop` under `fnox exec` or
-# `op run`, with CLOUDFLARE_EMAIL and CLOUDFLARE_API_KEY (the account's Global
-# API Key) set from their own secrets. They can't be in this project's
-# fnox.toml, which CI reads and whose only secret is the parent token. The
-# parents go, encrypted, into the Deployment's secrets file,
-# $DEPLOY_FNOX_CONFIG, which the deploy tooling's setup names.
+# Local only, through `mise run //deploy:setup -- <environment> shop`, with
+# the Global API Key from the maintainer's own secrets, never fnox.toml.
 [tasks.setup-workers]
 description = "Create the environment's Workers and its two parent Cloudflare tokens, encrypted into $DEPLOY_FNOX_CONFIG (needs CLOUDFLARE_EMAIL and CLOUDFLARE_API_KEY)"
 run = 'uv run --frozen --no-sync cloudflare-worker-setup "shop-api-$DEPLOY_ENVIRONMENT" "shop-web-$DEPLOY_ENVIRONMENT"'
 
-# Cloudflare credentials come from fnox (fnox.toml): Pulumi runs with a
-# 30-minute child token leased from the parent in CLOUDFLARE_API_TOKEN, and
-# the leases are revoked afterwards, whatever Pulumi's result. A missing
-# parent fails instead of running without credentials. The templates run
-# Pulumi under $PULUMI_EXEC and then $PULUMI_AFTER.
+# Pulumi runs with a leased 30-minute child token, revoked afterwards.
 [tools]
 fnox = "1.52.0"
 
@@ -53,12 +40,9 @@ PULUMI_AFTER = "fnox lease revoke --all"
 FNOX_NON_INTERACTIVE = "true"
 FNOX_IF_MISSING = "error"
 
-# Installs the whole uv workspace before this project's tasks run. Defined per
-# project (not at the root) so only runs that touch Python install it.
+# Per project, so only Python runs install it.
 [deps.uv]
 auto = true
 dir = "../../.."
-# The provider takes its tools from the root config (its dir), which has no
-# Python, so on a machine with a global one uv would build the venv with it.
-# Pass this project's pinned Python explicitly.
+# The root has no Python, so pass the pinned one, not a global one.
 run = "uv sync --all-packages --frozen --python \"$(mise -C '{{ config_root }}' which python)\""

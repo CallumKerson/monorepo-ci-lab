@@ -9,15 +9,12 @@ extends = "ts:lint"
 [tasks.test]
 extends = "ts:test"
 
-# The site GitHub Pages serves. The deploy workflow runs this at the tag of
-# the release a Deploy pull request pins, and deploys dist/ (see `ts:pages`).
 [tasks.pages]
 extends = "ts:pages"
 
-# Installs the whole pnpm workspace before this project's tasks run. Defined
-# per project (not at the root) so only runs that touch TypeScript install it.
+# Per project, so only TypeScript runs install it.
 [deps.pnpm]
 auto = true
 dir = "../.."
-run = "sh scripts/pnpm-install.sh"  # one install at a time; see the script
+run = "sh scripts/pnpm-install.sh"
 timeout = "5m"

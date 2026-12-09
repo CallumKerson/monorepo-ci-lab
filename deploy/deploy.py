@@ -79,15 +79,13 @@ import release
 ENVIRONMENTS = Path("environments")
 ORDER_FILE = ENVIRONMENTS / "environments.toml"
 SECRETS_FILE = "fnox.toml"
-# The secrets file's profiles: one per GitHub environment of a Deployment.
+# One per GitHub environment of a Deployment.
 PROFILES = ("deploy", "preview")
-# The table of a profile in a secrets file that holds its encrypted values.
 SECRETS_TABLE = "secrets"
 MAIN = "main"
-# A Deploy pull request's release notes stop at about this many characters,
-# well under the 65,536 GitHub allows in a pull request's body.
+# Release notes in a Deploy pull request; GitHub allows 65,536 characters.
 NOTES_LIMIT = 50_000
-# Who commits a pin when git has no identity configured, as in CI.
+# Commits pins when git has no identity, as in CI.
 BOT = {
     "GIT_AUTHOR_NAME": "github-actions[bot]",
     "GIT_AUTHOR_EMAIL": "41898282+github-actions[bot]@users.noreply.github.com",
@@ -190,10 +188,7 @@ def kind(root: str, tasks: set[str]) -> str | None:
     return None
 
 
-# Where mise finds a project's tasks, relative to its root: the [tasks]
-# tables of its config files, and its default task directories, of
-# executable files and TOML task files. Not task_config.includes, which no
-# app here sets.
+# Where mise finds a project's tasks (no app sets task_config.includes).
 MISE_CONFIGS = (
     "mise.toml",
     ".mise.toml",
@@ -204,7 +199,6 @@ MISE_CONFIGS = (
 )
 MISE_CONF_D = ".config/mise/conf.d/"
 TASK_DIRS = ("mise-tasks/", ".mise-tasks/", "mise/tasks/", ".mise/tasks/", ".config/mise/tasks/")
-# git's modes for an executable file and a symbolic link.
 EXECUTABLE_MODES = ("100755", "120000")
 
 
@@ -452,8 +446,7 @@ def problems(apps: Mapping[str, str], tasks: set[str]) -> list[str]:
     try:
         tags = release_tags(found)
     except subprocess.CalledProcessError as error:
-        # Without the origin's tags, a missing one can't be told apart from
-        # one only the origin has, so report this instead of each pin.
+        # Report this, not each pin: without the origin's tags, none can be checked.
         reason = next(iter(error.stderr.strip().splitlines()), "")
         lines.append(f"couldn't read origin's tags: {reason}")
         tags = None
@@ -1031,8 +1024,7 @@ def run_task(
     sys.exit(tee(command, env, where, log, found.values()))
 
 
-# GitHub's limit on a comment's body is 65,536 characters; leave room for
-# the rest of it.
+# GitHub allows 65,536 characters per comment; leave room for the rest.
 MAX_LOG = 60_000
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 
@@ -1132,8 +1124,6 @@ def github_environments(app: str, environment: str) -> tuple[str, str]:
     return f"{app}-{environment}", f"{app}-{environment}-preview"
 
 
-# A GitHub environment's deployment_branch_policy that lets only the branches
-# its branch policies name deploy from it.
 BRANCHES_ONLY = {"protected_branches": False, "custom_branch_policies": True}
 
 
@@ -1144,8 +1134,7 @@ def apply_github_environment(repo: str, name: str, branches: list[str] | None) -
     policy = None if branches is None else BRANCHES_ONLY
     current = release.github(path)
     if current is None or current.get("deployment_branch_policy") != policy:
-        # The PUT sets the environment's whole protection config: anything it
-        # leaves out, such as required reviewers or a wait timer, is reset.
+        # The PUT resets anything it leaves out, such as required reviewers.
         release.github(path, {"deployment_branch_policy": policy}, method="PUT")
         print(f"{name}: {'created' if current is None else 'set its branch policy'}")
     if branches is None:

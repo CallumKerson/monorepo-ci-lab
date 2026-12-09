@@ -315,9 +315,7 @@ SCENARIOS = (
     Scenario(
         "12c",
         "uv.lock change (pygments, through pytest)",
-        # pytest is in the virtual root's dev group, which no workspace
-        # member depends on, so mise cannot attribute the change and selects
-        # every Python project (jdx/mise#16405; before 2026.12.2, none).
+        # The root dev group can't be attributed, so all (jdx/mise#16405).
         PY_ALL,
         setup=(cmd("libs/py-common", "uv", "lock", "--upgrade-package", "pygments==2.18.0"),),
         harmless=(restore("uv.lock"),),
@@ -425,8 +423,7 @@ SCENARIOS = (
     Scenario(
         "32",
         "mise lock file only (a checksum refresh)",
-        # In affected_ignore: the toolsets and configs whose versions it
-        # locks select the projects, so a change to it alone selects none.
+        # In affected_ignore.
         frozenset(),
         harmless=(append(".config/mise.lock", "\n# Refreshed by mise lock.\n"),),
     ),
@@ -445,8 +442,7 @@ SCENARIOS = (
     Scenario(
         "25",
         "dev dependency bump (pytest), as Renovate makes it",
-        # scripts and release pin their own pytest (`uv run --with`), so they
-        # are not selected.
+        # Not scripts or release: they pin their own pytest.
         PY_ALL,
         harmless=(
             replace("pyproject.toml", '"pytest==9.2.0"', '"pytest==9.1.0"'),
@@ -891,8 +887,7 @@ def prepare_origin(work: Path) -> Path:
     if origin.exists():
         shutil.rmtree(origin)
     git(work, "clone", "--quiet", "--no-local", str(REPO), str(origin))
-    # Scenario commits would start git's background maintenance, which writes
-    # commit-graph lock files while a checkout clones the object directory.
+    # Background maintenance races the checkouts' clones.
     git(origin, "config", "maintenance.auto", "false")
     git(origin, "config", "gc.auto", "0")
     # Test the commit this script runs from, whatever branch it is on: the

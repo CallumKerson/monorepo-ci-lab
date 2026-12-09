@@ -1,36 +1,14 @@
-# Deploys apps through environments, GitOps style: environments/ pins each
-# Deployment (an app in an environment) to a release, and a merged Deploy
-# pull request is the deployment. See deploy/deploy.py for the conventions,
-# preview.yaml for the previews CI runs on Deploy pull requests, and the
-# release workflow's `open` job for how a release reaches its first
-# environment.
+# GitOps deploys: environments/ pins each Deployment to a release, and a
+# merged Deploy pull request is the deployment (see deploy/deploy.py).
 #
-# On a push to main that changes a deployment.toml:
-# - plan: the Deployments whose pin the push changed (deploy.py changed).
-# - deploy: per Deployment, deploy-one.yaml deploys the pinned release in
-#   its GitHub environment, <app>-<environment>, runs its smoke check, and
-#   opens the Deploy pull request for the next environment in its Chain; a
-#   failure opens an issue.
+# - On a push that changes a pin: deploy-one.yaml per changed Deployment.
+# - Daily: drift-one.yaml per Deployment whose app has a `drift` task.
 #
-# Daily, or when run by hand:
-# - drift-plan: every Deployment whose app has a `drift` task on main.
-# - drift: per Deployment, drift-one.yaml runs the app's `drift` task at the
-#   pinned release, in its <app>-<environment>-preview environment with no
-#   deployment, passing when that release has no `drift` task yet; when the
-#   job fails, it opens an issue, or comments on the open one.
-#
-# The workflows name no app, platform or credential: each app's tasks bring
-# their own, from the Deployment's secrets file, which deploy.py run
-# decrypts with the job's GitHub environment's one secret, FNOX_AGE_KEY,
-# and, where they ask for one, the job's OIDC token. Previews, deploys and
-# drift checks of a Deployment share the concurrency group
-# deploy-<app>-<environment>, so they never run at once, and none is
-# cancelled for another.
+# The workflows name no app, platform or credential: app tasks bring their
+# own, decrypted with the environment's one secret, FNOX_AGE_KEY.
 name: Deploy
 
-# No workflow-level concurrency: each job that acts on a Deployment has the
-# Deployment's own group (above), so runs that touch different Deployments
-# don't wait for each other, and none is ever replaced.
+# Concurrency is per Deployment, in the called workflows.
 # jactionlint ignore=concurrency-limits
 on:
   push:
@@ -59,8 +37,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # The push's `before` must be in the clone, and a merge queue group
-          # pushes a commit per pull request.
+          # `before` must be in the clone.
           fetch-depth: 0
           persist-credentials: false
       - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
@@ -79,20 +56,16 @@ jobs:
     needs: plan
     if: needs.plan.outputs.deployments != '[]'
     name: ${{ matrix.app }} ${{ matrix.environment }}
-    # What deploy-one.yaml's jobs need between them.
     permissions:
       contents: read
       id-token: write # the app's tasks may log in with it; deploy-pages needs it
       pages: write # deploy-pages, for a Pages app
       issues: write # report a failure
     strategy:
-      fail-fast: false # one Deployment's failure shouldn't hold back the others
+      fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.deployments) }}
-    # secrets: inherit, as a called workflow sees an environment's secrets
-    # only when the caller passes them. The repository has no
-    # repository-level secrets, so each job gets only its own environment's:
-    # FNOX_AGE_KEY, or the release app's key for promote.
+    # Needed for environment secrets; there are no repository secrets.
     # jactionlint ignore=secrets-inherit
     uses: ./.github/workflows/deploy-one.yaml
     with:
@@ -129,7 +102,6 @@ jobs:
     needs: drift-plan
     if: needs.drift-plan.outputs.deployments != '[]'
     name: drift ${{ matrix.app }} ${{ matrix.environment }}
-    # What drift-one.yaml's jobs need between them.
     permissions:
       contents: read
       id-token: write # the app's tasks may log in with the job's OIDC token
@@ -138,7 +110,6 @@ jobs:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.drift-plan.outputs.deployments) }}
-    # secrets: inherit, as for deploy above.
     # jactionlint ignore=secrets-inherit
     uses: ./.github/workflows/drift-one.yaml
     with:

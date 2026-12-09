@@ -1,30 +1,14 @@
-# Recommended PR pipeline. See docs/REPORT.md for the measurements behind it.
+# PR pipeline; docs/REPORT.md has the measurements behind it.
 #
-# - plan: finds the merge base and asks mise which projects a change affects.
-# - lint: file-local checks on the changed files (`mise run lint`,
-#   .config/hk.pkl's "ci" hook); no language toolchains.
-# - test: one job per affected project and dependent, named after its
-#   directory. Each runs the project's `test` task, which depends on its type
-#   checks and lint, and `mise run` installs only that project's tools.
-# - codeql: CodeQL, one job per language whose code changed: the toolchains
-#   of the affected projects with a changed file inside them (see
-#   .github/scripts/ci_plan.py), with GitHub Actions when a workflow or
-#   action changes. A change to root config, a toolset or a lockfile alone
-#   scans nothing. A push to main scans what the push changed; the weekly
-#   refresh and a manual full run scan every language. Replaces CodeQL's
-#   default setup, which scanned every language on every pull request. Not
-#   in ci-ok: findings never fail. The other code scanning audits run in
-#   audit.yaml.
-# - preview: on pull requests, preview.yaml previews each Deployment the
-#   pull request changes, in its own job, and comments the result. One that
-#   changes none runs no preview job.
-# - ci-ok: the single required check, failing closed (see its last step); on
-#   main it also saves the task cache.
+# - plan: which projects the change affects, from the merge base.
+# - lint: hk's file-local checks on changed files.
+# - test: one job per affected project, running its `test` task.
+# - codeql: one job per language whose code changed. Not in ci-ok.
+# - preview: previews each changed Deployment (preview.yaml).
+# - ci-ok: the single required check, failing closed.
 #
-# Pushes to main check everything and are the only runs that save caches,
-# with the weekly refresh: a full run on main that uses every current task
-# cache entry, so the ones nothing uses any more age out (save-task-cache).
-# Pull requests restore caches but never write them.
+# Only pushes to main and the weekly refresh save caches; the refresh keeps
+# live task cache entries from ageing out.
 name: CI
 
 on:
@@ -47,13 +31,11 @@ on:
       task_cache:
         description: mise task cache (off forces every check to run, for build benchmarks)
         type: choice
-        # Quoted: GitHub reads YAML 1.1, where bare on/off are booleans.
+        # Quoted: bare on/off are YAML 1.1 booleans.
         options: ["on", "off"]
         default: "on"
 
-# A pull request's new push cancels its older run, except on a Deploy pull
-# request (branch deploy/...), whose run may be part-way through a Pulumi
-# preview: cancelling that can leave the stack locked. Its runs queue instead.
+# Deploy pull requests queue: cancelling a Pulumi preview can lock the stack.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' && !startsWith(github.head_ref, 'deploy/') }}
@@ -62,32 +44,21 @@ permissions:
   contents: read
 
 env:
-  # Only pushes to main and the weekly refresh write caches; everything else
-  # restores.
   SAVE_CACHE: >-
     ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push'
     || github.event_name == 'schedule' || inputs.refresh == true) }}
   # renovate: datasource=github-releases depName=jdx/mise extractVersion=^v(?<version>.+)$
   MISE_VERSION: "2026.12.3"
-  # Inside the workspace: actions/cache rejects paths containing `..`, and
-  # only warns, so a cache outside it is silently never saved.
+  # In the workspace: actions/cache silently skips paths with `..`.
   MISE_TASK_CACHE_DIR: ${{ github.workspace }}/.cache/mise-tasks
   CLICOLOR_FORCE: "1"
-  # rustup keeps toolchains in ~/.rustup, outside mise's data directory, so
-  # mise-action's tool cache missed them and each Rust job spent about 9 s
-  # installing one. Inside it, they are cached with the other tools.
+  # Inside mise's data dir, so mise-action caches the Rust toolchain.
   MISE_RUSTUP_HOME: ~/.local/share/mise/rustup
-  # Install only what .config/mise.lock records (ADR 30), so a tool change
-  # without a refreshed lock fails here rather than resolving on the fly.
+  # A tool change without a refreshed lock fails (ADR 30).
   MISE_LOCKED: "1"
 
-# Tools: `mise run` installs those of the projects whose tasks it runs
-# (toolsets/, included per project), and the root's linters are lazy. So
-# every mise-action step sets `monorepo: false`, and its own `mise install`
-# covers only the root and installs nothing. That step must still run (not
-# `install: false`): mise-action saves its tool cache only after it, and with
-# `cache_save_post` it saves in the post step, after `mise run` has installed
-# the job's tools.
+# `mise run` installs each job's tools, so mise-action uses `monorepo: false`.
+# Keep its install step: `cache_save_post` saves the tools afterwards.
 
 jobs:
   plan:
@@ -117,8 +88,7 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
           MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
           FORCE_FULL: ${{ inputs.full || false }}
-        # No base (push to main, manual full run, or a failure below): check
-        # everything.
+        # No base: check everything.
         run: |
           base=""
           case "$EVENT" in
@@ -133,13 +103,10 @@ jobs:
           else
             echo "Full run"
           fi
-      # The planner's own tests, here rather than in a project's test task:
-      # it lives in .github/scripts, which belongs to no project.
+      # .github/scripts belongs to no project, so its tests run here.
       - name: Test the planner
         run: mise run //scripts:test-planner
-      # A push's full run still picks CodeQL's languages from the push's own
-      # changes, since the commit before it (the planner falls back to every
-      # language when that isn't in the clone).
+      # On push, CodeQL's languages come from the push's own changes.
       - name: Plan one job per affected project
         id: plan
         env:
@@ -165,17 +132,13 @@ jobs:
           cache_key_prefix: mise-v6-lint
           cache_save: ${{ env.SAVE_CACHE }}
           cache_save_post: true
-      # The linters are lazy, so hk's parallel steps would install them on
-      # first use, and two steps that share a tool (tombi's lint and format)
-      # race on its download and fail its checksum. Install them all first
-      # instead; the mise cache keeps this quick.
+      # Up front: parallel hk steps race installing a shared lazy tool.
       - name: Install the linters
         run: mise install --include-lazy
       - name: File-local checks
         env:
           BASE: ${{ needs.plan.outputs.base }}
         run: mise run lint ${BASE:+--base "$BASE"}
-      # hk's step results (reports/hk.junit.xml) as a summary and a status.
       - name: Report results
         if: ${{ !cancelled() }}
         uses: CallumKerson/test-reports-action@11c69336085ab1b2ac21420a62098f96e268960f # v0.3.0
@@ -219,22 +182,15 @@ jobs:
           mode=read-only
           if [ "$SAVE_CACHE" = "true" ]; then
             mode=read-write
-            # Rust must compile on main even when the task cache could restore
-            # its checks: otherwise target/ stays empty and rust-cache saves
-            # nothing useful, leaving PRs to compile cold.
+            # Compile Rust on main so rust-cache saves a warm target/.
             case "-$ECOSYSTEMS-" in *-cargo-*) mode=write-only ;; esac
           fi
           [ "$TASK_CACHE" = "off" ] && mode=off
-          # The lint-only tools reach every task through the root config, and
-          # every resolved tool is in a task's cache key. No task here runs
-          # them, so disable them: bumping one keeps these results cached.
+          # Keep lint-only tools out of the cache keys.
           MISE_DISABLE_TOOLS=$(mise config get -f .config/mise/conf.d/lint.toml tools \
             | sed -n 's/^\[\(.*\)\]$/\1/p' | tr -d '"' | paste -sd, -)
           export MISE_DISABLE_TOOLS
           mise run --task-cache "$mode" --task-cache-stats "$TASK"
-      # The project's test report (reports/ in its directory, written by its
-      # test task or restored with it from the task cache) as a job summary
-      # and a `Tests (<project>) / <tool>` commit status.
       - name: Report test results
         if: ${{ !cancelled() }}
         uses: CallumKerson/test-reports-action@11c69336085ab1b2ac21420a62098f96e268960f # v0.3.0
@@ -248,10 +204,8 @@ jobs:
           save: ${{ env.SAVE_CACHE }}
 
   release:
-    # In the merge queue only: fail a group whose release pull request missed
-    # a change merged ahead of it, which would ship in the release without
-    # being in its changelog. The queue drops the pull request, and the
-    # release workflow (on `dequeued`) refreshes it. See release/release.py.
+    # Fails a merge group whose release pull request misses a change queued
+    # ahead of it; release.yaml refreshes it on `dequeued`.
     if: github.event_name == 'merge_group'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -270,9 +224,7 @@ jobs:
         run: mise run -q //release:check "$BASE"
 
   codeql:
-    # A language CodeQL skips uploads nothing, so its last analysis stands.
-    # A push to main scans the languages the push changed; the weekly refresh
-    # and a manual full run scan every language.
+    # A skipped language keeps its last analysis.
     needs: plan
     if: needs.plan.outputs.codeql_any == 'true' && github.event_name != 'merge_group'
     name: codeql (${{ matrix.language }})
@@ -287,13 +239,10 @@ jobs:
       matrix: ${{ fromJSON(needs.plan.outputs.codeql) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # A build mode that compiles the code (Go's autobuild, as Go has no
-      # `none`) needs its toolchain: the plan names it, and the script puts
-      # the version its toolset pins on PATH. Other languages skip both.
+      # Only for compiled build modes (Go's autobuild).
       - if: matrix.toolchain
         uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
         env:
-          # A bump to the toolset's pin gets a new cache key.
           TOOLSET_HASH: ${{ hashFiles(format('toolsets/{0}.toml', matrix.toolchain)) }}
         with:
           version: ${{ env.MISE_VERSION }}
@@ -315,25 +264,19 @@ jobs:
           category: /language:${{ matrix.language }}
 
   preview:
-    # A Deploy pull request's preview, which must pass before it merges, by
-    # hand or automatically. Names no app: preview.yaml finds the
-    # Deployments the pull request changes.
     if: github.event_name == 'pull_request'
     permissions:
       contents: read
       id-token: write # the app's tasks may log in with the job's OIDC token
       pull-requests: write # comment the preview
-    # secrets: inherit, as a called workflow sees an environment's secrets
-    # only when the caller passes them. The repository has no
-    # repository-level secrets, so each preview job gets only its own
-    # environment's one secret, FNOX_AGE_KEY.
+    # Needed for environment secrets. There are no repository secrets, so
+    # each job gets only its environment's FNOX_AGE_KEY.
     # jactionlint ignore=secrets-inherit
     uses: ./.github/workflows/preview.yaml
     secrets: inherit
 
   ci-ok:
-    # The one required status check. It always runs, so a skipped test job (a
-    # docs-only change selects no project) still produces a result.
+    # Always runs, so a run with no test jobs still has a result.
     if: always()
     needs: [plan, lint, test, release, preview]
     runs-on: ubuntu-latest
@@ -342,16 +285,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           sparse-checkout: .github/actions
-      # Before the check, so main saves the passing projects' results even if
-      # another project failed.
+      # Before the check, so passing projects' results save even if one failed.
       - name: Save the task cache
         uses: ./.github/actions/save-task-cache
         with:
           save: ${{ env.SAVE_CACHE == 'true' && needs.test.result != 'skipped' }}
-      # Fail closed: plan and lint must pass, and the test jobs may be
-      # skipped only when the plan selected nothing. Before, any job could be
-      # skipped, so a broken `if:` or plan output that skipped every test job
-      # still passed.
+      # Fail closed: tests may skip only when the plan selected nothing.
       - name: Check that every needed job passed
         env:
           PLAN: ${{ needs.plan.result }}
@@ -376,8 +315,6 @@ jobs:
             true/success | false/skipped) ;;
             *) echo "The test jobs ended with '$TEST', but the plan selected projects: '$SELECTED'"; exit 1 ;;
           esac
-          # On a pull request the preview must pass, and its jobs may be
-          # skipped only when it found no changed Deployment.
           case "$EVENT/$PREVIEW/$DEPLOYMENTS/$PREVIEWED" in
             pull_request/success/false/ | pull_request/success/true/true | */skipped//) ;;
             pull_request/*) echo "The preview ended with '$PREVIEW' (previewed: '$PREVIEWED')"; exit 1 ;;

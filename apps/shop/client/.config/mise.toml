@@ -8,10 +8,7 @@ extends = "ts:lint"
 
 [tasks.test]
 extends = "ts:test"
-# The template's sources plus the API's contract, which the tests read. The
-# declared edge to shop-api selects this project when the contract changes,
-# but the API has no `typecheck` task for `^typecheck` to carry its files
-# into this cache key, so it is listed here.
+# Plus the API's contract: no `^typecheck` carries it into the cache key.
 sources = [
   "src/**",
   "*.ts",
@@ -21,9 +18,8 @@ sources = [
   "../api/routes.json",
 ]
 
-# Installs the whole pnpm workspace before this project's tasks run.
 [deps.pnpm]
 auto = true
 dir = "../../.."
-run = "sh scripts/pnpm-install.sh"  # one install at a time; see the script
+run = "sh scripts/pnpm-install.sh"
 timeout = "5m"

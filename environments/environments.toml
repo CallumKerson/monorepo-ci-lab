@@ -1,9 +1,6 @@
-# The environments, in Chain order, and each one's defaults. A Deployment's
-# deployment.toml can override `auto_merge`. `deploy setup` applies
-# `branches`, the only branches that may deploy, to each Deployment's GitHub
-# environment, <app>-<environment>. `branches` is the whole list: setup
-# removes any other branch or tag rule on that environment. Leave it out to
-# let any branch deploy; an empty list is an error.
+# The environments, in Chain order. A deployment.toml can override
+# `auto_merge`. `branches` is the full list that may deploy (setup removes
+# others); leave it out for any branch.
 order = ["staging", "production"]
 
 [staging]

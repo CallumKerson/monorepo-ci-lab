@@ -1,31 +1,11 @@
-# Dependency and workflow audits, reported to GitHub code scanning.
+# Dependency, workflow and tool audits for GitHub code scanning, one SARIF
+# category per hk audit step. Its own workflow: code scanning keys analyses
+# by workflow and job, so a called job would double each category on main.
 #
-# Runs on pull requests, pushes to main, and daily for advisories published
-# while the code stays the same. A workflow of its own, not a job CI calls:
-# code scanning keys an analysis by its workflow and job, so a called job and
-# a scheduled one gave each category two analyses on main. One job per
-# audit task (scripts/.config/mise.toml), each uploading one SARIF file under
-# its own category, so code scanning tracks each one's alerts separately and
-# closes them when a later run no longer reports them:
+# Findings never fail a job, since advisories appear without code changes.
 #
-# - dependencies: osv-scanner on every lockfile and go.mod, through hk's
-#   osv_scanner step. Findings sit at line 1 of their lockfile.
-# - actions: jactionlint's online checks of the workflows (known-vulnerable
-#   actions, impostor commits and the like) on top of the default profile,
-#   through hk's jactionlint_online step.
-# - tools: mise audit of every project's tools, through hk's mise_audit step.
-#
-# Findings never fail a job: advisories appear without any code changing, so
-# failing would block unrelated pull requests. Code scanning shows new alerts
-# on a pull request through its own check and comments. A job fails only when
-# its scanner does, and then uploads nothing. Not part of CI's ci-ok.
-#
-# Each task is cached on the files its scanner reads (its `sources`). Main,
-# the daily run and manual runs always scan and main saves the report; a pull
-# request that changes none of those files restores main's report instead.
-# Every pull request still uploads every category, so code scanning finds
-# none missing, and a restored report matches main's, so it adds no alerts:
-# anything it found would already be on main.
+# Pull requests restore main's report when the scanned files are unchanged,
+# but still upload every category so none looks missing.
 name: Audit
 
 on:
@@ -45,9 +25,8 @@ concurrency:
 env:
   # renovate: datasource=github-releases depName=jdx/mise extractVersion=^v(?<version>.+)$
   MISE_VERSION: "2026.12.3"
-  # Only main writes the tool and task caches, as in CI.
   SAVE_CACHE: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
-  # Inside the workspace: actions/cache rejects paths containing `..`.
+  # In the workspace: actions/cache rejects `..`.
   MISE_TASK_CACHE_DIR: ${{ github.workspace }}/.cache/mise-tasks
 
 jobs:
@@ -73,7 +52,6 @@ jobs:
           cache_key_prefix: mise-v6-audit-${{ matrix.audit }}
           cache_save: ${{ env.SAVE_CACHE }}
           cache_save_post: true
-      # Main's latest report for this audit, keyed by run so each save is new.
       - name: Restore main's report
         if: github.event_name == 'pull_request'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -81,8 +59,7 @@ jobs:
           path: ${{ env.MISE_TASK_CACHE_DIR }}
           key: mise-audit-${{ matrix.audit }}-${{ github.sha }}
           restore-keys: mise-audit-${{ matrix.audit }}-
-      # read-only: restore main's report if the task's sources are unchanged,
-      # else scan. write-only: always scan, as advisories change.
+      # Main always scans: advisories change without code changes.
       - name: Audit
         env:
           AUDIT: ${{ matrix.audit }}

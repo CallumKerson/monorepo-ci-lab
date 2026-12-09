@@ -1,22 +1,9 @@
-# The shop app: one app made of three projects, each with its own config.
-#
-# - api: the Rust backend, built on the repository-wide rs-core: a library
-#   with the API's logic, a CLI and a Cloudflare Worker.
-# - client: a TypeScript library only this app uses, tested against the API's
-#   routes.json contract.
-# - web: the TypeScript UI, built on client and the repository-wide ts-ui-kit,
-#   and the Cloudflare Worker that serves it.
-# - infra: the Pulumi program (Python) that deploys both Workers, built on
-#   the repository-wide cloudflare-worker library.
-#
-# Each component inherits this file's [env] and [tools]. Keep language
-# toolchains in the components (toolsets/), so a Rust-only run doesn't install
-# Node; put settings the whole app shares here.
+# The shop app group: api (Rust Worker), client (TS library), web (TS
+# Worker) and infra (Pulumi). Components inherit this [env] and [tools];
+# keep toolchains in the components.
 
 [env]
-# The API's URL for the CLI and the scenarios (scripts/scenarios.py checks
-# that the client's tests see it). The web app calls the API on its own
-# origin, at /api, so doesn't use it.
+# For the CLI and client tests; web calls /api on its own origin.
 SHOP_API_URL = "http://localhost:8080"
 
 [tasks.test]
@@ -29,11 +16,7 @@ depends = [
 ]
 run = "echo 'shop: every component passed'"
 
-# The release workflow attaches everything in dist/ to each shop release
-# (ADR 18): one archive per Cloudflare Worker, holding its main module,
-# index.js, the modules it imports and, for the web Worker, its static assets
-# in assets/. The web Worker serves the page and forwards /api/* to the API
-# Worker through a service binding, SHOP_API.
+# One archive per Worker (ADR 18).
 [tasks.build]
 description = "Build the shop's Worker bundles into dist/, for releases"
 depends = ["//apps/shop/api:build", "//apps/shop/web:build"]
@@ -44,8 +27,6 @@ tar -czf dist/shop-web.tar.gz -C web/dist .
 """
 
 # --- Deploying (the task contract in the root .config/mise.toml) -------------
-# The infra component's tasks do the work, from the pulumi:* templates; these
-# are the app's, which the deploy tooling runs.
 [tasks.preview]
 description = "Show what deploy would change in $DEPLOY_ENVIRONMENT"
 depends = ["//apps/shop/infra:preview"]

@@ -22,10 +22,7 @@ runs:
       shell: bash
       env:
         PROJECT: ${{ inputs.project }}
-      # Entries are flat files (v2/<hash>.json); the restored ones are older
-      # than the marker restore-caches left. mise also updates an entry's
-      # modification time on a hit, so the entries this job used come along
-      # and save-task-cache keeps them when it prunes.
+      # Newer than restore-caches' marker: written, or hit, by this job.
       run: |
         out="$RUNNER_TEMP/mise-tasks-new"
         mkdir -p "$out"

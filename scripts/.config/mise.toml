@@ -1,19 +1,12 @@
 include = ["../../toolsets/python.toml"]
 
-# The lab's measurement harness (scenarios.py, bench.py) and pnpm-install.sh.
-
-# CI's planner lives in .github/scripts, with the workflows: a change to it
-# selects every project, as a workflow change does, so the pull request's plan
-# job runs the new planner over all of them. These tasks live here only for
-# this project's Python toolset.
+# The planner lives in .github/scripts; its tasks are here for the toolset.
 [tasks.plan]
 description = "Plan CI's tier-2 jobs (see .github/scripts/ci_plan.py)"
-# Arguments after `--` pass through to the script.
 run = "uv run --no-project ../.github/scripts/ci_plan.py"
 
 [tasks.scenarios]
 description = "Run the PR pipeline against each scenario (see scenarios.py; .github/workflows/scenarios.yaml runs it)"
-# Arguments after `--` pass through to the script.
 run = "uv run --no-project scenarios.py"
 
 [tasks.test-planner]
@@ -23,22 +16,8 @@ run = "uv run --no-project --with pytest==9.2.0 pytest -q tests"
 env = { PYTHONPATH = "." }
 
 # --- Security audits, uploaded to code scanning by .github/workflows/audit.yaml
-# Each task writes one SARIF file, findings or not, by running one step of
-# hk's audit hook (.config/hk.pkl), so each keeps its own code scanning
-# category. The scanners are lazy tools in .config/mise/conf.d/lint.toml.
-#
-# The hk steps set `allow_failure`, as their scanners exit 1 on findings. A
-# scanner that fails without printing SARIF makes hk fail and write no
-# report, even so: an empty one would close every open alert.
-#
-# Cached on the files each scanner reads, so a pull request that changes none
-# of them restores main's report instead of scanning again: anything it found
-# would already be on main. Advisories change while those files do not, so
-# main and the daily run always scan (`--task-cache write-only`) and save the
-# report. Locally, `mise run --force //scripts:audit-<name>` scans again.
-#
-# Sources and outputs are relative to each task's dir, the repository root.
-# The tools and this file are already in every cache key.
+# One hk audit step and SARIF category each. Cached on the scanned files, so
+# pull requests reuse main's report; `mise run --force` rescans locally.
 
 [tasks.audit-dependencies]
 description = "Audit every lockfile and go.mod with osv-scanner, through hk's audit hook"

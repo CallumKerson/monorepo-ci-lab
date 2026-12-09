@@ -1,7 +1,5 @@
-# git-cliff's changelog and version rules for release.py, which adds each
-# package's paths and tag pattern on the command line.
-# A commit's scope is left out when it names the package being released
-# (RELEASE_PACKAGE): in a monorepo that's usually every line of its notes.
+# git-cliff rules for release.py, which passes each package's paths and tag
+# pattern. A scope naming the package (RELEASE_PACKAGE) is left out.
 [changelog]
 header = "# Changelog\n"
 body = """
