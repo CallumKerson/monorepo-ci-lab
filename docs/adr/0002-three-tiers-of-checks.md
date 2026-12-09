@@ -4,7 +4,8 @@ Date: 2026-11-23
 
 ## Status
 
-Accepted, amended by [ADR 28](0028-scan-for-secrets-before-commit-push-and-in-ci.md).
+Accepted, amended by [ADR 28](0028-scan-for-secrets-before-commit-push-and-in-ci.md)
+and [ADR 31](0031-leave-python-syntax-checks-to-ruff.md).
 
 ## Context
 

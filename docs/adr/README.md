@@ -55,7 +55,7 @@ Pull requests, issues and report sections behind the decision.
 | ADR | Decision | Status |
 | --- | --- | --- |
 | [1](0001-select-projects-with-mise-affected.md) | Select what CI checks with mise's `--affected` | Accepted |
-| [2](0002-three-tiers-of-checks.md) | Three tiers of checks | Accepted, amended by ADR 28 |
+| [2](0002-three-tiers-of-checks.md) | Three tiers of checks | Accepted, amended by ADRs 28 and 31 |
 | [3](0003-prove-every-shortcut-with-a-scenario.md) | Prove every shortcut with a mutation scenario | Accepted, amended by ADR 26 |
 | [4](0004-declare-edges-mise-cannot-infer.md) | Declare the edges mise can't infer | Accepted |
 | [5](0005-share-the-task-cache-from-main.md) | Share the mise task cache from main only | Accepted |
@@ -84,3 +84,4 @@ Pull requests, issues and report sections behind the decision.
 | [28](0028-scan-for-secrets-before-commit-push-and-in-ci.md) | Scan for secrets before a commit, before a push and in CI | Accepted |
 | [29](0029-lint-rust-with-the-google-rust-style-guide-kit.md) | Lint Rust with the Google Rust Style Guide kit | Accepted |
 | [30](0030-lock-every-tool-in-one-root-lock-file.md) | Lock every tool in one root lock file | Accepted |
+| [31](0031-leave-python-syntax-checks-to-ruff.md) | Leave Python syntax checks to ruff | Accepted |
