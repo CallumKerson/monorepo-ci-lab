@@ -455,11 +455,16 @@ SCENARIOS = (
     # changes only when its pin does, and an app change deploys nothing.
     Scenario(
         "27",
-        "Deployment pin bump, as a Deploy pull request makes it",
+        "Deployment's first pin, as a Deploy pull request makes it",
         frozenset({"custom:environments"}),
-        # Any version with a release tag; 0.1.0's is in the old form (ADR 18).
-        harmless=(pin(SHOP_STAGING_PIN, "version", "0.1.0"),),
-        breaking=(pin(SHOP_STAGING_PIN, "version", "0.0.1"),),
+        # The shop is unpinned until a release can deploy it. A release tag
+        # on this commit, which has the shop's deploy tasks, stands in for one.
+        harmless=(
+            cmd("environments", "git", "tag", "--force", "shop-v0.0.0-scenario"),
+            append(SHOP_STAGING_PIN, 'version = "0.0.0-scenario"\n'),
+        ),
+        # A release from before the shop could deploy.
+        breaking=(append(SHOP_STAGING_PIN, 'version = "0.2.0"\n'),),
     ),
     Scenario(
         "28",

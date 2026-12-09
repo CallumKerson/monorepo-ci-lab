@@ -1,2 +1,2 @@
-# Written by the deploy tooling: the shop release this environment runs.
-version = "0.2.0"
+# Written by the deploy tooling: `version`, the shop release this environment
+# runs. There is none until the first Deploy pull request pins one.

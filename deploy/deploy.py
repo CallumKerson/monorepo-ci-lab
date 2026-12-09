@@ -7,6 +7,12 @@ a deployment.toml pinning the app's released `version`, and, for an app that
 deploys with Pulumi, its stack config, Pulumi.<environment>.yaml. An app's
 Chain is the environments in `order` where it has a Deployment.
 
+A Deployment whose deployment.toml has no `version` is unpinned: set up, with
+nothing deployed yet, as when no release of the app can deploy. Nothing
+deploys, previews or checks it for drift until the first Deploy pull request
+pins a release. A pin's release must have the tasks that deploy it, read
+from the app's mise config at the release's tag.
+
 A Deployment whose tasks need secrets also has a secrets file, fnox.toml,
 holding them age-encrypted in two fnox profiles: `deploy`, for the GitHub
 environment <app>-<environment>, and `preview`, for
@@ -65,7 +71,7 @@ import tomllib
 import urllib.parse
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 import release
@@ -179,6 +185,49 @@ def kind(root: str, tasks: set[str]) -> str | None:
     if {f"//{root}:preview", f"//{root}:deploy"} <= tasks:
         return "pulumi"
     return None
+
+
+# Where mise finds a project's tasks, relative to its root: the [tasks]
+# tables of its config files, and the files in its task directories.
+MISE_CONFIGS = (
+    "mise.toml",
+    ".mise.toml",
+    "mise/config.toml",
+    ".mise/config.toml",
+    ".config/mise.toml",
+    ".config/mise/config.toml",
+)
+MISE_CONF_D = ".config/mise/conf.d/"
+TASK_DIRS = ("mise-tasks/", ".mise-tasks/", "mise/tasks/", ".mise/tasks/", ".config/mise/tasks/")
+
+
+def tasks_at(root: str, ref: str) -> set[str] | None:
+    """The tasks of the project at `root` in commit `ref`, named as
+    `kind` expects, read from git without a checkout; None when the clone
+    hasn't got `ref`, as a tag only the origin has.
+
+    A file task counts under its name both with and without its extension,
+    as mise runs it by either, and a directory's `_default` as the directory.
+    """
+    try:
+        files = release.run("git", "ls-tree", "-r", "--name-only", ref, "--", f"{root}/")
+    except subprocess.CalledProcessError:
+        return None
+    names: set[str] = set()
+    for file in files.splitlines():
+        path = file.removeprefix(f"{root}/")
+        in_conf_d = path.startswith(MISE_CONF_D) and "/" not in path.removeprefix(MISE_CONF_D)
+        if path in MISE_CONFIGS or (in_conf_d and path.endswith(".toml")):
+            try:
+                names |= set(tomllib.loads(read(Path(file), ref) or "").get("tasks", {}))
+            except tomllib.TOMLDecodeError:
+                continue
+        elif task_dir := next((d for d in TASK_DIRS if path.startswith(d)), None):
+            task = PurePosixPath(path.removeprefix(task_dir))
+            if task.name == "_default":
+                task = task.parent
+            names |= {str(name).replace("/", ":") for name in (task, task.with_suffix(""))}
+    return {f"//{root}:{name}" for name in names}
 
 
 def candidate_tags(deployment: Deployment) -> list[str]:
@@ -368,11 +417,20 @@ def problems(apps: Mapping[str, str], tasks: set[str]) -> list[str]:
             lines += [where + line for line in secrets_file_problems(text, d.app, previews)]
         if d.settings is None:
             lines.append(f"{where}deployment.toml is missing")
-        elif d.version is None:
-            lines.append(f"{where}deployment.toml has no version")
-        elif tags is not None and release_tag(d, tags) is None:
+        if d.version is None or tags is None:
+            continue
+        tag = release_tag(d, tags)
+        if tag is None:
             lines.append(
                 f"{where}{d.app} {d.version} has no release tag ({release.tag(d.app, d.version)})"
+            )
+            continue
+        # Without the tag in the clone, as in CI's test jobs, there's no telling.
+        released = tasks_at(apps[d.app], tag)
+        if released is not None and kind(apps[d.app], released) is None:
+            lines.append(
+                f"{where}{d.app} {d.version}'s release has no deploy tasks (preview and deploy,"
+                " or pages): pin a newer release, or leave version out until one exists"
             )
     deployed = {d.app for d in found}
     needs = {"pulumi": "`preview` and `deploy` tasks", "pages": "a `pages` task"}
@@ -426,8 +484,9 @@ def changed(before: str, after: str) -> None:
 
 
 def list_deployments(task: str | None) -> None:
-    """Emit, as `deployments`, every Deployment, or those whose app has `task`."""
-    found = deployments()
+    """Emit, as `deployments`, every pinned Deployment, or those whose app
+    has `task`: an unpinned one has nothing deployed to run a task against."""
+    found = [d for d in deployments() if d.version is not None]
     if task is not None:
         apps, tasks = release.find_apps(), release.task_names()
         found = [d for d in found if d.app in apps and f"//{apps[d.app]}:{task}" in tasks]
@@ -470,13 +529,16 @@ def identity() -> dict[str, str]:
 
 
 def pin_commit(deployment: Deployment, version: str, base: str, message: str) -> str:
-    """A commit on `base` that changes only the Deployment's `version` line."""
+    """A commit on `base` that changes only the Deployment's `version` line.
+
+    An unpinned Deployment gets the line under its file's opening comment,
+    so it stays a top-level key before any table.
+    """
     path = deployment.path / "deployment.toml"
-    text, found = re.subn(
-        r'^version = ".*"$', f'version = "{version}"', read(path, base) or "", count=1, flags=re.M
-    )
+    line = f'version = "{version}"'
+    text, found = re.subn(r'^version = ".*"$', line, read(path, base) or "", count=1, flags=re.M)
     if not found:
-        text += f'version = "{version}"\n'
+        text = re.sub(r"\A((?:#.*\n)*)", lambda m: f"{m[1]}{line}\n", text, count=1)
     with tempfile.TemporaryDirectory() as tmp:
         # A throwaway index, so the working tree and its index stay as they are.
         env = {"GIT_INDEX_FILE": str(Path(tmp) / "index"), **identity()}
@@ -599,7 +661,7 @@ def promote(app: str, environment: str, version: str) -> None:
 
     Null at the end of the Chain, or when main's pin for `environment` is no
     longer `version`: another version merged while the job ran, and it hasn't
-    been checked.
+    been checked, or the pin was reverted, leaving the environment unpinned.
     """
     base = fetch_main()
     found = chain(app, base)
@@ -609,6 +671,13 @@ def promote(app: str, environment: str, version: str) -> None:
     index = names.index(environment)
     if index + 1 == len(found):
         print(f"{environment} ends {app}'s Chain: nothing to promote", file=sys.stderr)
+        release.emit("pull_request", None)
+        return
+    if found[index].version is None:
+        print(
+            f"{app} has no release pinned in {environment} now, not {version}: not promoting it",
+            file=sys.stderr,
+        )
         release.emit("pull_request", None)
         return
     if found[index].version != version:

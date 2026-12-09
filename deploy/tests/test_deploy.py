@@ -12,13 +12,23 @@ import deploy
 import release
 
 # Every app task in the throwaway repository: `shop` deploys with Pulumi,
-# `site` is a Pages app, and `tool` has no deploy tasks.
+# `site` is a Pages app, and `tool` has no deploy tasks. The tests stand in
+# for `mise tasks` with these; the apps' mise configs (CONFIGS) hold the
+# same tasks, for the check that reads a release's tasks at its tag.
 TASKS = {
     "//apps/shop:test",
     "//apps/shop:preview",
     "//apps/shop:deploy",
     "//apps/site:pages",
     "//apps/tool:test",
+}
+CONFIGS = {
+    app: "".join(f'[tasks.{name}]\nrun = "true"\n' for name in names)
+    for app, names in {
+        "shop": ("test", "preview", "deploy"),
+        "site": ("pages",),
+        "tool": ("test",),
+    }.items()
 }
 ENVIRONMENTS = """\
 order = ["staging", "production"]
@@ -65,8 +75,9 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     git("init", "-q", "-b", "main")
     git("config", "user.name", "test")
     git("config", "user.email", "test@example.com")
-    for app in ("shop", "site", "tool"):
+    for app, config in CONFIGS.items():
         write(f"apps/{app}/file")
+        write(f"apps/{app}/.config/mise.toml", config)
     write("environments/environments.toml", ENVIRONMENTS)
     deployment("staging", "shop", "1.1.0")
     deployment("production", "shop", "1.0.0")
@@ -217,14 +228,56 @@ def test_a_deployment_without_deployment_toml_fails(
     assert check(monkeypatch, capsys) == ["environments/staging/shop: deployment.toml is missing"]
 
 
-def test_a_deployment_without_a_version_fails(
+def test_a_deployment_without_a_version_passes(
     valid: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    write("environments/staging/shop/deployment.toml", "auto_merge = false\n")
+    # Set up, with nothing deployed yet: the first Deploy pull request pins it.
+    write("environments/staging/shop/deployment.toml", "# No release yet.\nauto_merge = false\n")
+
+    assert check(monkeypatch, capsys) == []
+
+
+def release_without_deploy_tasks(app: str, version: str) -> None:
+    """Tag `app`'s release `version` on a commit where the app has only a
+    `test` task, as a release from before it could deploy, then restore its
+    tasks on main."""
+    config = Path(f"apps/{app}/.config/mise.toml")
+    tasks = config.read_text()
+    config.write_text(CONFIGS["tool"])
+    commit_all(f"chore(release): {app} v{version}")
+    git("tag", f"{app}-v{version}")
+    config.write_text(tasks)
+    commit_all(f"feat({app}): deploy it")
+
+
+def test_a_release_without_deploy_tasks_fails(
+    valid: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    release_without_deploy_tasks("shop", "0.9.0")
+    release_without_deploy_tasks("site", "0.9.0")
+    deployment("staging", "shop", "0.9.0")
+    deployment("production", "site", "0.9.0", stack=False)
 
     assert check(monkeypatch, capsys) == [
-        "environments/staging/shop: deployment.toml has no version"
+        f"environments/{where}: {app} 0.9.0's release has no deploy tasks (preview and"
+        " deploy, or pages): pin a newer release, or leave version out until one exists"
+        for where, app in (("production/site", "site"), ("staging/shop", "shop"))
     ]
+
+
+def test_a_release_s_file_tasks_count(
+    valid: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # mise also finds tasks as files in a task directory, named without a
+    # script extension, and a directory's `_default` as the directory.
+    write("apps/shop/.config/mise.toml", CONFIGS["tool"])
+    write("apps/shop/mise-tasks/preview.sh", "#!/bin/sh\n")
+    write("apps/shop/.mise/tasks/deploy/_default", "#!/bin/sh\n")
+    commit_all("chore(release): shop v1.2.0")
+    git("tag", "shop-v1.2.0")
+    deployment("staging", "shop", "1.2.0")
+
+    assert check(monkeypatch, capsys) == []
 
 
 def test_a_deployable_app_with_no_deployment_fails(
@@ -636,6 +689,36 @@ def test_list_takes_only_apps_with_a_task(
             shop("staging", "1.1.0", "shop-v1.1.0"),
         ]
     }
+
+
+def unpin(environment: str, app: str) -> None:
+    """Leave the Deployment set up with no release pinned."""
+    write(f"environments/{environment}/{app}/deployment.toml", "# No release yet.\n")
+
+
+def test_list_skips_an_unpinned_deployment(
+    repo: Path, output: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(release, "task_names", lambda: TASKS | {"//apps/shop:drift"})
+    unpin("production", "shop")
+
+    cli(monkeypatch, "list")
+    cli(monkeypatch, "list", "--task", "drift")
+
+    # Nothing is deployed there to check for drift, or to deploy.
+    assert outputs(output) == {"deployments": [shop("staging", "1.1.0", "shop-v1.1.0")]}
+
+
+def test_changed_skips_an_unpinned_deployment(
+    repo: Path, output: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git("tag", "before")
+    unpin("staging", "site")
+    commit_all("chore: set up the site in staging")
+
+    cli(monkeypatch, "changed", "before", "HEAD")
+
+    assert outputs(output) == {"deployments": []}
 
 
 @pytest.fixture
@@ -1535,6 +1618,67 @@ def test_promote_does_nothing_when_the_next_pin_is_newer(
     assert branches() == ["main"]
     assert outputs(output) == {"pull_request": None}
     assert "1.2.0" in capsys.readouterr().err
+
+
+def test_open_pins_an_unpinned_deployment(
+    github: FakeGitHub, output: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write(
+        "environments/staging/shop/deployment.toml",
+        "# The shop release staging runs.\n# None yet.\n\n# Reviewed.\nauto_merge = false\n",
+    )
+    commit_all("chore: set up the shop in staging, with nothing deployed")
+    git("push", "-q", "origin", "main")
+
+    cli(monkeypatch, "open", "shop", "1.2.0")
+
+    # The pin goes under the file's opening comment, before any table.
+    assert pin("deploy/staging/shop", "staging", "shop") == (
+        '# The shop release staging runs.\n# None yet.\nversion = "1.2.0"\n'
+        "\n# Reviewed.\nauto_merge = false\n"
+    )
+    body = opened(github)["body"]
+    assert isinstance(body, str)
+    # Nothing ran there before, so every release up to it is new.
+    notes = [line for line in body.splitlines() if line.startswith("- ")]
+    assert notes == ["- Two", "- One", "- Zero"]
+    assert github.mutations() == []
+
+
+def test_promote_pins_an_unpinned_next_environment(
+    github: FakeGitHub, output: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    unpin("production", "shop")
+    commit_all("chore: set up the shop in production, with nothing deployed")
+    git("push", "-q", "origin", "main")
+
+    cli(monkeypatch, "promote", "shop", "staging", "1.1.0")
+
+    assert pin("deploy/production/shop", "production", "shop") == (
+        '# No release yet.\nversion = "1.1.0"\n'
+    )
+    assert outputs(output) == {"pull_request": {"number": 7, "url": "https://github.com/pull/7"}}
+
+
+def test_promote_does_nothing_from_an_unpinned_environment(
+    github: FakeGitHub,
+    output: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # Staging's first pin was reverted while its deploy job ran.
+    unpin("staging", "shop")
+    commit_all('Revert "chore(deploy): shop v1.1.0 to staging"')
+    git("push", "-q", "origin", "main")
+
+    cli(monkeypatch, "promote", "shop", "staging", "1.1.0")
+
+    assert github.requests == []
+    assert branches() == ["main"]
+    assert outputs(output) == {"pull_request": None}
+    assert capsys.readouterr().err == (
+        "shop has no release pinned in staging now, not 1.1.0: not promoting it\n"
+    )
 
 
 def test_open_does_nothing_when_the_pin_is_newer(
