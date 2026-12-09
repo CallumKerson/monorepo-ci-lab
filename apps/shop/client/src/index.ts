@@ -11,7 +11,10 @@ export interface Product {
   pence: number;
 }
 
-/** The API's base URL, as SHOP_API_URL in the shop's group config gives it. */
+/**
+ * The API's base URL, as SHOP_API_URL in the shop's group config gives it,
+ * for the CLI and the scenarios. The web app calls the API on its own origin.
+ */
 export function apiBase(value: string | undefined): string {
   if (value === undefined || !/^https?:\/\/[^/]+/.test(value)) {
     throw new Error(`not an http(s) URL: ${value}`);
@@ -19,13 +22,19 @@ export function apiBase(value: string | undefined): string {
   return value;
 }
 
+/**
+ * The URL of a route under `base`, an absolute URL or a same-origin path such
+ * as "/api". The route's path is appended to the base's, never replaces it.
+ */
 export function urlFor(base: string, route: Route, params: Record<string, string> = {}): string {
   const path = route.split(" ")[1].replace(/\{(\w+)\}/g, (_, key: string) => {
     const value = params[key];
     if (value === undefined) throw new Error(`missing parameter: ${key}`);
     return encodeURIComponent(value);
   });
-  return new URL(path, base).toString();
+  let end = base.length;
+  while (end > 0 && base[end - 1] === "/") end--;
+  return base.slice(0, end) + path;
 }
 
 export function parseProducts(body: unknown): Product[] {

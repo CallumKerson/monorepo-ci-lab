@@ -12,6 +12,7 @@
     "@mono/ts-ui-kit": "workspace:*"
   },
   "devDependencies": {
-    "happy-dom": "21.0.4"
+    "happy-dom": "21.0.4",
+    "vite": "8.4.1"
   }
 }
