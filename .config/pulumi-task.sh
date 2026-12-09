@@ -4,11 +4,17 @@
 #
 # Usage: pulumi-task.sh setup|preview|deploy|drift
 #
+# The Deployment's directory, environments/<environment>/<app>, holds its
+# pin (deployment.toml) and stack config: $DEPLOY_DEPLOYMENT_DIR when set, as
+# deploy.py run sets it to the pinning checkout's (in CI, this script runs
+# from a worktree of the release, whose environments/ is as it was then);
+# otherwise this checkout's.
+#
 # - setup: create the stack named after $DEPLOY_ENVIRONMENT, if missing.
 #   `stack init` can't take --config-file, so it deletes the stack file it
 #   leaves beside the program; the real one is the Deployment's.
-# - preview, deploy: download the assets of the release that
-#   environments/<environment>/<app>/deployment.toml pins, unpack each
+# - preview, deploy: download the assets of the release that the
+#   Deployment's deployment.toml pins, unpack each
 #   <name>.tar.gz into <name>/ beside it, and run `pulumi preview` or
 #   `pulumi up` with them in $DEPLOY_ASSETS (.cache/deploy-assets, relative
 #   to the program). A Pulumi app may export `url`; deploy passes it to the
@@ -53,7 +59,7 @@ program=${PWD#"$root"/}
 [[ $program == apps/*/* ]] || die "run from an app's Pulumi program (apps/<app>/<component>), not $program"
 app=${program#apps/}
 app=${app%%/*}
-deployment=$root/environments/$DEPLOY_ENVIRONMENT/$app
+deployment=${DEPLOY_DEPLOYMENT_DIR:-$root/environments/$DEPLOY_ENVIRONMENT/$app}
 # Absolute: Pulumi reads a relative --config-file from the program's
 # directory, and a missing file as empty config.
 config=$deployment/Pulumi.$DEPLOY_ENVIRONMENT.yaml

@@ -223,8 +223,10 @@ def test_the_app_s_setup_task_runs_with_the_deployment_s_variables(
 
     assert exit.value.code == 0
 
+    deployment = Path.cwd().resolve() / "environments/staging/shop"
     assert (tmp_path / "mise.log").read_text().splitlines() == [
         "run //apps/shop:setup",
+        f"DEPLOY_DEPLOYMENT_DIR={deployment}",
         "DEPLOY_ENVIRONMENT=staging",
         f"DEPLOY_FNOX_CONFIG={Path.cwd() / 'environments/staging/shop/fnox.toml'}",
         "DEPLOY_GITHUB_ENVIRONMENT=shop-staging",

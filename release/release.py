@@ -51,7 +51,9 @@ the `origin` remote's repository when it isn't set.
 
 `publish` and `plan` also write their JSON to $GITHUB_OUTPUT when it is set,
 as `published` and `releases`, so each workflow step is one call that fails
-when the script does.
+when the script does. `published` lists the new releases to build (`assets`,
+`binary`), deploy straight to GitHub Pages (`pages`), and offer to the deploy
+tooling (`deployable`).
 """
 
 import json
@@ -418,6 +420,19 @@ def with_task(
     ]
 
 
+def deployable(
+    packages: Mapping[str, str], created: Iterable[Mapping[str, str]], tasks: set[str]
+) -> list[dict[str, str]]:
+    """The created releases whose package the deploy tooling can deploy: it
+    has a `deploy` task, or a `pages` task (deploy/deploy.py). The release
+    workflow offers each to the package's first environment."""
+    return [
+        {**r, "root": packages[r["package"]]}
+        for r in created
+        if {f"//{packages[r['package']]}:{task}" for task in ("deploy", "pages")} & tasks
+    ]
+
+
 def queued_branches() -> set[str]:
     """Branches of open pull requests that are in the merge queue."""
     owner, name = os.environ["GITHUB_REPOSITORY"].split("/")
@@ -514,7 +529,15 @@ def main() -> None:
             with_task(packages, created, tasks, task) for task in ("build", "binary", "pages")
         )
         # Both kinds of build attach what they leave in dist/ to the release.
-        emit("published", {"assets": build + binary, "binary": binary, "pages": pages})
+        emit(
+            "published",
+            {
+                "assets": build + binary,
+                "binary": binary,
+                "pages": pages,
+                "deployable": deployable(packages, created, tasks),
+            },
+        )
     elif command == "plan" and args in ([], ["--skip-queued"]):
         # A release pull request in the merge queue is left alone: pushing to
         # its branch would take it out of the queue. Changes after it go into

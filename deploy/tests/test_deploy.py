@@ -335,6 +335,7 @@ def test_a_deployment_describes_how_it_deploys(repo: Path) -> None:
         "version": "1.0.0",
         "tag": "shop-1.0.0",
         "kind": "pulumi",
+        "root": "apps/shop",
     }
     assert deploy.describe(site, apps, TASKS, tags) == {
         "app": "site",
@@ -342,6 +343,7 @@ def test_a_deployment_describes_how_it_deploys(repo: Path) -> None:
         "version": "2.0.0",
         "tag": "site-v2.0.0",
         "kind": "pages",
+        "root": "apps/site",
     }
 
 
@@ -527,6 +529,7 @@ def shop(environment: str, version: str, tag: str | None) -> dict[str, str | Non
         "version": version,
         "tag": tag,
         "kind": "pulumi",
+        "root": "apps/shop",
     }
 
 
@@ -572,6 +575,7 @@ def test_changed_lists_several_deployments(
                 "version": "2.0.0",
                 "tag": "site-v2.0.0",
                 "kind": "pages",
+                "root": "apps/site",
             },
         ]
     }
@@ -612,6 +616,7 @@ def test_list_lists_every_deployment(
                 "version": "2.0.0",
                 "tag": "site-v2.0.0",
                 "kind": "pages",
+                "root": "apps/site",
             },
         ]
     }
@@ -635,12 +640,17 @@ def test_list_takes_only_apps_with_a_task(
 
 @pytest.fixture
 def task(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Stand in for `mise run`: the task records its name and environment in
-    the file returned, and fails when the secret FAIL is set."""
+    """Stand in for `mise run`: the task records its name, directory and
+    environment in the file returned, prints the secret LEAK when set, and
+    fails when the secret FAIL is set."""
     record = tmp_path / "task.json"
     script = (
         "import json, os, sys\n"
-        f"json.dump({{'task': sys.argv[1], 'env': dict(os.environ)}}, open({str(record)!r}, 'w'))\n"
+        "record = {'task': sys.argv[1], 'cwd': os.getcwd(), 'env': dict(os.environ)}\n"
+        f"json.dump(record, open({str(record)!r}, 'w'))\n"
+        "print('ran', sys.argv[1])\n"
+        "print('leaked', os.environ['LEAK']) if 'LEAK' in os.environ else None\n"
+        "print('\\x1b[1mwarned\\x1b[0m', file=sys.stderr)\n"
         "sys.exit(3 if 'FAIL' in os.environ else 0)\n"
     )
     monkeypatch.setattr(
@@ -649,7 +659,7 @@ def task(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return record
 
 
-def run_task(monkeypatch: pytest.MonkeyPatch, *args: str) -> int:
+def run_task(monkeypatch: pytest.MonkeyPatch, *args: str) -> int | str | None:
     monkeypatch.setattr("sys.argv", ["deploy.py", "run", *args])
     with pytest.raises(SystemExit) as exit:
         deploy.main()
@@ -666,6 +676,8 @@ def test_run_names_the_environments(
     assert ran["env"]["DEPLOY_ENVIRONMENT"] == "staging"
     assert ran["env"]["DEPLOY_GITHUB_ENVIRONMENT"] == "shop-staging"
     assert ran["env"]["DEPLOY_PREVIEW_GITHUB_ENVIRONMENT"] == "shop-staging-preview"
+    assert ran["env"]["DEPLOY_DEPLOYMENT_DIR"] == str(repo.resolve() / "environments/staging/shop")
+    assert ran["cwd"] == str(repo.resolve())
 
 
 def test_run_fails_when_the_task_does(
@@ -818,9 +830,8 @@ def test_run_with_the_preview_key_can_t_read_deploy_secrets(
 
     code = run_task(monkeypatch, "shop", "staging", "deploy", "--secrets", "deploy")
 
-    assert str(code).startswith(
-        "couldn't decrypt environments/staging/shop/fnox.toml's deploy secrets:"
-    )
+    assert str(code).startswith("couldn't decrypt ")
+    assert "/environments/staging/shop/fnox.toml's deploy secrets:" in str(code)
     assert str(code).endswith(
         "\nif the key and the secrets file don't match, rerun"
         " `mise run //deploy:setup -- staging shop --new-keys` and merge its file change"
@@ -877,8 +888,8 @@ def test_run_fails_clearly_on_a_secrets_file_of_the_wrong_shape(
 
     code = run_task(monkeypatch, "shop", "staging", "deploy", "--secrets", "deploy")
 
-    assert code == (
-        "environments/staging/shop/fnox.toml isn't a valid secrets file;"
+    assert str(code).endswith(
+        "/environments/staging/shop/fnox.toml isn't a valid secrets file;"
         " run `mise run //deploy:check`"
     )
     assert not task.exists()
@@ -922,6 +933,298 @@ def test_run_masks_decrypted_secrets_in_the_task_s_output(
     assert "pem ***" in text
     for value in ("deploy-token", "first", "second"):
         assert value not in text
+
+
+def test_run_logs_the_task_s_output_and_outcome(
+    repo: Path, task: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    log = tmp_path / "preview"
+    monkeypatch.setenv("FAIL", "please")
+
+    assert run_task(monkeypatch, "shop", "staging", "preview", "--log", str(log)) == 3
+
+    # Both streams; their order is the stand-in's buffering.
+    lines = sorted((log / "output.log").read_text().splitlines())
+    assert lines == ["\x1b[1mwarned\x1b[0m", "ran apps/shop:preview"]
+    assert (log / "outcome").read_text() == "failure\n"
+
+
+def test_run_logs_success(
+    repo: Path, task: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    log = tmp_path / "preview"
+
+    assert run_task(monkeypatch, "shop", "staging", "preview", "--log", str(log)) == 0
+
+    assert (log / "outcome").read_text() == "success\n"
+
+
+def given_secrets(monkeypatch: pytest.MonkeyPatch, secrets: dict[str, str]) -> None:
+    """Stand in for the Deployment's secrets file and its key."""
+    monkeypatch.setattr(deploy, "deployment_secrets", lambda *args: secrets)
+
+
+def test_run_masks_secrets_in_the_log(
+    repo: Path, task: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    log = tmp_path / "preview"
+    # A secret that starts another must not leave the other's end behind.
+    given_secrets(monkeypatch, {"LEAK": "tok-abcdef", "SHORT": "tok", "EMPTY": ""})
+
+    args = ("shop", "staging", "preview", "--secrets", "preview", "--log", str(log))
+    assert run_task(monkeypatch, *args) == 0
+
+    text = (log / "output.log").read_text()
+    assert "leaked ***\n" in text
+    assert "tok" not in text
+    assert "abcdef" not in text
+    assert "ran apps/shop:preview" in text
+
+
+def test_run_masks_each_line_of_a_multi_line_secret(
+    repo: Path, task: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    log = tmp_path / "preview"
+    given_secrets(monkeypatch, {"LEAK": "first\nsecond"})
+
+    args = ("shop", "staging", "preview", "--secrets", "preview", "--log", str(log))
+    assert run_task(monkeypatch, *args) == 0
+
+    text = (log / "output.log").read_text()
+    assert "first" not in text
+    assert "second" not in text
+
+
+def test_run_if_present_runs_a_task_the_app_has(
+    repo: Path, task: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert run_task(monkeypatch, "shop", "staging", "deploy", "--if-present") == 0
+
+    assert json.loads(task.read_text())["task"] == "apps/shop:deploy"
+
+
+@pytest.fixture
+def checkout(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A second checkout, as of an older release: there the shop has only
+    `preview`, and the site isn't an app yet."""
+    old = tmp_path / "release"
+    git("worktree", "add", "-q", "--detach", str(old))
+    git("-C", str(old), "rm", "-q", "-r", "apps/site")
+    git("-C", str(old), "commit", "-q", "-m", "chore: before the site")
+    tasks = {"//apps/shop:preview", "//apps/tool:test"}
+    monkeypatch.setattr(
+        release, "task_names", lambda: tasks if Path.cwd() == old.resolve() else TASKS
+    )
+    return old
+
+
+def test_run_in_a_checkout_runs_its_task_there(
+    repo: Path, checkout: Path, task: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert run_task(monkeypatch, "shop", "staging", "preview", "--checkout", str(checkout)) == 0
+
+    ran = json.loads(task.read_text())
+    assert ran["task"] == "apps/shop:preview"
+    assert ran["cwd"] == str(checkout.resolve())
+    # The Deployment's pin and config are the pinning checkout's.
+    assert ran["env"]["DEPLOY_DEPLOYMENT_DIR"] == str(repo.resolve() / "environments/staging/shop")
+
+
+def test_run_in_a_checkout_fails_clearly_without_the_task(
+    repo: Path, checkout: Path, task: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    log = tmp_path / "deploy"
+
+    code = run_task(
+        monkeypatch, "shop", "staging", "deploy", "--checkout", str(checkout), "--log", str(log)
+    )
+
+    message = f"shop has no deploy task in {checkout.resolve()}: is its release too old to deploy?"
+    assert code == message
+    assert not task.exists()
+    assert (log / "outcome").read_text() == "failure\n"
+    assert message in (log / "output.log").read_text()
+
+
+def test_run_in_a_checkout_if_present_passes_without_the_task(
+    repo: Path, checkout: Path, task: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    args = ("shop", "staging", "deploy", "--checkout", str(checkout), "--if-present")
+
+    assert run_task(monkeypatch, *args) == 0
+
+    assert not task.exists()
+
+
+def test_run_in_a_checkout_without_the_app_fails_clearly(
+    repo: Path, checkout: Path, task: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    code = run_task(monkeypatch, "site", "staging", "pages", "--checkout", str(checkout))
+
+    assert code == f"site isn't an app in {checkout.resolve()}"
+
+
+def test_run_if_present_passes_without_the_task(
+    repo: Path, task: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert run_task(monkeypatch, "shop", "staging", "smoke", "--if-present") == 0
+
+    assert not task.exists()
+
+
+class FakeIssues:
+    """Stands in for release.github for `comment` and `issue`: serves
+    `comments` and `issues` a page at a time, and records each request."""
+
+    def __init__(self) -> None:
+        self.requests: list[tuple[str, object, str | None]] = []
+        self.comments: list[dict[str, object]] = []
+        self.issues: list[dict[str, object]] = []
+
+    def __call__(self, path: str, body: object = None, method: str | None = None) -> object:
+        self.requests.append((path, body, method))
+        if body is None:
+            listed = self.comments if "/comments?" in path else self.issues
+            page = int(path.rsplit("page=", 1)[1])
+            return listed[(page - 1) * 100 : page * 100]
+        if path == "/repos/owner/lab/issues":
+            return {"number": 9, "html_url": "https://github.com/owner/lab/issues/9"}
+        return {"id": 5, "html_url": "https://github.com/owner/lab/pull/7#issuecomment-5"}
+
+    def writes(self) -> list[tuple[str, object, str | None]]:
+        return [request for request in self.requests if request[1] is not None]
+
+
+@pytest.fixture
+def issues(repo: Path, monkeypatch: pytest.MonkeyPatch) -> FakeIssues:
+    monkeypatch.setenv("GITHUB_REPOSITORY", "owner/lab")
+    monkeypatch.setenv("GITHUB_RUN_ID", "42")
+    fake = FakeIssues()
+    monkeypatch.setattr(release, "github", fake)
+    return fake
+
+
+def preview_log(tmp_path: Path, text: str, outcome: str = "success") -> str:
+    """The directory `run --log` writes: the output, and how the task ended."""
+    log = tmp_path / "preview"
+    log.mkdir()
+    (log / "output.log").write_text(text)
+    (log / "outcome").write_text(f"{outcome}\n")
+    return str(log)
+
+
+def test_comment_posts_the_preview(
+    issues: FakeIssues, tmp_path: Path, output: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    log = preview_log(tmp_path, "\x1b[32m+ create\x1b[0m worker\n")
+
+    cli(monkeypatch, "comment", "shop", "staging", "7", log)
+
+    [(path, body, method)] = issues.writes()
+    assert (path, method) == ("/repos/owner/lab/issues/7/comments", None)
+    assert isinstance(body, dict)
+    text = body["body"]
+    assert text.startswith("<!-- deploy preview: shop/staging -->\n")
+    assert "Preview of shop in staging: success" in text
+    assert "+ create worker" in text
+    assert "\x1b" not in text
+    assert "https://github.com/owner/lab/actions/runs/42" in text
+    assert outputs(output)["comment"] == {
+        "id": 5,
+        "url": "https://github.com/owner/lab/pull/7#issuecomment-5",
+    }
+
+
+def test_comment_updates_its_own_comment(
+    issues: FakeIssues, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    issues.comments = [{"id": n, "body": "other"} for n in range(100)] + [
+        {"id": 200, "body": "<!-- deploy preview: shop/production -->\nold"},
+        {"id": 300, "body": "<!-- deploy preview: shop/staging -->\nold"},
+    ]
+
+    cli(monkeypatch, "comment", "shop", "staging", "7", preview_log(tmp_path, "boom", "failure"))
+
+    [(path, body, method)] = issues.writes()
+    assert (path, method) == ("/repos/owner/lab/issues/comments/300", "PATCH")
+    assert isinstance(body, dict)
+    assert "Preview of shop in staging: failure" in body["body"]
+
+
+def test_comment_keeps_the_end_of_a_long_preview(
+    issues: FakeIssues, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    log = preview_log(tmp_path, "first line\n" + "x" * deploy.MAX_LOG + "\n```\nthe end\n")
+
+    cli(monkeypatch, "comment", "shop", "staging", "7", log)
+
+    [(_, body, _)] = issues.writes()
+    assert isinstance(body, dict)
+    text = body["body"]
+    assert "first line" not in text
+    assert "the start is cut" in text
+    assert "````text\n" in text  # a fence longer than any in the output
+    assert text.index("the end") < text.rindex("````")
+    assert len(text) < 65_536
+
+
+def test_comment_reports_a_preview_that_never_ran(
+    issues: FakeIssues, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cli(monkeypatch, "comment", "shop", "staging", "7", str(tmp_path / "missing"))
+
+    [(_, body, _)] = issues.writes()
+    assert isinstance(body, dict)
+    assert "Preview of shop in staging: failure" in body["body"]
+
+
+@pytest.mark.parametrize(
+    ("stage", "title", "says"),
+    [
+        ("smoke", "Smoke check failed: shop v1.2.0 in staging", "smoke check"),
+        ("promote", "Promote failed: shop v1.2.0 from staging", "next environment"),
+    ],
+)
+def test_issue_names_the_stage_that_failed(
+    issues: FakeIssues, stage: str, title: str, says: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cli(monkeypatch, "issue", stage, "shop", "staging", "1.2.0")
+
+    [(_, body, _)] = issues.writes()
+    assert isinstance(body, dict)
+    assert body["title"] == title
+    assert says in body["body"]
+
+
+def test_issue_opens_one_for_a_failed_deploy(
+    issues: FakeIssues, output: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cli(monkeypatch, "issue", "deploy", "shop", "staging", "1.2.0")
+
+    [(path, body, _)] = issues.writes()
+    assert path == "/repos/owner/lab/issues"
+    assert isinstance(body, dict)
+    assert body["title"] == "Deploy failed: shop v1.2.0 to staging"
+    assert "https://github.com/owner/lab/actions/runs/42" in body["body"]
+    assert outputs(output)["issue"] == {"number": 9, "url": "https://github.com/owner/lab/issues/9"}
+
+
+def test_issue_comments_on_the_open_one(
+    issues: FakeIssues, output: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    drift = {"number": 4, "title": "Drift check failed: shop in production", "html_url": "u4"}
+    issues.issues = [
+        {**drift, "number": 3, "pull_request": {}},  # a pull request with the same title
+        drift,
+    ]
+
+    cli(monkeypatch, "issue", "drift", "shop", "production", "1.0.0")
+
+    [(path, body, _)] = issues.writes()
+    assert path == "/repos/owner/lab/issues/4/comments"
+    assert isinstance(body, dict)
+    assert "differs from its stack" in body["body"]
+    assert outputs(output)["issue"] == {"number": 4, "url": "u4"}
 
 
 CHANGELOG = """\
@@ -1464,3 +1767,70 @@ def test_run_drops_the_deploy_tooling_s_python_path(
     assert run_task(monkeypatch, "shop", "staging", "deploy") == 0
 
     assert "PYTHONPATH" not in json.loads(task.read_text())["env"]
+
+
+def test_checkout_adds_a_worktree_of_a_tag_from_origin(
+    github: FakeGitHub, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write("apps/shop/file", "after the release\n")
+    commit_all("feat(shop): after the release")
+    git("tag", "-d", "shop-v1.3.0")  # as in CI, whose checkout has no tags
+    monkeypatch.setenv("GH_TOKEN", TOKEN)
+    calls = Calls(monkeypatch)
+    where = tmp_path / "release"
+
+    cli(monkeypatch, "checkout", "shop-v1.3.0", str(where))
+
+    assert (where / "apps/shop/file").read_text() == ""
+    assert git("-C", str(where), "rev-parse", "HEAD") == on_origin("rev-parse", "shop-v1.3.0")
+    [(_, env)] = [call for call in calls.calls if call[0][:2] == ("git", "fetch")]
+    assert env["GIT_CONFIG_VALUE_0"] == f"AUTHORIZATION: basic {BASIC}"
+    for args, _ in calls.calls:
+        assert not [arg for arg in args if TOKEN in arg or BASIC in arg]
+
+
+def test_checkout_fails_clearly_without_the_tag(
+    github: FakeGitHub, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with pytest.raises(SystemExit) as exit:
+        cli(monkeypatch, "checkout", "shop-v9.9.9", str(tmp_path / "release"))
+
+    assert str(exit.value.code).startswith("couldn't fetch shop-v9.9.9 from origin: ")
+    assert not (tmp_path / "release").exists()
+
+
+def test_run_logs_why_its_secrets_failed(
+    repo: Path, task: Path, keys: Keys, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    encrypt(keys, {"preview": {"TOKEN": "token"}}, tmp_path)
+    monkeypatch.delenv("FNOX_AGE_KEY", raising=False)
+    log = tmp_path / "preview"
+
+    code = run_task(
+        monkeypatch, "shop", "staging", "preview", "--secrets", "preview", "--log", str(log)
+    )
+
+    message = (
+        "shop-staging-preview has no FNOX_AGE_KEY; run `mise run //deploy:setup -- staging shop`"
+    )
+    assert code == message
+    assert (log / "outcome").read_text() == "failure\n"
+    assert message in (log / "output.log").read_text()
+
+
+def test_run_in_a_checkout_reads_the_pinning_checkout_s_secrets_file(
+    repo: Path,
+    checkout: Path,
+    task: Path,
+    keys: Keys,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Only the pinning checkout has the file, so rotating a token needs no release.
+    encrypt(keys, {"preview": {"TOKEN": "preview-token"}}, tmp_path)
+    monkeypatch.setenv("FNOX_AGE_KEY", keys.private("preview"))
+
+    args = ("shop", "staging", "preview", "--secrets", "preview", "--checkout", str(checkout))
+    assert run_task(monkeypatch, *args) == 0
+
+    assert json.loads(task.read_text())["env"]["TOKEN"] == "preview-token"

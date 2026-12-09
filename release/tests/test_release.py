@@ -475,6 +475,20 @@ def test_with_task_is_the_created_releases_whose_package_has_the_task() -> None:
     assert release.with_task(PACKAGES, [], tasks, "build") == []
 
 
+def test_deployable_is_the_created_releases_with_deploy_or_pages_tasks() -> None:
+    app = {"package": "app", "version": "0.2.0", "tag": "app-v0.2.0"}
+    other = {"package": "other", "version": "0.1.0", "tag": "other-v0.1.0"}
+    created = [app, other]
+
+    assert release.deployable(PACKAGES, created, {"//apps/app:deploy", "//apps/other:test"}) == [
+        {**app, "root": "apps/app"}
+    ]
+    assert release.deployable(PACKAGES, created, {"//apps/other:pages"}) == [
+        {**other, "root": "apps/other"}
+    ]
+    assert release.deployable(PACKAGES, created, {"//apps/app:preview"}) == []
+
+
 def test_emit_prints_json_without_github_output(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
