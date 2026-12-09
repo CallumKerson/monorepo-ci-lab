@@ -457,7 +457,7 @@ def test_a_secrets_file_with_more_than_age_encrypted_profiles_fails(
     ],
 )
 def test_a_secrets_file_of_the_wrong_shape_fails_without_a_traceback(
-    repo: Path,
+    valid: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     text: str,
@@ -472,7 +472,7 @@ def test_a_secrets_file_of_the_wrong_shape_fails_without_a_traceback(
     "name", ["cloudflare_api_token", "Token", "1TOKEN", "API-KEY", "PATH", "DEPLOY_X", "FNOX_X"]
 )
 def test_a_secret_needs_an_upper_snake_case_name_the_tooling_doesn_t_use(
-    repo: Path,
+    valid: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     name: str,
