@@ -338,3 +338,104 @@ def test_a_deployment_describes_how_it_deploys(repo: Path) -> None:
         "tag": "site-v2.0.0",
         "kind": "pages",
     }
+
+
+# A Deployment's secrets file, as `//deploy:setup` writes it: placeholders
+# stand in for the post-quantum recipients and ciphertexts.
+RECIPIENT = "age1pq1" + "q" * 40
+SECRETS_FILE = f"""\
+[profiles.deploy.providers.age]
+type = "age"
+recipients = ["{RECIPIENT}"]
+
+[profiles.deploy.secrets]
+CLOUDFLARE_API_TOKEN = {{ provider = "age", value = "ciphertext" }}
+
+[profiles.preview.providers.age]
+type = "age"
+recipients = ["{RECIPIENT}"]
+"""
+
+
+def secrets_file(text: str, where: str = "environments/staging/shop") -> None:
+    write(f"{where}/fnox.toml", text)
+
+
+def test_a_valid_secrets_file_passes(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    secrets_file(SECRETS_FILE)
+
+    assert check(monkeypatch, capsys) == []
+
+
+def test_a_secrets_file_that_isn_t_toml_fails(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    secrets_file("[profiles.deploy\n")
+
+    [problem] = check(monkeypatch, capsys)
+    assert problem.startswith("environments/staging/shop: fnox.toml isn't valid TOML: ")
+
+
+@pytest.mark.parametrize(
+    ("text", "problem"),
+    [
+        (
+            '[secrets]\nTOKEN = { default = "plain" }\n',
+            "fnox.toml has `secrets` at the top level: only profiles `deploy` and"
+            " `preview` may hold anything",
+        ),
+        (
+            SECRETS_FILE.replace("profiles.preview.", "profiles.staging."),
+            "fnox.toml has profile `staging`: only `deploy` and `preview` are allowed",
+        ),
+        (
+            SECRETS_FILE + '\n[profiles.deploy.env]\nX = "1"\n',
+            "fnox.toml's profile `deploy` has `env`: only `providers` and `secrets` are allowed",
+        ),
+        (
+            SECRETS_FILE.replace('type = "age"', 'type = "1password"', 1),
+            "fnox.toml's profile `deploy` has provider `age` of type `1password`:"
+            " only age providers are allowed",
+        ),
+        (
+            SECRETS_FILE.replace(f'["{RECIPIENT}"]', '["age1classic"]', 1),
+            "fnox.toml's profile `deploy` provider `age` needs exactly one"
+            " post-quantum recipient (age1pq1…)",
+        ),
+        (
+            SECRETS_FILE.replace('provider = "age"', 'provider = "op"'),
+            "fnox.toml's profile `deploy` secret `CLOUDFLARE_API_TOKEN` needs an age"
+            " provider of its profile and an encrypted `value`",
+        ),
+        (
+            SECRETS_FILE.replace(', value = "ciphertext"', ', default = "plain"'),
+            "fnox.toml's profile `deploy` secret `CLOUDFLARE_API_TOKEN` needs an age"
+            " provider of its profile and an encrypted `value`",
+        ),
+    ],
+)
+def test_a_secrets_file_with_more_than_age_encrypted_profiles_fails(
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    text: str,
+    problem: str,
+) -> None:
+    secrets_file(text)
+
+    assert check(monkeypatch, capsys) == [f"environments/staging/shop: {problem}"]
+
+
+def test_a_preview_profile_needs_an_app_that_previews(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    deployment("production", "site", "1.0.0", stack=False)
+    git("tag", "site-v1.0.0")
+    secrets_file(SECRETS_FILE, "environments/production/site")
+
+    assert check(monkeypatch, capsys) == [
+        "environments/production/site: fnox.toml has profile `preview`, but site has no"
+        " `preview` task, so no preview GitHub environment"
+    ]

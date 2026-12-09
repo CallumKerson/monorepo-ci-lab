@@ -7,6 +7,13 @@ a deployment.toml pinning the app's released `version`, and, for an app that
 deploys with Pulumi, its stack config, Pulumi.<environment>.yaml. An app's
 Chain is the environments in `order` where it has a Deployment.
 
+A Deployment whose tasks need secrets also has a secrets file, fnox.toml,
+holding them age-encrypted in two fnox profiles: `deploy`, for the GitHub
+environment <app>-<environment>, and `preview`, for
+<app>-<environment>-preview. Each profile has one age provider, whose one
+post-quantum recipient is the public half of that GitHub environment's
+FNOX_AGE_KEY. Nothing else may be in it.
+
 Apps are found as the release tooling finds them (release.py): every
 top-level directory in apps/. An app is deployable when it has `preview` and
 `deploy` tasks (it deploys with Pulumi), or a `pages` task (GitHub Pages).
@@ -27,6 +34,9 @@ import release
 
 ENVIRONMENTS = Path("environments")
 ORDER_FILE = ENVIRONMENTS / "environments.toml"
+SECRETS_FILE = "fnox.toml"
+# The secrets file's profiles: one per GitHub environment of a Deployment.
+PROFILES = ("deploy", "preview")
 
 
 @dataclass(frozen=True)
@@ -143,6 +153,71 @@ def release_tags(found: Iterable[Deployment]) -> set[str]:
     return tags | {ref.removeprefix("refs/tags/") for ref in refs[1::2]}
 
 
+def secrets_file_problems(text: str, app: str, previews: bool) -> list[str]:
+    """What's wrong with a Deployment's secrets file, `text`: anything but
+    age-encrypted secrets in profiles `deploy` and `preview` (only when the
+    app `previews`, so has a preview GitHub environment)."""
+    try:
+        config = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as error:
+        return [f"{SECRETS_FILE} isn't valid TOML: {error}"]
+    lines = [
+        f"{SECRETS_FILE} has `{key}` at the top level: only profiles `deploy` and"
+        " `preview` may hold anything"
+        for key in config
+        if key != "profiles"
+    ]
+    for name, profile in config.get("profiles", {}).items():
+        if name not in PROFILES:
+            lines.append(
+                f"{SECRETS_FILE} has profile `{name}`: only `deploy` and `preview` are allowed"
+            )
+            continue
+        if name == "preview" and not previews:
+            lines.append(
+                f"{SECRETS_FILE} has profile `preview`, but {app} has no `preview` task,"
+                " so no preview GitHub environment"
+            )
+        where = f"{SECRETS_FILE}'s profile `{name}`"
+        lines += [
+            f"{where} has `{key}`: only `providers` and `secrets` are allowed"
+            for key in profile
+            if key not in ("providers", "secrets")
+        ]
+        providers = profile.get("providers", {})
+        for provider, settings in providers.items():
+            if settings.get("type") != "age":
+                lines.append(
+                    f"{where} has provider `{provider}` of type `{settings.get('type')}`:"
+                    " only age providers are allowed"
+                )
+                continue
+            recipients = settings.get("recipients")
+            if not (
+                isinstance(recipients, list)
+                and len(recipients) == 1
+                and str(recipients[0]).startswith("age1pq1")
+            ):
+                lines.append(
+                    f"{where} provider `{provider}` needs exactly one post-quantum"
+                    " recipient (age1pq1…)"
+                )
+        for secret, settings in profile.get("secrets", {}).items():
+            provider = settings.get("provider") if isinstance(settings, dict) else None
+            value = settings.get("value") if isinstance(settings, dict) else None
+            if (
+                provider not in providers
+                or not isinstance(value, str)
+                or not value
+                or set(settings) - {"provider", "value", "description"}
+            ):
+                lines.append(
+                    f"{where} secret `{secret}` needs an age provider of its profile and"
+                    " an encrypted `value`"
+                )
+    return lines
+
+
 def problems(apps: Mapping[str, str], tasks: set[str]) -> list[str]:
     """What's wrong with environments/, one line each; empty when it's valid."""
     order = environment_order()
@@ -175,6 +250,9 @@ def problems(apps: Mapping[str, str], tasks: set[str]) -> list[str]:
         stack = f"Pulumi.{d.environment}.yaml"
         if how == "pulumi" and not (d.path / stack).exists():
             lines.append(f"{where}{stack} is missing")
+        if (text := read(d.path / SECRETS_FILE)) is not None:
+            previews = f"//{apps[d.app]}:preview" in tasks
+            lines += [where + line for line in secrets_file_problems(text, d.app, previews)]
         if d.settings is None:
             lines.append(f"{where}deployment.toml is missing")
         elif d.version is None:
