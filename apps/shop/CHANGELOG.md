@@ -1,5 +1,13 @@
 # Changelog
 
+## shop [v0.4.0](https://github.com/CallumKerson/monorepo-ci-lab/releases/tag/shop-v0.4.0) (2026-12-09)
+
+### Features
+
+- Build the API and web as Cloudflare Worker bundles (#244) (854c733)
+- Deploy the shop with a shared Pulumi Worker library (#246) (f6c1b53)
+
+
 ## shop [v0.3.0](https://github.com/CallumKerson/monorepo-ci-lab/releases/tag/shop-v0.3.0) (2026-12-08)
 
 ### Features
