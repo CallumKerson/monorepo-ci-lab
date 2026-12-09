@@ -795,8 +795,9 @@ def run_task(
     secrets in the Deployment's secrets file as a variable of its own, so
     a workflow hands an app its secrets without naming them, masked in
     its output. FNOX_AGE_KEY, which decrypts them, isn't in the task's
-    environment: each task brings its own credentials. Not PYTHONPATH either: deploy's mise env sets it for
-    deploy.py, and an app's task sets its own.
+    environment: each task brings its own credentials. Not PYTHONPATH
+    either: deploy's mise env sets it for deploy.py, and an app's task sets
+    its own.
 
     With `checkout`, the app and its task are found in, and run from, that
     directory (a release's worktree), not this checkout. With `log`, a
