@@ -4,7 +4,7 @@ Date: 2026-11-23
 
 ## Status
 
-Accepted.
+Accepted, amended by [ADR 26](0026-run-the-scenarios-locally-not-in-ci.md).
 
 ## Context
 
