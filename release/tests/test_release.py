@@ -273,6 +273,25 @@ def test_publish_creates_each_missing_release_once(
     assert release.plan(repo) == {"app": "0.1.1"}
 
 
+def test_publish_refuses_a_tag_at_another_commit(
+    repo: dict[str, list[str]], fake_github: list[dict[str, Any]]
+) -> None:
+    """GitHub would release the tag's commit, not the release commit."""
+    commit("apps/app/file", "feat: first feature")
+    commit("apps/other/file", "fix: first fix")
+    prepare_on_branch(repo, "app")
+    prepare_on_branch(repo, "other")
+    git("tag", "app-v0.1.0")  # a stray tag, before the release merged
+    squash_merge("app")
+    squash_merge("other")
+
+    with pytest.raises(SystemExit, match="app-v0.1.0") as error:
+        release.publish(PACKAGES)
+
+    assert "other-v0.1.0" not in str(error.value)
+    assert fake_github == []  # none created, not even other's
+
+
 def head() -> str:
     return git("rev-parse", "HEAD").strip()
 

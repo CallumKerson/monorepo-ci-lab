@@ -365,36 +365,57 @@ def releases(packages: Mapping[str, str]) -> list[dict[str, str]]:
     return found
 
 
+def tag_commit(name: str) -> str | None:
+    """The commit the tag `name` points at, if the tag exists."""
+    ref = f"refs/tags/{name}^{{commit}}"
+    try:
+        return run("git", "rev-parse", "--verify", "--quiet", ref).strip()
+    except subprocess.CalledProcessError:
+        return None
+
+
 def publish(packages: Mapping[str, str]) -> list[dict[str, str]]:
     """Create a GitHub release, and so its tag, for each release that has none.
 
     Every merged release, not only the latest, so one a failed run missed is
     made by the next. Fetches the tags after, so git-cliff sees them. Returns
     the releases created, each as its package, version, tag and commit.
+
+    Stops before creating any if a missing release's tag already exists at
+    another commit: GitHub would release the tag's commit, ignoring the
+    target, and the jobs that build at the tag would fail far from the cause.
     """
     repo = os.environ["GITHUB_REPOSITORY"]
-    created = []
-    for release in releases(packages):
-        tags = (release["tag"], release["legacy_tag"])
-        if all(github(f"/repos/{repo}/releases/tags/{t}") is None for t in tags):
-            body = {
-                "tag_name": release["tag"],
-                "target_commitish": release["target"],
-                "name": release["title"],
-                "body": release["notes"],
-            }
-            github(f"/repos/{repo}/releases", body)
-            created.append(
-                {
-                    "package": release["package"],
-                    "version": release["version"],
-                    "tag": release["tag"],
-                    "commit": release["target"],
-                }
-            )
-    if created:
+    missing = [
+        release
+        for release in releases(packages)
+        if all(
+            github(f"/repos/{repo}/releases/tags/{t}") is None
+            for t in (release["tag"], release["legacy_tag"])
+        )
+    ]
+    clashes = [r["tag"] for r in missing if tag_commit(r["tag"]) not in (None, r["target"])]
+    if clashes:
+        sys.exit(f"Tags already at another commit than their release: {', '.join(clashes)}")
+    for release in missing:
+        body = {
+            "tag_name": release["tag"],
+            "target_commitish": release["target"],
+            "name": release["title"],
+            "body": release["notes"],
+        }
+        github(f"/repos/{repo}/releases", body)
+    if missing:
         run("git", "fetch", "--quiet", "--tags")
-    return created
+    return [
+        {
+            "package": release["package"],
+            "version": release["version"],
+            "tag": release["tag"],
+            "commit": release["target"],
+        }
+        for release in missing
+    ]
 
 
 def task_names() -> set[str]:
