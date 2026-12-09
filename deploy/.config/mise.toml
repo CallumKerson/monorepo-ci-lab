@@ -39,7 +39,8 @@ run = "uv run --no-project deploy.py run"
 # $DEPLOY_OP_VAULT through the user's own `op` (not pinned here: another `op`
 # binary needs the 1Password app's approval again), and the app's task writes
 # its secrets to $DEPLOY_FNOX_CONFIG. The app's own `setup` task may need more
-# (see its description).
+# (see its description). Add `--new-keys` after the app to replace every
+# FNOX_AGE_KEY, after a suspected leak or a lost key.
 [tasks.setup]
 description = "Create or update a Deployment's GitHub environments and FNOX_AGE_KEYs, then run the app's setup task"
 tools = { gh = "2.106.1", age = "1.4.0" }

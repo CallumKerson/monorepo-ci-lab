@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 from collections.abc import Mapping
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -301,16 +302,21 @@ def public_key(private: str) -> str:
     ).stdout.strip()
 
 
+def start_of(public: str) -> str:
+    """The first 12 characters of a post-quantum public key after age1pq1."""
+    return public.removeprefix("age1pq1")[:12]
+
+
 def recipients() -> dict[str, list[str]]:
     profiles = deploy.tomllib.loads(SECRETS_FILE.read_text())["profiles"]
     return {name: profile["providers"]["age"]["recipients"] for name, profile in profiles.items()}
 
 
-def setup_shop(monkeypatch: pytest.MonkeyPatch) -> None:
+def setup_shop(monkeypatch: pytest.MonkeyPatch, *args: str) -> None:
     """Set up the shop in staging, with a `setup` task of its own."""
     monkeypatch.setattr(release, "task_names", lambda: TASKS | {"//apps/shop:setup"})
     with pytest.raises(SystemExit) as exit:
-        setup(monkeypatch, "staging", "shop")
+        setup(monkeypatch, "staging", "shop", *args)
     assert exit.value.code == 0
 
 
@@ -326,15 +332,23 @@ def test_setup_makes_a_key_pair_for_each_github_environment(
         assert args[args.index("--repo") + 1] == REPOSITORY
         secrets[args[args.index("--env") + 1]] = call["stdin"]
     assert secrets.keys() == {"shop-staging", "shop-staging-preview"}
+    # Only the key itself, without age-keygen's comment lines.
     assert all(
-        key.startswith("# created:") and "AGE-SECRET-KEY-PQ-1" in key for key in secrets.values()
+        key.startswith("AGE-SECRET-KEY-PQ-1") and len(key.splitlines()) == 1
+        for key in secrets.values()
     )
+    today = datetime.now(UTC).strftime("%Y-%m-%d")
     saved = {}
     for call in calls(tmp_path / "op.log"):
         assert call["args"] == ["item", "create", "--vault", "Lab Vault", "-"]
         item = json.loads(call["stdin"])
         saved[item["title"]] = item["fields"][0]["value"]
-    assert saved == {f"{REPOSITORY} {name} FNOX_AGE_KEY": key for name, key in secrets.items()}
+        assert "whose public key matches" in item["fields"][1]["value"]
+    # Dated and named by the public key, so no two items share a title.
+    assert saved == {
+        f"{REPOSITORY} {name} FNOX_AGE_KEY {today} {start_of(public_key(key))}": key
+        for name, key in secrets.items()
+    }
     # Only the public halves are in the file, each in its own profile.
     assert recipients() == {
         "deploy": [public_key(secrets["shop-staging"])],
@@ -431,9 +445,8 @@ def test_setup_fails_clearly_when_1password_does(
     with pytest.raises(SystemExit) as exit:
         setup(monkeypatch, "staging", "shop")
 
-    assert str(exit.value.code).startswith(
-        "couldn't save owner/lab shop-staging FNOX_AGE_KEY in 1Password vault Lab Vault"
-    )
+    assert str(exit.value.code).startswith("couldn't save owner/lab shop-staging FNOX_AGE_KEY ")
+    assert "in 1Password vault Lab Vault" in str(exit.value.code)
     assert calls(tmp_path / "gh.log") == []
     assert not SECRETS_FILE.exists()
 
@@ -448,3 +461,57 @@ def test_an_app_without_a_setup_task_gets_no_key(
     assert calls(tmp_path / "op.log") == []
     assert calls(tmp_path / "gh.log") == []
     assert not Path("environments/production/site/fnox.toml").exists()
+
+
+def test_new_keys_replaces_keys_the_file_and_github_both_have(
+    github: FakeGitHub, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup_shop(monkeypatch)
+    before = recipients()
+    SECRETS_FILE.write_text(
+        SECRETS_FILE.read_text()
+        + '\n[profiles.deploy.secrets]\nTOKEN = { provider = "age", value = "old" }\n'
+    )
+    github.age_keys |= {"shop-staging", "shop-staging-preview"}
+    (tmp_path / "gh.log").unlink()
+
+    setup_shop(monkeypatch, "--new-keys")
+
+    stored = {
+        c["args"][c["args"].index("--env") + 1]: c["stdin"] for c in calls(tmp_path / "gh.log")
+    }
+    assert recipients() == {
+        "deploy": [public_key(stored["shop-staging"])],
+        "preview": [public_key(stored["shop-staging-preview"])],
+    }
+    assert not set(before["deploy"] + before["preview"]) & set(
+        recipients()["deploy"] + recipients()["preview"]
+    )
+    assert "secrets" not in deploy.tomllib.loads(SECRETS_FILE.read_text())["profiles"]["deploy"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "[profiles\n",
+        "profiles = 1\n",
+        '[profiles]\ndeploy = "x"\n',
+        "[profiles.deploy]\nproviders = 1\n",
+    ],
+)
+def test_setup_fails_clearly_on_a_secrets_file_of_the_wrong_shape(
+    github: FakeGitHub, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str
+) -> None:
+    write(str(SECRETS_FILE), text)
+    monkeypatch.setattr(release, "task_names", lambda: TASKS | {"//apps/shop:setup"})
+
+    with pytest.raises(SystemExit) as exit:
+        setup(monkeypatch, "staging", "shop")
+
+    assert str(exit.value.code).endswith(
+        "environments/staging/shop/fnox.toml isn't a valid secrets file;"
+        " run `mise run //deploy:check`"
+    )
+    assert github.writes() == []
+    assert calls(tmp_path / "op.log") == []
+    assert SECRETS_FILE.read_text() == text
