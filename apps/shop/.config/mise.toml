@@ -6,6 +6,8 @@
 #   routes.json contract.
 # - web: the TypeScript UI, built on client and the repository-wide ts-ui-kit,
 #   and the Cloudflare Worker that serves it.
+# - infra: the Pulumi program (Python) that deploys both Workers, built on
+#   the repository-wide cloudflare-worker library.
 #
 # Each component inherits this file's [env] and [tools]. Keep language
 # toolchains in the components (toolsets/), so a Rust-only run doesn't install
@@ -19,7 +21,12 @@ SHOP_API_URL = "http://localhost:8080"
 
 [tasks.test]
 description = "Test the whole shop app: every component's checks and tests"
-depends = ["//apps/shop/api:test", "//apps/shop/client:test", "//apps/shop/web:test"]
+depends = [
+  "//apps/shop/api:test",
+  "//apps/shop/client:test",
+  "//apps/shop/web:test",
+  "//apps/shop/infra:test",
+]
 run = "echo 'shop: every component passed'"
 
 # The release workflow attaches everything in dist/ to each shop release
@@ -35,3 +42,22 @@ rm -rf dist && mkdir dist
 tar -czf dist/shop-api.tar.gz -C api/dist .
 tar -czf dist/shop-web.tar.gz -C web/dist .
 """
+
+# --- Deploying (the task contract in the root .config/mise.toml) -------------
+# The infra component's tasks do the work, from the pulumi:* templates; these
+# are the app's, which the deploy tooling runs.
+[tasks.preview]
+description = "Show what deploy would change in $DEPLOY_ENVIRONMENT"
+depends = ["//apps/shop/infra:preview"]
+
+[tasks.deploy]
+description = "Deploy the pinned shop release to $DEPLOY_ENVIRONMENT"
+depends = ["//apps/shop/infra:deploy"]
+
+[tasks.drift]
+description = "Fail when the shop's live state in $DEPLOY_ENVIRONMENT differs from its stack"
+depends = ["//apps/shop/infra:drift"]
+
+[tasks.setup]
+description = "Create $DEPLOY_ENVIRONMENT's Workers, Pulumi stack and parent tokens"
+depends = ["//apps/shop/infra:setup"]

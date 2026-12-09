@@ -104,8 +104,11 @@ TS_ALL = frozenset(
     f"node:@mono/{p}"
     for p in ("ts-core", "ts-ui-kit", "web-ui", "ts-lambda", "ts-cli", "pages-site")
 )
-PY_DIRS = ("libs/py-common", "apps/py-cli", "apps/py-lambda", "apps/py-agent")
-PY_ALL = frozenset(f"uv:{d.rsplit('/', 1)[1]}" for d in PY_DIRS)
+# Every uv workspace member, and the shop, whose infra component is one.
+PY_ALL = frozenset(
+    f"uv:{p}"
+    for p in ("py-common", "py-cli", "py-lambda", "py-agent", "cloudflare-worker", "shop-infra")
+) | {"custom:shop"}
 
 SCENARIOS = (
     Scenario(

@@ -1,0 +1,23 @@
+# Cloudflare credentials for the shop's Pulumi tasks (.config/mise.toml).
+#
+# The parent token is CLOUDFLARE_API_TOKEN from the task's environment, made
+# by `cloudflare-worker-setup` and committed age-encrypted in the
+# Deployment's secrets file, environments/<environment>/shop/fnox.toml: a
+# deploy parent in its `deploy` profile and a read-only one in `preview`,
+# each scoped to that environment's Workers. The deploy tooling decrypts the
+# job's profile with the GitHub environment's FNOX_AGE_KEY and hands it to
+# the task; this file never reads the secrets file. Declared without `env`,
+# so fnox fails when it is missing (with FNOX_IF_MISSING=error) and it never
+# reaches Pulumi.
+[secrets]
+CLOUDFLARE_API_TOKEN = { env = false, description = "Parent token from the GitHub environment" }
+
+# One lease with no policies: the 30-minute child copies its parent's scope,
+# minus the API Tokens permissions, and replaces the parent under the same
+# variable name. fnox can't template a lease's account, so this is the shop's
+# only copy of it; the Pulumi program and setup read it from here.
+[leases.cloudflare]
+type = "cloudflare"
+token_type = "account"
+account_id = "e5aca98d9898918048472bd06d7cd012"
+duration = "30m"
