@@ -4,7 +4,8 @@ Date: 2026-12-09
 
 ## Status
 
-Accepted. Amends [ADR 20](0020-run-codeql-for-affected-languages.md).
+Accepted, amended by [ADR 33](0033-choose-codeql-languages-by-file-extension.md).
+Amends [ADR 20](0020-run-codeql-for-affected-languages.md).
 
 ## Context
 
