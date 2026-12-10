@@ -81,7 +81,7 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     deployment("production", "shop", "1.0.0")
     commit_all("chore: add the apps and environments")
     git("tag", "shop-v1.1.0")
-    git("tag", "shop-1.0.0")  # the tag form from before tags took a `v`
+    git("tag", "shop-v1.0.0")
     return root
 
 
@@ -201,18 +201,6 @@ def test_a_tag_only_the_origin_has_counts(
 ) -> None:
     # CI's test jobs check out one commit, without tags.
     origin_with_tag(valid, tmp_path, "shop-v1.2.0")
-    deployment("staging", "shop", "1.2.0")
-
-    assert check(monkeypatch, capsys) == []
-
-
-def test_a_legacy_tag_only_the_origin_has_counts(
-    valid: Path,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    origin_with_tag(valid, tmp_path, "shop-1.2.0")
     deployment("staging", "shop", "1.2.0")
 
     assert check(monkeypatch, capsys) == []
@@ -348,7 +336,7 @@ def test_a_release_without_deploy_tasks_fails_in_a_shallow_clone_without_tags(
     [fetch] = [args for args, _ in calls.calls if args[:2] == ("git", "fetch")]
     assert "--depth" in fetch
     assert {arg for arg in fetch if arg.startswith("+refs/tags/")} == {
-        f"+refs/tags/{tag}:refs/tags/{tag}" for tag in ("shop-v0.9.0", "shop-1.0.0", "site-v1.0.0")
+        f"+refs/tags/{tag}:refs/tags/{tag}" for tag in ("shop-v0.9.0", "shop-v1.0.0", "site-v1.0.0")
     }
     assert git("rev-parse", "--is-shallow-repository") == "true\n"
 
@@ -389,7 +377,7 @@ def test_a_release_tag_that_can_t_be_fetched_is_reported(
     assert check(monkeypatch, capsys) == [
         f"environments/{where}: couldn't fetch {tag} from origin: fatal: the remote hung up"
         for where, tag in (
-            ("production/shop", "shop-1.0.0"),
+            ("production/shop", "shop-v1.0.0"),
             ("production/site", "site-v1.0.0"),
             ("staging/shop", "shop-v1.1.0"),
         )
@@ -496,7 +484,7 @@ def test_a_deployment_can_override_auto_merge(repo: Path) -> None:
 
 def test_a_deployment_describes_how_it_deploys(repo: Path) -> None:
     apps = release.find_apps()
-    tags = {"shop-v1.1.0", "shop-1.0.0", "site-v2.0.0"}
+    tags = {"shop-v1.1.0", "shop-v1.0.0", "site-v2.0.0"}
     shop = deploy.Deployment("shop", "production", {"version": "1.0.0"})
     site = deploy.Deployment("site", "staging", {"version": "2.0.0"})
 
@@ -504,7 +492,7 @@ def test_a_deployment_describes_how_it_deploys(repo: Path) -> None:
         "app": "shop",
         "environment": "production",
         "version": "1.0.0",
-        "tag": "shop-1.0.0",
+        "tag": "shop-v1.0.0",
         "kind": "pulumi",
         "root": "apps/shop",
     }
@@ -776,7 +764,7 @@ def test_list_lists_every_deployment(
 
     assert outputs(output) == {
         "deployments": [
-            shop("production", "1.0.0", "shop-1.0.0"),
+            shop("production", "1.0.0", "shop-v1.0.0"),
             shop("staging", "1.1.0", "shop-v1.1.0"),
             {
                 "app": "site",
@@ -800,7 +788,7 @@ def test_list_takes_only_apps_with_a_task(
 
     assert outputs(output) == {
         "deployments": [
-            shop("production", "1.0.0", "shop-1.0.0"),
+            shop("production", "1.0.0", "shop-v1.0.0"),
             shop("staging", "1.1.0", "shop-v1.1.0"),
         ]
     }
@@ -1271,7 +1259,7 @@ def test_run_if_present_passes_without_the_task(
 
 
 class FakeIssues:
-    """Stands in for release.github for `comment` and `issue`: serves
+    """Stands in for deploy.github for `comment` and `issue`: serves
     `comments` and `issues` a page at a time, and records each request."""
 
     def __init__(self) -> None:
@@ -1298,7 +1286,7 @@ def issues(repo: Path, monkeypatch: pytest.MonkeyPatch) -> FakeIssues:
     monkeypatch.setenv("GITHUB_REPOSITORY", "owner/lab")
     monkeypatch.setenv("GITHUB_RUN_ID", "42")
     fake = FakeIssues()
-    monkeypatch.setattr(release, "github", fake)
+    monkeypatch.setattr(deploy, "github", fake)
     return fake
 
 
@@ -1446,7 +1434,7 @@ CHANGELOG = """\
 
 - One
 
-## shop-1.0.0 (2026-11-30)
+## shop [v1.0.0](https://github.com/owner/lab/releases/tag/shop-v1.0.0) (2026-11-30)
 
 ### Features
 
@@ -1455,7 +1443,7 @@ CHANGELOG = """\
 
 
 class FakeGitHub:
-    """Stands in for release.github: records each request and answers it."""
+    """Stands in for deploy.github: records each request and answers it."""
 
     def __init__(self) -> None:
         self.requests: list[tuple[str, object]] = []
@@ -1500,7 +1488,7 @@ def github(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FakeG
     git("remote", "add", "origin", str(origin))
     monkeypatch.setenv("GITHUB_REPOSITORY", "owner/lab")
     fake = FakeGitHub()
-    monkeypatch.setattr(release, "github", fake)
+    monkeypatch.setattr(deploy, "github", fake)
     return fake
 
 
@@ -2034,7 +2022,7 @@ def test_changed_lists_every_deployment_after_a_zero_before(
 
     assert outputs(output) == {
         "deployments": [
-            shop("production", "1.0.0", "shop-1.0.0"),
+            shop("production", "1.0.0", "shop-v1.0.0"),
             shop("staging", "1.1.0", "shop-v1.1.0"),
         ]
     }

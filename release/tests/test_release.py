@@ -1,8 +1,8 @@
-import re
 import subprocess
 from pathlib import Path
 from typing import Any
 
+import fake_gh
 import pytest
 
 import release
@@ -85,7 +85,7 @@ def prepare_package_on_branch(name: str, roots: list[str], root: str) -> str:
 
 
 def squash_merge(name: str) -> None:
-    """Merge a release branch as GitHub and the merge queue do: one new commit on main."""
+    """Merge a release branch as GitHub does: one new commit on main."""
     title = git("log", "-1", "--format=%s", f"release/{name}").strip()
     git("merge", "-q", "--squash", f"release/{name}")
     # GitHub adds the pull request number to the title.
@@ -148,7 +148,8 @@ def test_a_library_change_releases_only_its_dependents(repo: dict[str, list[str]
     url = "https://github.com/owner/repo/releases/tag/app-v0.2.0"
     assert f"## app [v0.2.0]({url}) (" in Path("apps/app/CHANGELOG.md").read_text()
     assert notes.startswith("### Features")  # the pull request names the version
-    assert release.released_versions(PACKAGES) == {"app": "0.2.0", "other": "0.1.0"}
+    assert release.recorded_version(PACKAGES["app"]) == "0.2.0"
+    assert release.recorded_version(PACKAGES["other"]) == "0.1.0"
     assert "app-v0.2.0" in git("tag", "--list").split()
 
 
@@ -222,32 +223,26 @@ def test_a_breaking_change_on_0x_bumps_the_minor_version(repo: dict[str, list[st
 
 
 @pytest.fixture
-def fake_github(
+def github(
     tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
-) -> list[dict[str, Any]]:
-    """Stand in for GitHub's API, tagging each release's target; returns those created."""
-    created: list[dict[str, Any]] = []
-
-    def github(path: str, body: dict[str, Any] | None = None) -> Any:
-        if body is None:  # GET /repos/owner/repo/releases/tags/TAG
-            tag_name = path.rsplit("/", 1)[1]
-            return next((r for r in created if r["tag_name"] == tag_name), None)
-        assert path == "/repos/owner/repo/releases"
-        created.append(body)
-        # -f: publish may release over a tag already at its target.
-        git("tag", "-f", body["tag_name"], body["target_commitish"])
-        return body
-
-    monkeypatch.setattr(release, "github", github)
-    monkeypatch.setenv("GITHUB_REPOSITORY", "owner/repo")
+) -> fake_gh.FakeGh:
+    """A fake gh, on which no release exists yet, and an origin to fetch tags from."""
+    gh = fake_gh.install(tmp_path_factory.mktemp("gh"), monkeypatch)
+    gh.answer("release", "view", exit=1, stderr="release not found\n")
+    gh.answer("release", "create")
     remote = tmp_path_factory.mktemp("remote")
     git("init", "-q", "--bare", str(remote))
     git("remote", "add", "origin", str(remote))
-    return created
+    return gh
+
+
+def created(gh: fake_gh.FakeGh) -> list[dict[str, Any]]:
+    """The `gh release create` calls so far."""
+    return [call for call in gh.calls if call["args"][:2] == ["release", "create"]]
 
 
 def test_publish_creates_each_missing_release_once(
-    repo: dict[str, list[str]], fake_github: list[dict[str, Any]]
+    repo: dict[str, list[str]], github: fake_gh.FakeGh
 ) -> None:
     commit("apps/app/file", "feat: first feature")
     prepare_on_branch(repo, "app")
@@ -258,20 +253,23 @@ def test_publish_creates_each_missing_release_once(
     assert release.publish(PACKAGES) == [
         {"package": "app", "version": "0.1.0", "tag": "app-v0.1.0", "commit": merged}
     ]
-    assert release.publish(PACKAGES) == []  # already released
-
-    [created] = fake_github
-    assert created["tag_name"] == "app-v0.1.0"
-    assert created["name"] == "app v0.1.0"
-    assert created["body"].startswith("### Features")  # the title names the version
+    [create] = created(github)
     # At the commit the release pull request merged as, not HEAD.
-    assert created["target_commitish"] == merged
-    assert "First feature" in created["body"]
+    title = ["--title", "app v0.1.0", "--notes-file", "-"]
+    assert create["args"] == ["release", "create", "app-v0.1.0", "--target", merged, *title]
+    assert create["stdin"].startswith("### Features")  # the title names the version
+    assert "First feature" in create["stdin"]
+
+    # GitHub made the release, and its tag.
+    github.answer("release", "view", "app-v0.1.0", stdout='{"tagName":"app-v0.1.0"}')
+    git("tag", "app-v0.1.0", merged)
+    assert release.publish(PACKAGES) == []
+    assert len(created(github)) == 1
     assert release.plan(repo) == {"app": "0.1.1"}
 
 
 def test_publish_refuses_a_tag_at_another_commit(
-    repo: dict[str, list[str]], fake_github: list[dict[str, Any]]
+    repo: dict[str, list[str]], github: fake_gh.FakeGh
 ) -> None:
     """GitHub would release the tag's commit, not the release commit."""
     commit("apps/app/file", "feat: first feature")
@@ -286,11 +284,11 @@ def test_publish_refuses_a_tag_at_another_commit(
         release.publish(PACKAGES)
 
     assert "other-v0.1.0" not in str(error.value)
-    assert fake_github == []  # none created, not even other's
+    assert created(github) == []  # none created, not even other's
 
 
 def test_publish_releases_over_a_tag_at_its_commit(
-    repo: dict[str, list[str]], fake_github: list[dict[str, Any]]
+    repo: dict[str, list[str]], github: fake_gh.FakeGh
 ) -> None:
     """A tag already at the release commit is the release's own: no clash."""
     commit("apps/app/file", "feat: first feature")
@@ -303,54 +301,26 @@ def test_publish_releases_over_a_tag_at_its_commit(
     assert release.publish(PACKAGES) == [
         {"package": "app", "version": "0.1.0", "tag": "app-v0.1.0", "commit": merged}
     ]
-    [created] = fake_github
-    assert created["target_commitish"] == merged
+    [create] = created(github)
+    assert create["args"][3:5] == ["--target", merged]
+
+
+def test_publish_stops_when_gh_fails_otherwise(
+    repo: dict[str, list[str]], github: fake_gh.FakeGh
+) -> None:
+    """Only a missing release counts as missing, not a failure to look."""
+    commit("apps/app/file", "feat: first feature")
+    prepare_on_branch(repo, "app")
+    squash_merge("app")
+    github.answer("release", "view", exit=1, stderr="HTTP 401: Bad credentials\n")
+
+    with pytest.raises(subprocess.CalledProcessError):
+        release.publish(PACKAGES)
+    assert created(github) == []
 
 
 def head() -> str:
     return git("rev-parse", "HEAD").strip()
-
-
-def test_check_passes_a_current_release(repo: dict[str, list[str]]) -> None:
-    commit("apps/app/file", "feat: alpha")
-    prepare_on_branch(repo, "app")
-    base = head()
-
-    squash_merge("app")
-
-    assert release.stale_releases(base, repo, PACKAGES) == []
-    assert git("branch", "--show-current").strip() == "main"
-
-
-def test_check_with_no_release_leaves_head_alone(repo: dict[str, list[str]]) -> None:
-    commit("apps/app/file", "feat: not released yet")
-
-    assert release.stale_releases("HEAD~1", repo, PACKAGES) == []
-    assert git("branch", "--show-current").strip() == "main"
-
-
-def test_check_fails_a_release_a_change_merged_ahead_of(repo: dict[str, list[str]]) -> None:
-    commit("apps/app/file", "feat: alpha")
-    prepare_on_branch(repo, "app")
-    commit("libs/lib/file", "fix(lib): beta")  # merged while the release was queued
-    base = head()
-
-    squash_merge("app")  # the queue builds the release on top of beta
-
-    beta = git("log", "-1", "--format=%h", "--abbrev=7", "--grep=beta").strip()
-    assert release.stale_releases(base, repo, PACKAGES) == [f"app: its changelog misses {beta}"]
-    assert git("branch", "--show-current").strip() == "main"  # back on the branch
-
-
-def test_check_ignores_a_change_queued_behind_the_release(repo: dict[str, list[str]]) -> None:
-    commit("apps/app/file", "feat: alpha")
-    prepare_on_branch(repo, "app")
-    base = head()
-
-    squash_merge("app")
-    commit("apps/app/file", "fix: beta")  # later in the same merge group
-
-    assert release.stale_releases(base, repo, PACKAGES) == []
 
 
 # Each manifest before the first release, the version line the release writes,
@@ -472,55 +442,24 @@ def test_releases_are_the_versions_release_pull_requests_merged(
     assert "First fix" in found[0]["notes"]
 
 
-def test_a_release_tagged_before_tags_took_a_v_is_not_published_again(
-    repo: dict[str, list[str]], fake_github: list[dict[str, Any]]
-) -> None:
-    commit("apps/app/file", "feat: first feature")
-    prepare_on_branch(repo, "app")
-    squash_merge("app")
-    # As released before: an old-style title, tag and changelog heading.
-    git("commit", "-q", "--amend", "-m", "chore(release): app 0.1.0 (#1)")
-    changelog = Path("apps/app/CHANGELOG.md")
-    old = re.sub(r"^## app \[v0\.1\.0\]\(\S+\)", "## app-0.1.0", changelog.read_text(), flags=re.M)
-    changelog.write_text(old)
-    assert [r["tag"] for r in release.releases(PACKAGES)] == ["app-v0.1.0"]
-    fake_github.append({"tag_name": "app-0.1.0"})
-    git("tag", "app-0.1.0")
-
-    assert release.publish(PACKAGES) == []
-    assert "First feature" in release.release_notes("apps/app", "app", "0.1.0")
-
-    commit("apps/app/file", "fix: after the old tag")
-    assert release.plan(repo) == {"app": "0.1.1"}
-
-
-def test_with_task_is_the_created_releases_whose_package_has_the_task() -> None:
+def test_published_lists_the_created_releases_to_build_sign_and_deploy() -> None:
     app = {"package": "app", "version": "0.2.0", "tag": "app-v0.2.0"}
     other = {"package": "other", "version": "0.1.0", "tag": "other-v0.1.0"}
-    tasks = {"//apps/app:test", "//apps/app:binary", "//apps/other:build"}
+    tasks = {"//apps/app:binary", "//apps/app:build", "//apps/app:deploy", "//apps/other:pages"}
 
-    assert release.with_task(PACKAGES, [app, other], tasks, "binary") == [
-        {**app, "root": "apps/app", "task": "binary"}
-    ]
-    assert release.with_task(PACKAGES, [app, other], tasks, "build") == [
-        {**other, "root": "apps/other", "task": "build"}
-    ]
-    assert release.with_task(PACKAGES, [app, other], tasks, "deploy") == []
-    assert release.with_task(PACKAGES, [], tasks, "build") == []
-
-
-def test_deployable_is_the_created_releases_with_deploy_or_pages_tasks() -> None:
-    app = {"package": "app", "version": "0.2.0", "tag": "app-v0.2.0"}
-    other = {"package": "other", "version": "0.1.0", "tag": "other-v0.1.0"}
-    created = [app, other]
-
-    assert release.deployable(PACKAGES, created, {"//apps/app:deploy", "//apps/other:test"}) == [
-        {**app, "root": "apps/app"}
-    ]
-    assert release.deployable(PACKAGES, created, {"//apps/other:pages"}) == [
-        {**other, "root": "apps/other"}
-    ]
-    assert release.deployable(PACKAGES, created, {"//apps/app:preview"}) == []
+    assert release.published(PACKAGES, [app, other], tasks) == {
+        "assets": [
+            {**app, "root": "apps/app", "task": "build"},
+            {**app, "root": "apps/app", "task": "binary"},
+        ],
+        "binary": [{**app, "root": "apps/app", "task": "binary"}],
+        "deployable": [{**app, "root": "apps/app"}, {**other, "root": "apps/other"}],
+    }
+    assert release.published(PACKAGES, [other], {"//apps/other:test"}) == {
+        "assets": [],
+        "binary": [],
+        "deployable": [],
+    }
 
 
 def test_emit_prints_json_without_github_output(

@@ -7,20 +7,18 @@ include = ["../../toolsets/python.toml"]
 git-cliff = "2.14.2"
 
 [tasks.plan]
-description = "Show the packages the next release would bump"
+description = "Print the packages with changes to release and their next versions, as JSON"
 run = "uv run --no-project release.py plan"
 
 [tasks.prepare]
-description = "Write one package's next changelog section and version"
-run = "uv run --no-project release.py prepare"
+description = "Write a package's next changelog section and version, and print its release notes"
+usage = 'arg "<package>" help="The package to release: a directory in apps/"'
+run = 'uv run --no-project release.py prepare "${usage_package?}"'
 
 [tasks.publish]
-description = "Create a GitHub release for each merged release that has none (needs GH_TOKEN and GITHUB_REPOSITORY)"
+description = "Create a GitHub release for each merged release that has none, and print the new ones to build or deploy, as JSON (needs GH_TOKEN)"
+tools = { gh = "2.106.1" }
 run = "uv run --no-project release.py publish"
-
-[tasks.check]
-description = "Fail if a release since the given base missed changes (the merge queue's check)"
-run = "uv run --no-project release.py check"
 
 [tasks.test]
 description = "Tests for release.py, against git-cliff in throwaway repositories"

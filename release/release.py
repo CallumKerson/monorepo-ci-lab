@@ -1,29 +1,18 @@
 """Release the monorepo's apps with git-cliff, one release pull request each.
-
-    release.py plan [--skip-queued]  print the packages with changes to release,
-                                     as JSON (skipping any whose release pull
-                                     request is in the merge queue)
-    release.py prepare NAME          write NAME's changelog and version, print
-                                     the notes
-    release.py publish               create a GitHub release for each merged
-                                     release that has none; print the new ones
-                                     to build or deploy, as JSON
-    release.py check BASE            fail if a release since BASE missed changes
+The commands and their arguments are the `//release:*` tasks in mise.
 
 Every top-level directory in apps/ is an app (docs/adr/0023). Its release
 covers commits under its root and under every project it depends on in
 mise's project graph, so a library change releases the apps that use it.
-Tags are `<name>-v<version>`; older `<name>-<version>` tags still count.
+Tags are `<name>-v<version>`.
 
 `prepare` records the version in the package's manifest (and lockfile), or
 `.release-version` where there is none. `publish` releases the commit the
 release pull request merged as, so the version is the one it showed.
 
-`check` runs in the merge queue and fails a group whose release pull request
-misses a change queued ahead of it.
-
-GitHub calls use GH_TOKEN and GITHUB_REPOSITORY. `publish` and `plan` also
-write their JSON to $GITHUB_OUTPUT, as `published` and `releases`.
+GitHub calls go through `gh`, so need GH_TOKEN, and GH_REPO outside a clone
+of the repository. `publish` and `plan` also write their JSON to
+$GITHUB_OUTPUT, as `published` and `releases`.
 """
 
 import json
@@ -31,8 +20,6 @@ import os
 import re
 import subprocess
 import sys
-import urllib.error
-import urllib.request
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
@@ -47,10 +34,17 @@ MANIFESTS = ("pyproject.toml", "Cargo.toml", "package.json")
 LOCKFILES = {"pyproject.toml": "uv.lock", "Cargo.toml": "Cargo.lock"}
 
 
-def run(*args: str, env: Mapping[str, str] | None = None) -> str:
-    return subprocess.run(
-        args, check=True, capture_output=True, text=True, env={**os.environ, **(env or {})}
-    ).stdout
+def run(*args: str, env: Mapping[str, str] | None = None, input: str | None = None) -> str:
+    full_env = {**os.environ, **(env or {})}
+    result = subprocess.run(
+        args, check=True, capture_output=True, text=True, input=input, env=full_env
+    )
+    return result.stdout
+
+
+def gh(*args: str, input: str = "") -> str:
+    # Without colour, even under CI's CLICOLOR_FORCE: escape codes broke parsing (#85).
+    return run("gh", *args, env={"NO_COLOR": "1", "CLICOLOR_FORCE": "0"}, input=input)
 
 
 def emit(key: str, value: Any) -> None:
@@ -62,28 +56,11 @@ def emit(key: str, value: Any) -> None:
             f.write(f"{key}={text}\n")
 
 
-def github(path: str, body: Mapping[str, Any] | None = None, method: str | None = None) -> Any:
-    """Call GitHub's API: GET, or POST with `body`, unless `method` says otherwise.
-
-    None for no content or a GET's 404; a write's 404 raises.
-    """
-    request = urllib.request.Request(
-        os.environ.get("GITHUB_API_URL", "https://api.github.com") + path,
-        data=None if body is None else json.dumps(body).encode(),
-        headers={
-            "Authorization": f"Bearer {os.environ['GH_TOKEN']}",
-            "Accept": "application/vnd.github+json",
-        },
-        method=method,
-    )
-    try:
-        with urllib.request.urlopen(request) as response:
-            text = response.read()
-            return json.loads(text) if text else None
-    except urllib.error.HTTPError as error:
-        if error.code == 404 and request.get_method() == "GET":
-            return None
-        raise
+def repository() -> str:
+    """`owner/name` on GitHub: GITHUB_REPOSITORY, or the one gh finds."""
+    if repo := os.environ.get("GITHUB_REPOSITORY"):
+        return repo
+    return gh("api", "repos/{owner}/{repo}", "--jq", ".full_name").strip()
 
 
 def find_apps() -> dict[str, str]:
@@ -117,36 +94,28 @@ def version_match(path: Path, text: str) -> re.Match[str]:
     return match
 
 
-def recorded_version(root: str, rev: str | None = None) -> str | None:
-    """The package's version at `rev` (the working tree by default), if any."""
+def recorded_version(root: str) -> str | None:
+    """The package's version in the working tree, if any."""
     path = version_path(root)
-    try:
-        text = run("git", "show", f"{rev}:{path}") if rev else path.read_text()
-    except subprocess.CalledProcessError, FileNotFoundError:
+    if not path.exists():
         return None
+    text = path.read_text()
     if path.name == VERSION_FILE:
         return text.strip() or None
     return version_match(path, text).group(1)
 
 
 def write_version(root: str, version: str) -> None:
-    """Record the package's version.
-
-    An app group uses .release-version, and its components' manifests follow it.
-    """
+    """Record the package's version: an app group's in .release-version, and
+    in every manifest git tracks below it."""
     path = version_path(root)
     if path.name == VERSION_FILE:
         path.write_text(f"{version}\n")
-        for manifest in component_manifests(root):
-            write_manifest_version(manifest, version)
+        for file in run("git", "ls-files", "--", root).splitlines():
+            if Path(file).name in MANIFESTS:
+                write_manifest_version(Path(file), version)
     else:
         write_manifest_version(path, version)
-
-
-def component_manifests(root: str) -> list[Path]:
-    """The manifests git tracks below `root`, at any depth."""
-    files = run("git", "ls-files", "--", root).splitlines()
-    return [Path(f) for f in files if Path(f).name in MANIFESTS]
 
 
 def write_manifest_version(path: Path, version: str) -> None:
@@ -159,12 +128,6 @@ def write_manifest_version(path: Path, version: str) -> None:
     if lockfile.name and lockfile.exists() and package:
         entry = rf'(\[\[package\]\]\nname = "{re.escape(package.group(1))}"\nversion = ")[^"]*"'
         lockfile.write_text(re.sub(entry, rf'\g<1>{version}"', lockfile.read_text(), count=1))
-
-
-def released_versions(packages: Mapping[str, str], rev: str | None = None) -> dict[str, str]:
-    """Each package's recorded version, for those that record one."""
-    versions = {name: recorded_version(root, rev) for name, root in packages.items()}
-    return {name: version for name, version in versions.items() if version}
 
 
 def project_graph() -> Mapping:
@@ -189,11 +152,6 @@ def tag(name: str, version: str) -> str:
     return f"{name}-v{version}"
 
 
-def legacy_tag(name: str, version: str) -> str:
-    """The tag releases had before tags took a `v`."""
-    return f"{name}-{version}"
-
-
 def include_args(roots: Iterable[str]) -> list[str]:
     # A root is a directory or, for toolsets and the README, a single file.
     paths = [path for root in roots for path in (root, f"{root}/**")]
@@ -202,35 +160,16 @@ def include_args(roots: Iterable[str]) -> list[str]:
 
 def cliff(name: str, roots: list[str], *args: str, heading: str = "") -> str:
     """Run git-cliff on the package; `heading` heads the section it writes."""
-    return run(
-        "git-cliff",
-        "--config",
-        str(CLIFF_CONFIG),
-        "--tag-pattern",
-        f"^{re.escape(name)}-v?[0-9]",
-        *include_args(roots),
-        *args,
-        env={
-            # A package's first version must match its tag pattern too.
-            "GIT_CLIFF__BUMP__INITIAL_TAG": tag(name, "0.1.0"),
-            "RELEASE_HEADING": heading,
-            # Its own scope is left out of its changelog (see cliff.toml).
-            "RELEASE_PACKAGE": name,
-        },
-    )
-
-
-def repository() -> str:
-    """`owner/name` on GitHub: GITHUB_REPOSITORY, or the `origin` remote's."""
-    if repo := os.environ.get("GITHUB_REPOSITORY"):
-        return repo
-    url = run("git", "remote", "get-url", "origin").strip()
-    return re.sub(r"^.*github\.com[:/]|\.git$", "", url)
-
-
-def release_heading(name: str, version: str) -> str:
-    url = f"https://github.com/{repository()}/releases/tag/{tag(name, version)}"
-    return f"{name} [v{version}]({url})"
+    env = {
+        # A package's first version must match its tag pattern too.
+        "GIT_CLIFF__BUMP__INITIAL_TAG": tag(name, "0.1.0"),
+        "RELEASE_HEADING": heading,
+        # Its own scope is left out of its changelog (see cliff.toml).
+        "RELEASE_PACKAGE": name,
+    }
+    pattern = f"^{re.escape(name)}-v[0-9]"
+    options = ("--config", str(CLIFF_CONFIG), "--tag-pattern", pattern, *include_args(roots))
+    return run("git-cliff", *options, *args, env=env)
 
 
 def has_unreleased_commits(name: str, roots: list[str]) -> bool:
@@ -240,7 +179,7 @@ def has_unreleased_commits(name: str, roots: list[str]) -> bool:
 
 def next_version(name: str, roots: list[str]) -> str:
     bumped = cliff(name, roots, "--bumped-version").strip().splitlines()[-1]
-    return bumped.removeprefix(f"{name}-").removeprefix("v")
+    return bumped.removeprefix(f"{name}-v")
 
 
 def package_roots(graph: Mapping, packages: Mapping[str, str]) -> dict[str, list[str]]:
@@ -248,11 +187,7 @@ def package_roots(graph: Mapping, packages: Mapping[str, str]) -> dict[str, list
 
 
 def plan(roots: Mapping[str, list[str]]) -> dict[str, str]:
-    return {
-        name: next_version(name, paths)
-        for name, paths in roots.items()
-        if has_unreleased_commits(name, paths)
-    }
+    return {n: next_version(n, p) for n, p in roots.items() if has_unreleased_commits(n, p)}
 
 
 def prepare(name: str, roots: list[str], root: str) -> str:
@@ -262,16 +197,9 @@ def prepare(name: str, roots: list[str], root: str) -> str:
     version = next_version(name, roots)
     changelog = Path(root) / "CHANGELOG.md"
     write = "--prepend" if changelog.exists() else "--output"
-    cliff(
-        name,
-        roots,
-        "--unreleased",
-        "--tag",
-        tag(name, version),
-        write,
-        str(changelog),
-        heading=release_heading(name, version),
-    )
+    url = f"https://github.com/{repository()}/releases/tag/{tag(name, version)}"
+    args = ("--unreleased", "--tag", tag(name, version), write, str(changelog))
+    cliff(name, roots, *args, heading=f"{name} [v{version}]({url})")
     # git-cliff ends the file with a blank line, which hk's end-of-file check fails.
     changelog.write_text(changelog.read_text().rstrip("\n") + "\n")
     write_version(root, version)
@@ -280,42 +208,29 @@ def prepare(name: str, roots: list[str], root: str) -> str:
 
 def release_commit(name: str, version: str) -> str:
     """The commit that released `version`, from its release pull request's title."""
-    escaped = (re.escape(part) for part in (name, version))
-    title = r"chore\(release\): {} v?{}".format(*escaped)
+    title = rf"chore\(release\): {re.escape(name)} v{re.escape(version)}"
     return run("git", "log", "-1", "--format=%H", "-E", f"--grep=^{title}( |$)").strip()
 
 
 def awaiting_publish(name: str, root: str) -> bool:
-    """Whether a merged release pull request recorded the version, untagged yet.
-
-    Preparing again then would open a second pull request for the same version.
-    """
+    """Whether a merged release pull request recorded the version, untagged yet:
+    preparing again would open a second pull request for the same version."""
     version = recorded_version(root)
     if not version or not release_commit(name, version):
         return False
-    tags = run("git", "tag", "--list", tag(name, version), legacy_tag(name, version))
-    return not tags.strip()
+    return not run("git", "tag", "--list", tag(name, version)).strip()
 
 
 def releases(packages: Mapping[str, str]) -> list[dict[str, str]]:
-    """Each package's recorded version that a release pull request merged.
-
-    Targets the merge commit, not HEAD, which may hold later changes.
-    """
+    """Each package's recorded version that a release pull request merged, at
+    the merge commit: HEAD may hold later changes."""
     found = []
-    for name, version in released_versions(packages).items():
-        if target := release_commit(name, version):
-            found.append(
-                {
-                    "package": name,
-                    "version": version,
-                    "tag": tag(name, version),
-                    "legacy_tag": legacy_tag(name, version),
-                    "target": target,
-                    "title": f"{name} v{version}",
-                    "notes": release_notes(packages[name], name, version),
-                }
-            )
+    for name, root in packages.items():
+        version = recorded_version(root)
+        if version and (target := release_commit(name, version)):
+            notes = release_notes(root, name, version)
+            entry = {"package": name, "version": version, "tag": tag(name, version)}
+            found.append(entry | {"target": target, "title": f"{name} v{version}", "notes": notes})
     return found
 
 
@@ -328,83 +243,32 @@ def tag_commit(name: str) -> str | None:
         return None
 
 
-def publish(packages: Mapping[str, str]) -> list[dict[str, str]]:
-    """Create a GitHub release, and so its tag, for each release that has none.
+def has_release(tag_name: str) -> bool:
+    try:
+        gh("release", "view", tag_name, "--json", "tagName")
+    except subprocess.CalledProcessError as error:
+        if "release not found" in error.stderr:
+            return False
+        raise
+    return True
 
-    Every merged release, so the next run makes one a failed run missed.
-    Returns those created. Stops first if a missing release's tag exists at
-    another commit, which GitHub would release instead.
-    """
-    repo = os.environ["GITHUB_REPOSITORY"]
-    missing = [
-        release
-        for release in releases(packages)
-        if all(
-            github(f"/repos/{repo}/releases/tags/{t}") is None
-            for t in (release["tag"], release["legacy_tag"])
-        )
-    ]
+
+def publish(packages: Mapping[str, str]) -> list[dict[str, str]]:
+    """Create a GitHub release, and so its tag, for every merged release that
+    has none, so a run makes what a failed one missed; return those created.
+    Stops first if a missing release's tag is at another commit, which GitHub
+    would release instead."""
+    missing = [release for release in releases(packages) if not has_release(release["tag"])]
     clashes = [r["tag"] for r in missing if tag_commit(r["tag"]) not in (None, r["target"])]
     if clashes:
         sys.exit(f"Tags already at another commit than their release: {', '.join(clashes)}")
-    for release in missing:
-        body = {
-            "tag_name": release["tag"],
-            "target_commitish": release["target"],
-            "name": release["title"],
-            "body": release["notes"],
-        }
-        github(f"/repos/{repo}/releases", body)
+    for r in missing:
+        args = ("release", "create", r["tag"], "--target", r["target"], "--title", r["title"])
+        gh(*args, "--notes-file", "-", input=r["notes"])
     if missing:
         run("git", "fetch", "--quiet", "--tags")
-    return [
-        {
-            "package": release["package"],
-            "version": release["version"],
-            "tag": release["tag"],
-            "commit": release["target"],
-        }
-        for release in missing
-    ]
-
-
-def task_names() -> set[str]:
-    return {task["name"] for task in json.loads(run("mise", "tasks", "ls", "--all", "--json"))}
-
-
-def with_task(
-    packages: Mapping[str, str], created: Iterable[Mapping[str, str]], tasks: set[str], task: str
-) -> list[dict[str, str]]:
-    """The created releases whose package has `task`, each with its root."""
-    return [
-        {**r, "root": packages[r["package"]], "task": task}
-        for r in created
-        if f"//{packages[r['package']]}:{task}" in tasks
-    ]
-
-
-def deployable(
-    packages: Mapping[str, str], created: Iterable[Mapping[str, str]], tasks: set[str]
-) -> list[dict[str, str]]:
-    """The created releases with a `deploy` or `pages` task."""
-    return [
-        {**r, "root": packages[r["package"]]}
-        for r in created
-        if {f"//{packages[r['package']]}:{task}" for task in ("deploy", "pages")} & tasks
-    ]
-
-
-def queued_branches() -> set[str]:
-    """Branches of open pull requests that are in the merge queue."""
-    owner, name = os.environ["GITHUB_REPOSITORY"].split("/")
-    query = """query($owner: String!, $name: String!) {
-      repository(owner: $owner, name: $name) {
-        pullRequests(states: OPEN, first: 100) { nodes { headRefName isInMergeQueue } }
-      }
-    }"""
-    data = github("/graphql", {"query": query, "variables": {"owner": owner, "name": name}})
-    nodes = data["data"]["repository"]["pullRequests"]["nodes"]
-    return {node["headRefName"] for node in nodes if node["isInMergeQueue"]}
+    keys = ("package", "version", "tag")
+    return [{k: r[k] for k in keys} | {"commit": r["target"]} for r in missing]
 
 
 def changelog_sections(changelog: str) -> list[tuple[str, str]]:
@@ -415,8 +279,7 @@ def changelog_sections(changelog: str) -> list[tuple[str, str]]:
 
 def heads_release(heading: str, name: str, version: str) -> bool:
     """Whether a changelog section with this heading is `version`'s."""
-    tags = (tag(name, version), legacy_tag(name, version))
-    return heading.startswith(f"{name} [v{version}]") or heading.split(" ")[0] in tags
+    return heading.startswith(f"{name} [v{version}]")
 
 
 def release_notes(root: str, name: str, version: str) -> str:
@@ -428,89 +291,55 @@ def release_notes(root: str, name: str, version: str) -> str:
     sys.exit(f"{name} {version} has no section in {name}'s changelog")
 
 
-def changelog_commits(changelog: Path) -> set[str]:
-    """Short commit IDs listed in the changelog's latest section."""
-    sections = re.split(r"^## ", changelog.read_text(), flags=re.MULTILINE)
-    latest = sections[1] if len(sections) > 1 else ""
-    return set(re.findall(r"\(([0-9a-f]{7})\)$", latest, flags=re.MULTILINE))
+def task_names() -> set[str]:
+    return {task["name"] for task in json.loads(run("mise", "tasks", "ls", "--all", "--json"))}
 
 
-def unreleased_commits(name: str, roots: list[str]) -> set[str]:
-    context = json.loads(cliff(name, roots, "--unreleased", "--context"))
-    return {commit["id"][:7] for release in context for commit in release["commits"]}
+def published(
+    packages: Mapping[str, str], created: list[dict[str, str]], tasks: set[str]
+) -> dict[str, list[dict[str, str]]]:
+    """`publish`'s output: the created releases to build and attach (`build`
+    or `binary` tasks, which leave files in dist/), sign and deploy."""
+
+    def having(*names: str, **task: str) -> list[dict[str, str]]:
+        roots = ((r, packages[r["package"]]) for r in created)
+        found = (
+            r | {"root": root} | task
+            for r, root in roots
+            if any(f"//{root}:{n}" in tasks for n in names)
+        )
+        return list(found)
+
+    binary = having("binary", task="binary")
+    assets = having("build", task="build") + binary
+    return {"assets": assets, "binary": binary, "deployable": having("deploy", "pages")}
 
 
-def stale_releases(
-    base: str, roots: Mapping[str, list[str]], packages: Mapping[str, str]
-) -> list[str]:
-    """Releases recorded since `base` whose changelog misses releasable commits.
+def plan_command(packages: Mapping[str, str]) -> None:
+    pending = plan(package_roots(project_graph(), packages))
+    emit("releases", [{"package": n, "version": v} for n, v in pending.items()])
 
-    Each is checked at its own release commit, so later merges don't count.
-    """
-    before = released_versions(packages, base)
-    after = released_versions(packages)
-    released = [name for name in after if before.get(name) != after[name]]
-    if not released:
-        return []
-    # Back to the branch afterwards, or to the commit when HEAD is detached
-    # (as in the merge queue's checkout).
-    branch = run("git", "branch", "--show-current").strip()
-    start = branch or run("git", "rev-parse", "HEAD").strip()
-    stale = []
-    try:
-        for name in released:
-            root = packages[name]
-            commit = release_commit(name, after[name])
-            if not commit:  # a version changed by hand, not a release
-                continue
-            run("git", "checkout", "-q", "--detach", commit)
-            missing = unreleased_commits(name, roots[name]) - changelog_commits(
-                Path(root) / "CHANGELOG.md"
-            )
-            if missing:
-                stale.append(f"{name}: its changelog misses {', '.join(sorted(missing))}")
-    finally:
-        run("git", "checkout", "-q", start)
-    return stale
+
+def prepare_command(packages: Mapping[str, str], name: str) -> None:
+    if name not in packages:
+        sys.exit(f"{name} isn't an app")
+    roots = package_roots(project_graph(), {name: packages[name]})[name]
+    if notes := prepare(name, roots, packages[name]):
+        print(notes)
+
+
+def publish_command(packages: Mapping[str, str]) -> None:
+    created = publish(packages)
+    emit("published", published(packages, created, task_names() if created else set()))
+
+
+COMMANDS = {"plan": plan_command, "prepare": prepare_command, "publish": publish_command}
 
 
 def main() -> None:
     os.chdir(run("git", "rev-parse", "--show-toplevel").strip())
-    command, *args = sys.argv[1:] or [""]
-    packages = find_apps()
-    if command == "publish" and not args:
-        created = publish(packages)
-        tasks = task_names() if created else set()
-        build, binary = (with_task(packages, created, tasks, task) for task in ("build", "binary"))
-        # Both kinds of build attach what they leave in dist/ to the release.
-        emit(
-            "published",
-            {
-                "assets": build + binary,
-                "binary": binary,
-                "deployable": deployable(packages, created, tasks),
-            },
-        )
-    elif command == "plan" and args in ([], ["--skip-queued"]):
-        # A release pull request in the merge queue is left alone: pushing to
-        # its branch would take it out of the queue. Changes after it go into
-        # the package's next release pull request, once it merges.
-        queued = queued_branches() if args else set()
-        roots = package_roots(project_graph(), packages)
-        pending = {n: roots[n] for n in roots if f"release/{n}" not in queued}
-        emit("releases", [{"package": n, "version": v} for n, v in plan(pending).items()])
-    elif command == "prepare" and len(args) == 1 and args[0] in packages:
-        name = args[0]
-        roots = package_roots(project_graph(), {name: packages[name]})[name]
-        if notes := prepare(name, roots, packages[name]):
-            print(notes)
-    elif command == "check" and len(args) == 1:
-        stale = stale_releases(args[0], package_roots(project_graph(), packages), packages)
-        for line in stale:
-            print(f"Stale release pull request: {line}; the release workflow refreshes it.")
-        sys.exit(1 if stale else 0)
-    else:
-        sys.exit(__doc__)
+    command, *args = sys.argv[1:]
+    COMMANDS[command](find_apps(), *args)
 
 
 if __name__ == "__main__":
