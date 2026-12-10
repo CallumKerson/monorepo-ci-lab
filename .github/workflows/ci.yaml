@@ -6,6 +6,7 @@
 # - codeql: one job per language whose code changed. Not in ci-ok.
 # - preview: previews each changed Deployment (preview.yaml).
 # - ci-ok: the single required check, failing closed.
+# - prune-caches: on main, deletes the caches newer saves superseded.
 #
 # Only pushes to main and the weekly refresh save caches; the refresh keeps
 # live task cache entries from ageing out.
@@ -58,17 +59,20 @@ env:
 
 # `mise run` installs each job's tools, so mise-action uses `monorepo: false`.
 # Keep its install step: `cache_save_post` saves the tools afterwards.
+# Cache key prefixes end in `/`: main keeps the newest entry of each
+# (prune-caches, ADR 34, docs/REPORT.md#cache-budget).
 
 jobs:
   plan:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      base: ${{ steps.base.outputs.base }}
+      base: ${{ steps.plan.outputs.base }}
       any: ${{ steps.plan.outputs.any }}
       matrix: ${{ steps.plan.outputs.matrix }}
       codeql: ${{ steps.plan.outputs.codeql }}
       codeql_any: ${{ steps.plan.outputs.codeql_any }}
+      disable_tools: ${{ steps.plan.outputs.disable_tools }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -77,39 +81,20 @@ jobs:
         with:
           version: ${{ env.MISE_VERSION }}
           monorepo: false # the plan task installs Python and uv
-          cache_key_prefix: mise-v6-plan
-          cache_save: ${{ env.SAVE_CACHE }}
-          cache_save_post: true
-      - name: Find the base revision
-        id: base
-        env:
-          EVENT: ${{ github.event_name }}
-          BASE_REF: ${{ github.base_ref }}
-          FORCE_FULL: ${{ inputs.full || false }}
-        # No base: check everything.
-        run: |
-          base=""
-          case "$EVENT" in
-            pull_request) base=$(git merge-base "origin/$BASE_REF" HEAD || true) ;;
-          esac
-          if [ -n "$base" ] && [ "$FORCE_FULL" != "true" ] && git cat-file -e "$base^{commit}"; then
-            echo "base=$base" >> "$GITHUB_OUTPUT"
-            echo "Comparing $base...HEAD"
-            mise run --affected --affected-base "$base" --affected-head HEAD \
-              --affected-explain --dry-run --no-deps test
-          else
-            echo "Full run"
-          fi
+          # Shared with the custom: test jobs, which save it: they install
+          # more tools, and mise-action saves only on a miss.
+          cache_key_prefix: mise-v6-custom/
+          cache_save: false
       # .github/scripts belongs to no project, so its tests run here.
-      - name: Test the planner
+      - name: Test .github/scripts
         run: mise run //scripts:test-planner
-      # On push, CodeQL's languages come from the push's own changes.
+      # The planner finds the base from the event (ci_plan.py).
       - name: Plan one job per affected project
         id: plan
         env:
-          BASE: ${{ steps.base.outputs.base }}
-          BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
-        run: mise run //scripts:plan -- ${BASE:+--base "$BASE"} ${BEFORE:+--changes-base "$BEFORE"}
+          FULL: ${{ inputs.full || false }}
+          TASK_CACHE: ${{ inputs.task_cache || 'on' }}
+        run: mise run //scripts:plan
 
   lint:
     needs: plan
@@ -126,9 +111,9 @@ jobs:
         with:
           version: ${{ env.MISE_VERSION }}
           monorepo: false
-          cache_key_prefix: mise-v6-lint
-          cache_save: ${{ env.SAVE_CACHE }}
-          cache_save_post: true
+          # Audit's jobs save it, with every linter and the audit tasks' tools.
+          cache_key_prefix: mise-v6-lint/
+          cache_save: false
       # Up front: parallel hk steps race installing a shared lazy tool.
       - name: Install the linters
         run: mise install --include-lazy
@@ -160,7 +145,7 @@ jobs:
         with:
           version: ${{ env.MISE_VERSION }}
           monorepo: false # `mise run` installs the project's tools
-          cache_key_prefix: mise-v6-${{ matrix.ecosystems }}
+          cache_key_prefix: mise-v6-${{ matrix.ecosystems }}/
           cache_save: ${{ env.SAVE_CACHE }}
           cache_save_post: true
       - name: Restore caches
@@ -170,24 +155,12 @@ jobs:
           ecosystems: ${{ matrix.ecosystems }}
           save: ${{ env.SAVE_CACHE }}
       - name: ${{ matrix.task }}
-        shell: bash # with pipefail
         env:
           TASK: ${{ matrix.task }}
-          ECOSYSTEMS: ${{ matrix.ecosystems }}
-          TASK_CACHE: ${{ inputs.task_cache || 'on' }}
-        run: |
-          mode=read-only
-          if [ "$SAVE_CACHE" = "true" ]; then
-            mode=read-write
-            # Compile Rust on main so rust-cache saves a warm target/.
-            case "-$ECOSYSTEMS-" in *-cargo-*) mode=write-only ;; esac
-          fi
-          [ "$TASK_CACHE" = "off" ] && mode=off
+          TASK_CACHE: ${{ matrix.task-cache }}
           # Keep lint-only tools out of the cache keys.
-          MISE_DISABLE_TOOLS=$(mise config get -f .config/mise/conf.d/lint.toml tools \
-            | sed -n 's/^\[\(.*\)\]$/\1/p' | tr -d '"' | paste -sd, -)
-          export MISE_DISABLE_TOOLS
-          mise run --task-cache "$mode" --task-cache-stats "$TASK"
+          MISE_DISABLE_TOOLS: ${{ needs.plan.outputs.disable_tools }}
+        run: mise run --task-cache "$TASK_CACHE" --task-cache-stats "$TASK"
       - name: Report test results
         if: ${{ !cancelled() }}
         uses: CallumKerson/test-reports-action@11c69336085ab1b2ac21420a62098f96e268960f # v0.3.0
@@ -214,24 +187,25 @@ jobs:
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.codeql) }}
+    env:
+      # Compiled build modes (Go's autobuild) find the language's compiler
+      # through mise's shims. Its toolset file and tool must share its CodeQL
+      # name (toolsets/go.toml, go).
+      MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/toolsets/${{ matrix.language }}.toml
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # Only for compiled build modes (Go's autobuild).
-      - if: matrix.toolchain
+      - if: matrix.build-mode != 'none'
         uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         env:
-          TOOLSET_HASH: ${{ hashFiles(format('toolsets/{0}.toml', matrix.toolchain)) }}
+          TOOLSET_HASH: ${{ hashFiles(format('toolsets/{0}.toml', matrix.language)) }}
         with:
           version: ${{ env.MISE_VERSION }}
           monorepo: false
-          cache_key_prefix: mise-v6-codeql-${{ matrix.toolchain }}-${{ env.TOOLSET_HASH }}
+          # Only the compiler, not the toolset's other tools.
+          install_args: ${{ matrix.language }}
+          cache_key_prefix: mise-v6-codeql-${{ matrix.language }}/${{ env.TOOLSET_HASH }}
           cache_save: ${{ env.SAVE_CACHE }}
           cache_save_post: true
-      - if: matrix.toolchain
-        name: Put the toolset's toolchain on PATH
-        env:
-          TOOLCHAIN: ${{ matrix.toolchain }}
-        run: .github/scripts/toolchain-path.sh "$TOOLCHAIN"
       - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           languages: ${{ matrix.language }}
@@ -292,3 +266,23 @@ jobs:
             pull_request/*) echo "The preview ended with '$PREVIEW' (previewed: '$PREVIEWED')"; exit 1 ;;
             *) echo "The preview ran on a $EVENT event, ending with '$PREVIEW'"; exit 1 ;;
           esac
+
+  prune-caches:
+    # After every job that saves, so each key prefix keeps only main's newest.
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+    needs: [ci-ok, codeql]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write # delete caches
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - name: Delete superseded caches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: python3 .github/scripts/prune_caches.py --repo "$REPO"

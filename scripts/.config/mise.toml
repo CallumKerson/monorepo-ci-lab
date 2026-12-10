@@ -10,7 +10,7 @@ description = "Run the PR pipeline against each scenario (see scenarios.py; .git
 run = "uv run --no-project scenarios.py"
 
 [tasks.test-planner]
-description = "Unit tests for CI's planner"
+description = "Unit tests for .github/scripts (the CI planner and cache pruning)"
 dir = "{{ config_root }}/../.github/scripts"
 run = "uv run --no-project --with pytest==9.2.0 pytest -q tests"
 env = { PYTHONPATH = "." }

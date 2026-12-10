@@ -61,7 +61,7 @@ Pull requests, issues and report sections behind the decision.
 | [5](0005-share-the-task-cache-from-main.md) | Share the mise task cache from main only | Accepted |
 | [6](0006-each-language-has-a-toolset-and-task-templates.md) | Each language has a toolset and task templates | Accepted |
 | [7](0007-one-ci-job-per-affected-project.md) | One CI job per affected project | Accepted |
-| [8](0008-cache-rust-builds-with-rust-cache.md) | Cache Rust builds with rust-cache on hosted runners | Accepted |
+| [8](0008-cache-rust-builds-with-rust-cache.md) | Cache Rust builds with rust-cache on hosted runners | Accepted, amended by ADR 34 |
 | [9](0009-one-lint-config-per-language-at-the-root.md) | One lint config per language, at the root | Accepted, amended by ADR 29 |
 | [10](0010-a-polyglot-app-is-an-app-group.md) | A polyglot app is an app group | Accepted |
 | [11](0011-keep-lint-only-tools-apart.md) | Keep lint-only tools apart from project tools | Accepted |
@@ -72,7 +72,7 @@ Pull requests, issues and report sections behind the decision.
 | [16](0016-a-github-app-makes-releases.md) | A GitHub App makes releases, with its key in a main-only environment | Accepted, amended by ADR 32 |
 | [17](0017-pin-every-dependency-and-bump-with-renovate.md) | Pin every dependency exactly, and bump it with Renovate | Accepted, amended by ADR 30 |
 | [18](0018-versions-live-in-manifests-and-releases-make-tags.md) | Versions live in manifests, and GitHub releases make the tags | Accepted, amended by ADR 32 |
-| [19](0019-audit-through-hk-and-report-to-code-scanning.md) | Audit through hk, and report to code scanning without failing CI | Accepted |
+| [19](0019-audit-through-hk-and-report-to-code-scanning.md) | Audit through hk, and report to code scanning without failing CI | Accepted, amended by ADR 34 |
 | [20](0020-run-codeql-for-affected-languages.md) | Run CodeQL only for the languages a change affects | Accepted, amended by ADRs 27 and 32 |
 | [21](0021-libraries-are-shared-apps-are-not.md) | Libraries are shared, apps are not | Accepted |
 | [22](0022-sign-cli-releases-with-packslip.md) | Sign CLI releases with packslip, so mise can install them | Accepted |
@@ -80,10 +80,12 @@ Pull requests, issues and report sections behind the decision.
 | [24](0024-shared-tooling-works-by-convention.md) | Shared tooling works by convention, never by knowing a project | Accepted, amended by ADR 25 |
 | [25](0025-deploy-released-apps-through-deploy-pull-requests.md) | Deploy released apps through Deploy pull requests | Accepted, amended by ADR 35 |
 | [26](0026-run-the-scenarios-locally-not-in-ci.md) | Run the scenarios locally, not in CI | Accepted |
-| [27](0027-run-codeql-only-for-toolchains-whose-code-changed.md) | Run CodeQL only for toolchains whose code changed | Accepted |
+| [27](0027-run-codeql-only-for-toolchains-whose-code-changed.md) | Run CodeQL only for toolchains whose code changed | Accepted, amended by ADR 33 |
 | [28](0028-scan-for-secrets-before-commit-push-and-in-ci.md) | Scan for secrets before a commit, before a push and in CI | Accepted |
 | [29](0029-lint-rust-with-the-google-rust-style-guide-kit.md) | Lint Rust with the Google Rust Style Guide kit | Accepted |
 | [30](0030-lock-every-tool-in-one-root-lock-file.md) | Lock every tool in one root lock file | Accepted |
 | [31](0031-leave-python-syntax-checks-to-ruff.md) | Leave Python syntax checks to ruff | Accepted |
 | [32](0032-release-without-a-merge-queue-and-call-github-through-gh.md) | Release without a merge-queue path, and call GitHub through gh | Accepted |
+| [33](0033-choose-codeql-languages-by-file-extension.md) | Choose CodeQL languages by file extension | Accepted |
+| [34](0034-keep-one-cache-entry-per-key-prefix-on-main.md) | Keep one cache entry per key prefix on main | Accepted |
 | [35](0035-let-fnox-gh-git-and-mise-do-the-deploy-bots-plumbing.md) | Let fnox, gh, git and mise do the deploy bot's plumbing | Accepted |

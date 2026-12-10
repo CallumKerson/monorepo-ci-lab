@@ -84,7 +84,8 @@ jobs:
         with:
           version: ${{ env.MISE_VERSION }}
           monorepo: false
-          cache_key_prefix: mise-v6-deploy
+          cache_key_prefix: mise-v6-custom/ # saved only by CI, on main
+          cache_save: false
       - name: Open an issue
         env:
           APP: ${{ inputs.app }}
