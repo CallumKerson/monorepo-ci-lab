@@ -268,9 +268,11 @@ merging its pull request, whenever suits it: the others wait.
 A release of a deployable app is deployed through Deploy pull requests, one
 environment at a time
 ([ADR 25](adr/0025-deploy-released-apps-through-deploy-pull-requests.md)).
-`deploy/deploy.py` (the deploy bot) and `.github/workflows/preview.yaml`,
-`deploy.yaml`, `deploy-one.yaml` and `drift-one.yaml` do the work; they know
-only the conventions below.
+`deploy/deploy.py` (the deploy bot), `deploy/setup.py` and
+`.github/workflows/preview.yaml`, `deploy.yaml`, `deploy-one.yaml` and
+`drift-one.yaml` do the work; they know only the conventions below. Each
+command's arguments are in its `//deploy:*` task's `usage`
+(`mise run //deploy:<command> --help`).
 
 - An app is deployable when it has `preview` and `deploy` tasks, or a
   `pages` task. `smoke`, `setup` and `drift` are optional. Each task reads
@@ -335,6 +337,12 @@ only the conventions below.
   replaces a lost key. A leaked key decrypts everything ever encrypted to
   it from git history, so rotate the key, not just the token. Commit the
   secrets file it changes through a pull request.
+- A job whose task needs secrets runs it under `fnox exec --redact`, which
+  shows each secret value as `[REDACTED]` in the task's output, the preview
+  comment included (a value under 3 characters isn't redacted). When the
+  job fails with fnox's error that it can't decrypt a secret, the GitHub
+  environment's `FNOX_AGE_KEY` doesn't match the secrets file's recipient:
+  rerun setup with `--new-keys` and merge its file change.
 - `mise run //deploy:run -- <app> <environment> preview` runs a task locally
   with your own logins. It runs this checkout's app code: to preview the
   pinned release, add a worktree of its tag with

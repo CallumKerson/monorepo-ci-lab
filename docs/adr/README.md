@@ -78,7 +78,7 @@ Pull requests, issues and report sections behind the decision.
 | [22](0022-sign-cli-releases-with-packslip.md) | Sign CLI releases with packslip, so mise can install them | Accepted |
 | [23](0023-every-top-level-directory-in-apps-is-an-app.md) | Every top-level directory in `apps/` is an app | Accepted |
 | [24](0024-shared-tooling-works-by-convention.md) | Shared tooling works by convention, never by knowing a project | Accepted, amended by ADR 25 |
-| [25](0025-deploy-released-apps-through-deploy-pull-requests.md) | Deploy released apps through Deploy pull requests | Accepted |
+| [25](0025-deploy-released-apps-through-deploy-pull-requests.md) | Deploy released apps through Deploy pull requests | Accepted, amended by ADR 35 |
 | [26](0026-run-the-scenarios-locally-not-in-ci.md) | Run the scenarios locally, not in CI | Accepted |
 | [27](0027-run-codeql-only-for-toolchains-whose-code-changed.md) | Run CodeQL only for toolchains whose code changed | Accepted |
 | [28](0028-scan-for-secrets-before-commit-push-and-in-ci.md) | Scan for secrets before a commit, before a push and in CI | Accepted |
@@ -86,3 +86,4 @@ Pull requests, issues and report sections behind the decision.
 | [30](0030-lock-every-tool-in-one-root-lock-file.md) | Lock every tool in one root lock file | Accepted |
 | [31](0031-leave-python-syntax-checks-to-ruff.md) | Leave Python syntax checks to ruff | Accepted |
 | [32](0032-release-without-a-merge-queue-and-call-github-through-gh.md) | Release without a merge-queue path, and call GitHub through gh | Accepted |
+| [35](0035-let-fnox-gh-git-and-mise-do-the-deploy-bots-plumbing.md) | Let fnox, gh, git and mise do the deploy bot's plumbing | Accepted |
