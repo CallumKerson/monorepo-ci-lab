@@ -4,7 +4,7 @@ Date: 2026-11-23
 
 ## Status
 
-Accepted.
+Accepted, amended by [ADR 36](0036-cache-tasks-per-project-and-preview-only-changed-deployments.md).
 
 ## Context
 

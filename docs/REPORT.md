@@ -29,9 +29,9 @@
 - **A remote task cache works, but writes only from protected branches.**
   Locally it matched the local task cache to within 0.3 s on every scenario.
   See [Remote task cache](#remote-task-cache).
-- **The merged task cache is pruned by last use.** `ci-ok` drops entries no
-  job on main has used in 14 days, and a weekly full run on main uses every
-  current one. See [Pruning](#pruning).
+- **Each project's task cache is pruned by last use.** Its job on main
+  drops entries no run has used in 14 days, and a weekly full run on main
+  uses every current one. See [Pruning](#pruning).
 - **Apps deploy through Deploy pull requests** that move a released version
   through each environment. A pin bump selects only the environments
   project, so a Deployment changes only on purpose. See
@@ -148,8 +148,7 @@ machine ([ADR 28](adr/0028-scan-for-secrets-before-commit-push-and-in-ci.md)).
    restores the caches for the ecosystems in the task's closure;
    `save-caches` saves them on main.
 4. **ci-ok** always runs and fails if any needed job failed or was cancelled.
-   It is the only required check, so skipped jobs never block a merge. On
-   main it first merges every job's task cache into one entry.
+   It is the only required check, so skipped jobs never block a merge.
 
 Pushes to main run everything and are the only runs that save caches. Pull
 requests restore caches and use the mise task cache read-only.
@@ -543,7 +542,7 @@ scenario.
 | Cache                                     | Key                                         | Saved by       |
 | ----------------------------------------- | ------------------------------------------- | -------------- |
 | mise tools                                | mise-action, per closure ecosystems (`cargo/`, `node-uv/`); `lint/` and `custom/` shared, see below | main |
-| mise task cache                           | `mise-tasks-<sha>-<run>`, prefix restore; merged from every job and pruned by `ci-ok` | main, weekly refresh |
+| mise task cache                           | `mise-tasks-<project>/` + SHA and run, prefix restore; pruned by the project's job | main, weekly refresh |
 | uv cache                                  | `uv/` + `uv.lock` hash; the first job to save wins | main    |
 | pnpm store                                | `pnpm/` + `pnpm-lock.yaml` hash; the first job to save wins | main |
 | Go build and test cache, modules, golangci-lint | `go-<project>/` + `go.sum` hashes + SHA, prefix restore | main |
@@ -552,8 +551,8 @@ scenario.
 `.github/actions/restore-caches` and `save-caches` hold the cache steps, so
 the workflow passes only a project and its ecosystems.
 
-Two tool caches are shared by jobs that install the same tools. Audit's three
-jobs save `mise-v6-lint/` after installing every linter as well as their own
+Two tool caches are shared by jobs that install the same tools. Audit's job
+saves `mise-v6-lint/` after installing every linter as well as their own
 tools, and CI's lint job only restores it. The test jobs of `custom:`
 projects (`scripts`, `release`, `deploy`, `environments`) save
 `mise-v6-custom/`, which holds Python, uv and those projects' tools (git-cliff,
@@ -572,11 +571,12 @@ dependency.
 
 mise sets an entry's modification time when it stores the entry and again on
 every hit, read-only included, and treats it as the entry's last use. Jobs on
-main upload every entry newer than the restore, so hits travel to `ci-ok`
-along with new entries, and `actions/cache` keeps modification times through
-the round trip. `ci-ok` then runs `mise cache prune` with
-`MISE_TASK_CACHE_MAX_AGE=14d`, which removes each entry unused for 14 days
-whole, before saving. Before mise 2026.12.1, prune judged each file by its
+main restore their project's newest task cache, and `actions/cache` keeps
+modification times through the round trip. After its task, each job on main
+runs `mise cache prune` with `MISE_TASK_CACHE_MAX_AGE=14d`, which removes
+each entry unused for 14 days whole, then saves the project's cache as
+`mise-tasks-<project>/<sha>-<run>-<attempt>`. Until #279 every job uploaded
+its new entries and `ci-ok` merged them into one cache for the repository. Before mise 2026.12.1, prune judged each file by its
 access time and could leave a manifest without its archive, so a script did
 this.
 
@@ -601,8 +601,7 @@ everything up to its last `/` (`mise-v6-cargo/`, `go-apps/go-cli/`,
 from `mise-v6-cargo-custom-node-uv/`. On main, the `prune-caches` jobs in CI
 and Audit run after every job that saves, and
 `.github/scripts/prune_caches.py` deletes all but the newest of main's
-entries under each prefix. Keys without a `/` (the task cache's
-`mise-tasks-*`) are left alone. Pull requests don't save, so their caches
+entries under each prefix. Keys without a `/` are left alone. Pull requests don't save, so their caches
 never count. [ADR 34](adr/0034-keep-one-cache-entry-per-key-prefix-on-main.md)
 records the rules a new cache has to follow.
 
@@ -630,7 +629,7 @@ What each kind holds, one entry per prefix (sizes from 2026-12-10):
 | Rust (`target/`, registry) | one per Rust project | 35–160 MB | 0.3 GB |
 | Go (build, test and module caches) | one per Go project | 30 MB | 0.1 GB |
 | pnpm store, uv cache | `pnpm/`, `uv/` | 20–90 MB | 0.1 GB |
-| Task cache, audit reports | `mise-tasks-*`, `mise-audit-*/` | under 1 MB | 0 |
+| Task cache, audit reports | one per project (`mise-tasks-apps/py-cli/`), `mise-audit/` | under 1 MB | 0 |
 
 That is about 2.2 GB. The app group's job is the largest tool cache, as it
 installs every toolchain; a new ecosystem mix adds one tool cache, and a new
@@ -672,10 +671,9 @@ to come from the server. Results are in `docs/results/scenarios-remote.*`.
 - **The stats don't say where a hit came from.** `--task-cache-stats` counts
   local and remote hits together; only an empty local cache proves the remote
   works.
-- **On GitHub it would replace the artifact merge.** Jobs would read and write
-  the server directly, so the per-job `mise-tasks-*` artifacts, the `ci-ok`
-  merge and the `mise-tasks-*` cache go away, as does the unbounded
-  growth of that cache. The cost is running the server (`mbx-cache` on S3,
+- **On GitHub it would replace the per-project caches.** Jobs would read and
+  write the server directly, so the `mise-tasks-<project>/` caches go away,
+  and a project would share entries with every other. The cost is running the server (`mbx-cache` on S3,
   with OIDC so CI holds no token).
 
 ## App groups
@@ -805,8 +803,8 @@ input group, and still select every project.
 ## Security audits
 
 `.github/workflows/audit.yaml` runs on pull requests, pushes to main and
-daily. Each of its three tasks uploads a SARIF report to
-GitHub code scanning under its own category. They are tasks of the `scripts`
+daily. Its one job runs three tasks in turn, and uploads each one's SARIF
+report to GitHub code scanning under its own category. They are tasks of the `scripts`
 project, so `mise run //scripts:audit-<name>` runs one locally and writes
 `reports/audit/<name>.sarif`.
 
@@ -990,10 +988,13 @@ How it fits the pipeline:
   `apps/shop/infra`, is a Python component of the group, so a change to it
   selects the shop's one job, and it is released and promoted like the
   app's code. Shared Pulumi code is the library `libs/cloudflare-worker`.
-- **The preview is part of `ci-ok`.** `ci.yaml` calls the preview workflow
-  on every pull request, naming no app. A pull request that changes no
-  Deployment gets an empty matrix, like an empty test selection, and a
-  failed preview blocks manual merges and auto-merge alike.
+- **The preview is part of `ci-ok`.** CI's plan says whether a pull
+  request changes a `deployment.toml`, and only then does `ci.yaml` call
+  the preview workflow, naming no app. `ci-ok` then needs it to succeed,
+  so a failed preview blocks manual merges and auto-merge alike.
+  `deployment.yaml` runs one Deployment's preview, deploy or drift
+  check, with its follow-up jobs
+  ([ADR 36](adr/0036-cache-tasks-per-project-and-preview-only-changed-deployments.md)).
 - **The bot runs from the pinning commit, the app from its release.** Only
   the app's task runs in a worktree of the release tag, so a fix to the
   deploy tooling reaches every app at once and no environment runs `main`'s

@@ -5,7 +5,8 @@ Date: 2026-12-08
 ## Status
 
 Accepted. Amends [ADR 24](0024-shared-tooling-works-by-convention.md).
-Amended by [ADR 35](0035-let-fnox-gh-git-and-mise-do-the-deploy-bots-plumbing.md).
+Amended by [ADR 35](0035-let-fnox-gh-git-and-mise-do-the-deploy-bots-plumbing.md)
+and [ADR 36](0036-cache-tasks-per-project-and-preview-only-changed-deployments.md).
 
 ## Context
 
