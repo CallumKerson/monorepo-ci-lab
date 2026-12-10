@@ -1,48 +1,107 @@
 include = ["../../toolsets/python.toml"]
 
+# The deploy bot (deploy.py) and setup (setup.py). Each task declares its
+# arguments once, in `usage`, and hands them to the script in order; an
+# optional one left out is an empty string.
+
 [env]
 PYTHONPATH = "{{ config_root }}:{{ config_root }}/../release"
 
 [tasks.check]
 description = "Fail, naming each problem, if environments/ isn't valid"
+# gh is git's credential helper, to fetch the tags of pinned releases.
+tools = { gh = "2.106.1" }
 run = "uv run --no-project deploy.py check"
 
 [tasks.open]
 description = "Open a Deploy pull request for an app's release, to its first environment (needs GH_TOKEN)"
 tools = { gh = "2.106.1" }
-run = "uv run --no-project deploy.py open"
+usage = '''
+arg "<app>"
+arg "<version>" help="The release's version"
+'''
+run = 'uv run --no-project deploy.py open "${usage_app?}" "${usage_version?}"'
 
 [tasks.promote]
-description = "Open a Deploy pull request for the next environment in an app's Chain, after a version deployed: <app> <environment> <version> (needs GH_TOKEN)"
+description = "Open a Deploy pull request for the next environment in an app's Chain, after a version deployed (needs GH_TOKEN)"
 tools = { gh = "2.106.1" }
-run = "uv run --no-project deploy.py promote"
+usage = '''
+arg "<app>"
+arg "<environment>" help="The environment the version deployed to"
+arg "<version>" help="The version deployed and checked there"
+'''
+run = 'uv run --no-project deploy.py promote "${usage_app?}" "${usage_environment?}" "${usage_version?}"'
 
 [tasks.changed]
 description = "List the Deployments whose pin changed between two commits, as JSON"
-run = "uv run --no-project deploy.py changed"
+usage = '''
+arg "<before>"
+arg "<after>"
+'''
+run = 'uv run --no-project deploy.py changed "${usage_before?}" "${usage_after?}"'
 
 [tasks.list]
 description = "List every Deployment, or those whose app has a task, as JSON"
-run = "uv run --no-project deploy.py list"
+usage = 'flag "--task <task>" help="Only Deployments whose app has this task"'
+run = 'uv run --no-project deploy.py list "${usage_task:-}"'
 
 [tasks.checkout]
-description = "Fetch a release's tag and add a worktree of it, for run --checkout: <tag> <directory>"
-run = "uv run --no-project deploy.py checkout"
+description = "Fetch a release's tag and add a worktree of it, for run --checkout"
+tools = { gh = "2.106.1" }
+usage = '''
+arg "<tag>"
+arg "<directory>"
+'''
+run = 'uv run --no-project deploy.py checkout "${usage_tag?}" "${usage_directory?}"'
 
 [tasks.run]
 description = "Run an app's task for an environment, with its Deployment's secrets when given --secrets deploy|preview"
 tools = { fnox = "1.52.0" }
-run = "uv run --no-project deploy.py run"
+usage = '''
+arg "<app>"
+arg "<environment>"
+arg "<task>"
+flag "--checkout <directory>" help="Find and run the task in this checkout (a release's worktree)"
+flag "--secrets <profile>" help="Give the task this profile's secrets from the Deployment's secrets file, decrypted with $FNOX_AGE_KEY, their values redacted in its output" {
+  choices "deploy" "preview"
+}
+flag "--log <directory>" help="Also write the task's output and outcome to this directory"
+flag "--if-present" help="Pass, running nothing, if the app has no such task"
+'''
+run = '''
+uv run --no-project deploy.py run "${usage_app?}" "${usage_environment?}" "${usage_task?}" \
+  "${usage_checkout:-}" "${usage_secrets:-}" "${usage_log:-}" "${usage_if_present:-false}"
+'''
 
 [tasks.comment]
-description = "Post a Deployment's preview on its pull request, or update the earlier one: <app> <environment> <pr> <log directory> (needs GH_TOKEN)"
+description = "Post a Deployment's preview on its pull request, or update the earlier one (needs GH_TOKEN)"
 tools = { gh = "2.106.1" }
-run = "uv run --no-project deploy.py comment"
+usage = '''
+arg "<app>"
+arg "<environment>"
+arg "<pull-request>" help="The pull request's number"
+arg "<log>" help="The preview's directory, from run --log"
+'''
+run = '''
+uv run --no-project deploy.py comment "${usage_app?}" "${usage_environment?}" \
+  "${usage_pull_request?}" "${usage_log?}"
+'''
 
 [tasks.issue]
-description = "Open an issue about a failed stage or drift, or comment on the open one: deploy|smoke|promote|drift <app> <environment> <version> (needs GH_TOKEN)"
+description = "Open an issue about a failed stage or drift, or comment on the open one (needs GH_TOKEN)"
 tools = { gh = "2.106.1" }
-run = "uv run --no-project deploy.py issue"
+usage = '''
+arg "<stage>" {
+  choices "deploy" "smoke" "promote" "drift"
+}
+arg "<app>"
+arg "<environment>"
+arg "<version>"
+'''
+run = '''
+uv run --no-project deploy.py issue "${usage_stage?}" "${usage_app?}" "${usage_environment?}" \
+  "${usage_version?}"
+'''
 
 # Local only: `DEPLOY_OP_VAULT=<vault> mise run //deploy:setup -- <env> <app>
 # [--new-keys]`. Uses your own `op`: another binary needs 1Password's
@@ -50,10 +109,15 @@ run = "uv run --no-project deploy.py issue"
 [tasks.setup]
 description = "Create or update a Deployment's GitHub environments and FNOX_AGE_KEYs, then run the app's setup task"
 tools = { gh = "2.106.1", age = "1.4.0" }
-run = "uv run --no-project deploy.py setup"
+usage = '''
+arg "<environment>"
+arg "<app>"
+flag "--new-keys" help="Replace every FNOX_AGE_KEY, even ones the file and GitHub both have (after a suspected leak, or a lost key)"
+'''
+run = 'uv run --no-project setup.py "${usage_environment?}" "${usage_app?}" "${usage_new_keys:-false}"'
 
 [tasks.test]
-description = "Tests for deploy.py, against throwaway repositories"
+description = "Tests for deploy.py and setup.py, against throwaway repositories"
 tools = { fnox = "1.52.0", age = "1.4.0" }
 run = "uv run --no-project --with pytest==9.2.0 pytest -q --junit-xml=reports/pytest.junit.xml tests"
 sources = ["*.py", "tests/**/*.py", "../release/release.py", "../release/fake_gh.py", ".config/mise.toml", "../toolsets/python.toml"]

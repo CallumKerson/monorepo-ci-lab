@@ -1,15 +1,17 @@
-"""`deploy.py setup`, with a fake GitHub, `mise`, `gh` and `op`, and real throwaway keys."""
+"""`setup.py`, with a fake GitHub, `mise`, `gh` and `op`, and real throwaway keys."""
 
 import json
 import os
 import subprocess
 import sys
+import tomllib
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
+import setup as setup_script
 from test_deploy import TASKS, repo, write  # noqa: F401 (repo is a fixture)
 
 import deploy
@@ -101,7 +103,7 @@ def github(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FakeG
     from the user's `gh` login, and a fake `mise` on PATH."""
     write("environments/environments.toml", ENVIRONMENTS)
     fake = FakeGitHub()
-    monkeypatch.setattr(deploy, "github", fake)
+    monkeypatch.setattr(setup_script, "api", fake)
     monkeypatch.setenv("GITHUB_REPOSITORY", REPOSITORY)
     monkeypatch.delenv("GH_TOKEN", raising=False)
     bin = tmp_path / "bin"
@@ -144,8 +146,11 @@ def calls(log: Path) -> list[dict[str, Any]]:
 
 
 def setup(monkeypatch: pytest.MonkeyPatch, *args: str) -> None:
-    monkeypatch.setattr("sys.argv", ["deploy.py", "setup", *args])
-    deploy.main()
+    """Run `mise run //deploy:setup -- <args>`, as mise hands them to setup.py."""
+    positional = [arg for arg in args if arg != "--new-keys"]
+    new_keys = "true" if "--new-keys" in args else "false"
+    monkeypatch.setattr("sys.argv", ["setup.py", *positional, new_keys])
+    setup_script.main()
 
 
 def test_an_app_with_a_preview_task_gets_both_github_environments(
@@ -307,7 +312,7 @@ def start_of(public: str) -> str:
 
 
 def recipients() -> dict[str, list[str]]:
-    profiles = deploy.tomllib.loads(SECRETS_FILE.read_text())["profiles"]
+    profiles = tomllib.loads(SECRETS_FILE.read_text())["profiles"]
     return {name: profile["providers"]["age"]["recipients"] for name, profile in profiles.items()}
 
 
@@ -413,7 +418,7 @@ def test_setup_replaces_a_key_github_lost_and_drops_its_secrets(
     after = recipients()
     assert after["deploy"] == [public_key(call["stdin"])] != before["deploy"]
     assert after["preview"] == before["preview"]
-    profiles = deploy.tomllib.loads(SECRETS_FILE.read_text())["profiles"]
+    profiles = tomllib.loads(SECRETS_FILE.read_text())["profiles"]
     assert "secrets" not in profiles["deploy"]
     assert profiles["preview"]["secrets"] == {"TOKEN": {"provider": "age", "value": "kept"}}
 
@@ -486,7 +491,70 @@ def test_new_keys_replaces_keys_the_file_and_github_both_have(
     assert not set(before["deploy"] + before["preview"]) & set(
         recipients()["deploy"] + recipients()["preview"]
     )
-    assert "secrets" not in deploy.tomllib.loads(SECRETS_FILE.read_text())["profiles"]["deploy"]
+    assert "secrets" not in tomllib.loads(SECRETS_FILE.read_text())["profiles"]["deploy"]
+
+
+EMPTY_VALUE = '\n[profiles.deploy.secrets]\nTOKEN = { provider = "age", value = "" }\n'
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ('recipients = ["age1pq1', 'recipients = ["age1classic'),
+        ("\n[profiles.preview", EMPTY_VALUE + "\n[profiles.preview"),
+        ("\n[profiles.preview", '\n[profiles.deploy.env]\nX = "1"\n\n[profiles.preview'),
+    ],
+)
+def test_new_keys_replaces_a_secrets_file_of_the_wrong_shape(
+    github: FakeGitHub, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, old: str, new: str
+) -> None:
+    setup_shop(monkeypatch)
+    text = SECRETS_FILE.read_text().replace(old, new, 1)
+    SECRETS_FILE.write_text(text)
+    assert deploy.secrets_file_problems(text, "shop", True) != []
+    github.age_keys |= {"shop-staging", "shop-staging-preview"}
+
+    setup_shop(monkeypatch, "--new-keys")
+
+    assert deploy.secrets_file_problems(SECRETS_FILE.read_text(), "shop", True) == []
+
+
+def test_new_keys_needs_a_secrets_file_of_profile_tables(
+    github: FakeGitHub, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write(str(SECRETS_FILE), '[profiles]\ndeploy = "x"\n')
+    monkeypatch.setattr(release, "task_names", lambda: TASKS | {"//apps/shop:setup"})
+
+    with pytest.raises(SystemExit) as exit:
+        setup(monkeypatch, "staging", "shop", "--new-keys")
+
+    assert str(exit.value.code).endswith(
+        "environments/staging/shop/fnox.toml isn't TOML with a table for each profile,"
+        " so setup can't replace it"
+    )
+    assert github.writes() == []
+    assert SECRETS_FILE.read_text() == '[profiles]\ndeploy = "x"\n'
+
+
+def test_setup_keeps_a_description_s_non_ascii_text(
+    github: FakeGitHub, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup_shop(monkeypatch)
+    description = "Clé \U0001f511 and\ttab \x7f"
+    SECRETS_FILE.write_text(
+        SECRETS_FILE.read_text()
+        + '\n[profiles.preview.secrets]\nTOKEN = { provider = "age", value = "kept",'
+        + ' description = "Clé \U0001f511 and\\ttab \\u007f" }\n'
+    )
+    github.age_keys |= {"shop-staging-preview"}
+
+    setup_shop(monkeypatch)
+
+    text = SECRETS_FILE.read_text()
+    assert "Clé \U0001f511" in text
+    secret = tomllib.loads(text)["profiles"]["preview"]["secrets"]["TOKEN"]
+    assert secret["description"] == description
+    assert deploy.secrets_file_problems(text, "shop", True) == []
 
 
 @pytest.mark.parametrize(
@@ -496,6 +564,8 @@ def test_new_keys_replaces_keys_the_file_and_github_both_have(
         "profiles = 1\n",
         '[profiles]\ndeploy = "x"\n',
         "[profiles.deploy]\nproviders = 1\n",
+        # Not a bare key, which setup would write as one.
+        '[profiles.deploy.secrets]\n"A TOKEN" = { provider = "age", value = "x" }\n',
     ],
 )
 def test_setup_fails_clearly_on_a_secrets_file_of_the_wrong_shape(
