@@ -5,7 +5,7 @@ tooling has no merge-queue path. It had one until
 [ADR 32](adr/0032-release-without-a-merge-queue-and-call-github-through-gh.md)
 removed it. This page explains what that path did, so a repository that
 uses a queue can add it back. Every link below points at the code at
-commit `4a5c25a`, the last one that has it, where it was tested, so copy
+commit `4a5c25a`, a commit that has it, where it was tested, so copy
 from there rather than from a sketch.
 
 The path was never exercised by a real queue here: `main`'s ruleset never
@@ -19,9 +19,15 @@ that touch the same app. The queue builds it on top of them, so the merged
 release pull request would ship their changes without listing them in its
 changelog or in the GitHub release's notes.
 
-Without a queue this can't happen: a release pull request that is behind
-`main` must be updated first, and the release workflow rewrites it on every
-push to `main`.
+Without a queue the window is short, but it exists. The release workflow
+rewrites each release pull request on every push to `main`, but `main`'s
+ruleset doesn't require a branch to be up to date before it merges. So a
+change can land on `main` and the release pull request be merged before
+the workflow refreshes it, shipping the change without listing it. A queue
+widens that window to everything queued ahead, which is why the check
+below existed. Requiring branches to be up to date before merging closes
+the race without a queue, at the cost of updating every pull request
+behind `main` before it merges.
 
 ## What each piece did
 
@@ -46,7 +52,7 @@ push to `main`.
   ran the
   [`check` command](https://github.com/CallumKerson/monorepo-ci-lab/blob/4a5c25a300a57a1a8d7ddae33c6fc959436c3cb0/release/release.py#L507-L511),
   which calls
-  [`stale_releases()`](https://github.com/CallumKerson/monorepo-ci-lab/blob/4a5c25a300a57a1a8d7ddae33c6fc959436c3cb0/release/release.py#L431-L474).
+  [`stale_releases()` and its helpers](https://github.com/CallumKerson/monorepo-ci-lab/blob/4a5c25a300a57a1a8d7ddae33c6fc959436c3cb0/release/release.py#L431-L474).
   For each app whose recorded version changed since the base, it checks
   out the app's release commit, asks git-cliff for the unreleased commits
   there and fails if the changelog's latest section misses any. It reads

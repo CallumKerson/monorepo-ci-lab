@@ -73,7 +73,7 @@ Pull requests, issues and report sections behind the decision.
 | [17](0017-pin-every-dependency-and-bump-with-renovate.md) | Pin every dependency exactly, and bump it with Renovate | Accepted, amended by ADR 30 |
 | [18](0018-versions-live-in-manifests-and-releases-make-tags.md) | Versions live in manifests, and GitHub releases make the tags | Accepted, amended by ADR 32 |
 | [19](0019-audit-through-hk-and-report-to-code-scanning.md) | Audit through hk, and report to code scanning without failing CI | Accepted |
-| [20](0020-run-codeql-for-affected-languages.md) | Run CodeQL only for the languages a change affects | Accepted, amended by ADR 27 |
+| [20](0020-run-codeql-for-affected-languages.md) | Run CodeQL only for the languages a change affects | Accepted, amended by ADRs 27 and 32 |
 | [21](0021-libraries-are-shared-apps-are-not.md) | Libraries are shared, apps are not | Accepted |
 | [22](0022-sign-cli-releases-with-packslip.md) | Sign CLI releases with packslip, so mise can install them | Accepted |
 | [23](0023-every-top-level-directory-in-apps-is-an-app.md) | Every top-level directory in `apps/` is an app | Accepted |

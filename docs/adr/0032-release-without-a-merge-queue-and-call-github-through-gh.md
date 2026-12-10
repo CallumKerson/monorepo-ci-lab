@@ -5,8 +5,9 @@ Date: 2026-12-10
 ## Status
 
 Accepted. Amends [ADR 14](0014-release-each-app-through-its-own-release-pull-request.md),
-[ADR 16](0016-a-github-app-makes-releases.md) and
-[ADR 18](0018-versions-live-in-manifests-and-releases-make-tags.md).
+[ADR 16](0016-a-github-app-makes-releases.md),
+[ADR 18](0018-versions-live-in-manifests-and-releases-make-tags.md) and
+[ADR 20](0020-run-codeql-for-affected-languages.md).
 
 ## Context
 
@@ -16,9 +17,9 @@ run could reach or code that reimplemented a tool:
 - **A merge-queue path.** ADR 14 had a queued release pull request left
   alone, and CI's `release` job fail a merge group whose release pull
   request missed a change merged ahead of it. ADR 16 had a dequeued release
-  pull request start a release run on `main`. But `main`'s ruleset has no
-  merge queue, and CI never had a `merge_group` run, so none of it ever
-  ran outside its unit tests.
+  pull request start a release run on `main`, and ADR 20 kept CodeQL out
+  of merge groups. But `main`'s ruleset has no merge queue, and CI never
+  had a `merge_group` run, so none of it ever ran outside its unit tests.
 - **Legacy tag forms.** ADR 18 kept the first releases' `<app>-0.1.0`
   tags working, so git-cliff, `publish` and the deploy tooling accepted
   both tag forms. Every app's latest release now has a `<app>-v<version>`
@@ -34,8 +35,8 @@ lint or test would check it.
 ## Decision
 
 - Remove the merge-queue path: `release.py check`, `plan --skip-queued`,
-  CI's `merge_group` trigger and `release` job, and the release workflow's
-  `dequeued` trigger and `refresh` job.
+  CI's `merge_group` trigger, `release` job and CodeQL's merge-group skip,
+  and the release workflow's `dequeued` trigger and `refresh` job.
   [Releasing through a merge queue](../merge-queues.md) explains what each
   piece did, with permalinks to the tested code, and how to add it back.
 - Accept only `<app>-v<version>` tags, release titles and changelog
@@ -50,9 +51,12 @@ lint or test would check it.
 
 - `release.py` is under 350 lines, and its tests cover only code that
   runs.
-- Adding a merge queue means adding the path back first, from
-  [Releasing through a merge queue](../merge-queues.md); a queue without it
-  could ship a release whose changelog misses changes.
+- A change can still land on `main` between the release workflow's last
+  refresh of a release pull request and its merge, and ship in that
+  release without being in its changelog. Requiring branches to be up to
+  date before merging would close that window; a merge queue widens it, so
+  adding one means adding the path back first, from
+  [Releasing through a merge queue](../merge-queues.md).
 - A release pinned or changelog section written with the old `<app>-0.1.0`
   form isn't recognised any more. No current pin uses one.
 - The release job installs `gh` through mise, pinned like every other

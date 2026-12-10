@@ -890,7 +890,7 @@ matrix entry per language whose code the change touches
 - **Cost.** The full run in #159 took 38–60 s per language and 116 s for
   Rust. A docs-only change now runs no CodeQL job; under default setup it ran
   five.
-- **Not in ci-ok**, like the audits, and not in the merge queue.
+- **Not in ci-ok**, like the audits.
 
 ## Deployments
 
