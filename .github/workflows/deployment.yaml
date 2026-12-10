@@ -3,8 +3,10 @@
 #
 # - run: the app's tasks from the release tag, with this checkout's deploy
 #   tooling and Deployment config. preview: `preview` (`pages` for a Pages
-#   app) in <app>-<environment>-preview. deploy: `deploy` (or `pages`), then
-#   `smoke`, in <app>-<environment>. drift: `drift`, if the release has one.
+#   app) in <app>-<environment>-preview. deploy: `deploy`, then `smoke`, in
+#   <app>-<environment>, or `pages` to build a Pages site. drift: `drift`,
+#   if the release has one.
+# - pages (deploy, Pages app): deploys the site, then runs `smoke`.
 # - comment (preview): posts the preview on the pull request.
 # - promote (deploy): opens the Deploy pull request for the next
 #   environment, as the release app.
@@ -56,17 +58,17 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read # the release, for the app's tasks
-      id-token: write # the app's tasks may log in with it; deploy-pages needs it
-      pages: write # deploy-pages, for a Pages app
-    # A deploy deploys; previews and drift checks use the preview
-    # environment, which a Pages app hasn't: it needs no secrets.
+      id-token: write # the app's tasks may log in with it
+    # A deploy deploys (the pages job, for a Pages app); previews and drift
+    # checks use the preview environment, which a Pages app hasn't: it needs
+    # no secrets.
     environment:
       name: >-
         ${{ inputs.stage == 'deploy' && format('{0}-{1}', inputs.app, inputs.environment)
         || inputs.kind != 'pages' && format('{0}-{1}-preview', inputs.app, inputs.environment)
         || '' }}
-      deployment: ${{ inputs.stage == 'deploy' }}
-      url: ${{ steps.task.outputs.url || steps.pages.outputs.page_url }}
+      deployment: ${{ inputs.stage == 'deploy' && inputs.kind != 'pages' }}
+      url: ${{ steps.task.outputs.url }}
     # Shared by the Deployment's previews, deploys and drift checks; never
     # cancelled, as that can lock a Pulumi stack.
     concurrency:
@@ -79,8 +81,6 @@ jobs:
       APP: ${{ inputs.app }}
       ENVIRONMENT: ${{ inputs.environment }}
       SECRETS: ${{ inputs.stage == 'deploy' && 'deploy' || 'preview' }}
-      # Decrypts the Deployment's secrets; empty for apps with none.
-      FNOX_AGE_KEY: ${{ secrets.FNOX_AGE_KEY }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -97,28 +97,36 @@ jobs:
       # A deploy task may write the Deployment's `url` to $GITHUB_OUTPUT.
       - name: Run the app's ${{ inputs.stage }} task
         id: task
+        if: inputs.stage != 'deploy' || inputs.kind != 'pages'
         env:
-          TASK: >-
-            ${{ inputs.stage == 'drift' && 'drift'
-            || inputs.kind == 'pages' && 'pages' || inputs.stage }}
+          TASK: ${{ inputs.stage == 'preview' && inputs.kind == 'pages' && 'pages' || inputs.stage }}
           # A release with no `drift` task passes.
           IF_PRESENT: ${{ inputs.stage == 'drift' && 'true' || '' }}
+          # A preview's output, for the comment.
+          LOG: ${{ inputs.stage == 'preview' && format('{0}/log', runner.temp) || '' }}
+          # Decrypts the Deployment's secrets; empty for apps with none.
+          FNOX_AGE_KEY: ${{ secrets.FNOX_AGE_KEY }}
           GITHUB_TOKEN: ${{ github.token }} # the job's own: tasks download the release
         run: >-
           mise run -q //deploy:run "$APP" "$ENVIRONMENT" "$TASK" ${IF_PRESENT:+--if-present}
-          --secrets "$SECRETS" --checkout "$RUNNER_TEMP/release" --log "$RUNNER_TEMP/log"
-      # Pages needs workflow steps (ADR 24's exception).
+          --secrets "$SECRETS" --checkout "$RUNNER_TEMP/release" ${LOG:+--log "$LOG"}
+      # Pages needs workflow steps (ADR 24's exception); the pages job deploys.
+      - name: Build the site
+        if: inputs.stage == 'deploy' && inputs.kind == 'pages'
+        env:
+          FNOX_AGE_KEY: ${{ secrets.FNOX_AGE_KEY }}
+        run: >-
+          mise run -q //deploy:run "$APP" "$ENVIRONMENT" pages --secrets "$SECRETS"
+          --checkout "$RUNNER_TEMP/release"
       - if: inputs.stage == 'deploy' && inputs.kind == 'pages'
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: ${{ runner.temp }}/release/${{ inputs.root }}/dist
-      - id: pages
-        if: inputs.stage == 'deploy' && inputs.kind == 'pages'
-        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
       - name: Smoke check
         id: smoke
-        if: inputs.stage == 'deploy'
+        if: inputs.stage == 'deploy' && inputs.kind != 'pages'
         env:
+          FNOX_AGE_KEY: ${{ secrets.FNOX_AGE_KEY }}
           GITHUB_TOKEN: ${{ github.token }}
         run: >-
           mise run -q //deploy:run "$APP" "$ENVIRONMENT" smoke --if-present
@@ -131,6 +139,51 @@ jobs:
           path: ${{ runner.temp }}/log/
           if-no-files-found: ignore # the preview never ran: comment says so
           retention-days: 1
+
+  # A Pages app's deploy, apart so the app's tasks never hold `pages: write`.
+  # Then its smoke check, once the site is live.
+  pages:
+    needs: run
+    if: inputs.stage == 'deploy' && inputs.kind == 'pages'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read # the release, for the smoke check
+      id-token: write # deploy-pages; the smoke check may log in with it
+      pages: write # deploy-pages
+    environment:
+      name: ${{ inputs.app }}-${{ inputs.environment }}
+      url: ${{ steps.pages.outputs.page_url }}
+    concurrency:
+      group: deploy-${{ inputs.app }}-${{ inputs.environment }}
+      cancel-in-progress: false
+      queue: max
+    outputs:
+      stage: ${{ steps.smoke.outcome == 'failure' && 'smoke' || 'deploy' }}
+    steps:
+      - id: pages
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # the app's tasks run in this job
+      - uses: ./.github/actions/setup-mise
+        with:
+          cache: false # the job holds secrets
+      - name: Check out the release
+        env:
+          TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ github.token }} # to fetch the tag, kept out of the clone
+        run: mise run -q //deploy:checkout "$TAG" "$RUNNER_TEMP/release"
+      - name: Smoke check
+        id: smoke
+        env:
+          APP: ${{ inputs.app }}
+          ENVIRONMENT: ${{ inputs.environment }}
+          FNOX_AGE_KEY: ${{ secrets.FNOX_AGE_KEY }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: >-
+          mise run -q //deploy:run "$APP" "$ENVIRONMENT" smoke --if-present
+          --secrets deploy --checkout "$RUNNER_TEMP/release"
 
   comment:
     needs: run
@@ -161,8 +214,9 @@ jobs:
         run: mise run -q //deploy:comment "$APP" "$ENVIRONMENT" "$PULL_REQUEST" "$RUNNER_TEMP/preview"
 
   promote:
-    needs: run
-    if: inputs.stage == 'deploy'
+    needs: [run, pages]
+    # pages is skipped for other apps.
+    if: ${{ !failure() && !cancelled() && inputs.stage == 'deploy' }}
     environment:
       name: release
       deployment: false
@@ -193,7 +247,7 @@ jobs:
 
   report:
     # Fix forward: a failed deploy or drift check opens an issue.
-    needs: [run, promote]
+    needs: [run, pages, promote]
     if: failure() && inputs.stage != 'preview'
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -209,7 +263,7 @@ jobs:
         env:
           STAGE: >-
             ${{ needs.promote.result == 'failure' && 'promote'
-            || needs.run.outputs.stage || inputs.stage }}
+            || needs.pages.outputs.stage || needs.run.outputs.stage || inputs.stage }}
           APP: ${{ inputs.app }}
           ENVIRONMENT: ${{ inputs.environment }}
           VERSION: ${{ inputs.version }}

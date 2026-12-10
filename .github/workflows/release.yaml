@@ -126,19 +126,29 @@ jobs:
         include: ${{ fromJSON(needs.plan.outputs.assets) }}
     name: assets ${{ matrix.tag }}
     steps:
+      # setup-mise from this workflow's commit, as the tag's may predate it,
+      # and the tag apart in tag/, so its tree stays clean for the build.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/actions
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: refs/tags/${{ matrix.tag }}
+          path: tag
           persist-credentials: false
       - uses: ./.github/actions/setup-mise
         with:
           cache: false # published artefacts
       - name: Build
+        working-directory: tag
         env:
           ROOT: ${{ matrix.root }}
           TASK: ${{ matrix.task }}
         run: mise run -q "//$ROOT:$TASK"
       - name: Attach the artefacts to the release
+        working-directory: tag
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}

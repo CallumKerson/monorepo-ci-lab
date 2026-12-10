@@ -68,9 +68,10 @@ jobs:
         run: >-
           mise run --jobs 1 --continue-on-error --task-cache "$TASK_CACHE" --task-cache-stats
           //scripts:audit-dependencies ::: //scripts:audit-actions ::: //scripts:audit-tools
-      # Holds only this run's reports: main never restores.
+      # Holds only this run's reports: main never restores. After a failed
+      # audit too, so the other reports still serve pull requests.
       - name: Save the reports for pull requests
-        if: env.SAVE_CACHE == 'true'
+        if: ${{ !cancelled() && env.SAVE_CACHE == 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.MISE_TASK_CACHE_DIR }}

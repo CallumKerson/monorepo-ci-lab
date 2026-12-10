@@ -42,8 +42,9 @@ jobs:
     needs: plan
     if: needs.plan.outputs.deployments != '[]'
     name: ${{ matrix.app }} ${{ matrix.environment }}
-    # Every permission a job in deployment.yaml declares; each job takes
-    # only its own, and with stage: preview none deploys or opens issues.
+    # Every permission a job in deployment.yaml declares, as GitHub checks
+    # skipped jobs too; each job takes only its own, and with stage: preview
+    # none deploys or opens issues.
     permissions:
       contents: read
       id-token: write
