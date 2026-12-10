@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 from datetime import UTC, datetime
 
@@ -126,3 +127,14 @@ def test_a_run_at_mains_head_prunes(monkeypatch: pytest.MonkeyPatch) -> None:
     gh = FakeGh(head="new", caches=CACHES)
     assert prune_caches.main(["--repo", "o/r"], run=gh) == 0
     assert gh.calls[-1] == ("cache", "delete", "1", "--repo", "o/r")
+
+
+def test_gh_output_has_no_colour_when_ci_forces_it(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    fake = tmp_path / "gh"
+    fake.write_text('#!/bin/sh\necho "$NO_COLOR $CLICOLOR_FORCE"\n')
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    monkeypatch.setenv("CLICOLOR_FORCE", "1")
+    assert prune_caches.gh("cache", "list").stdout == "1 0\n"
