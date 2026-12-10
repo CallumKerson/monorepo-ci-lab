@@ -241,19 +241,12 @@ def released_tasks(releases: Mapping[str, str]) -> dict[str, set[str] | str]:
     }
 
 
-def candidate_tags(deployment: Deployment) -> list[str]:
-    """The tags the pinned version's release may have, current form first."""
-    if deployment.version is None:
-        return []
-    return [
-        release.tag(deployment.app, deployment.version),
-        release.legacy_tag(deployment.app, deployment.version),
-    ]
-
-
 def release_tag(deployment: Deployment, tags: set[str]) -> str | None:
     """The tag in `tags` of the pinned version's release; None when there's none."""
-    return next((tag for tag in candidate_tags(deployment) if tag in tags), None)
+    if deployment.version is None:
+        return None
+    tag = release.tag(deployment.app, deployment.version)
+    return tag if tag in tags else None
 
 
 def app_root(deployment: Deployment, apps: Mapping[str, str]) -> str:
@@ -282,10 +275,11 @@ def describe(
 def release_tags(found: Iterable[Deployment]) -> set[str]:
     """The local tags, plus the origin's for any pin they miss."""
     tags = set(release.run("git", "tag", "--list").split())
-    missing = [d for d in found if d.version is not None and release_tag(d, tags) is None]
+    pinned = [release.tag(d.app, d.version) for d in found if d.version is not None]
+    missing = [tag for tag in pinned if tag not in tags]
     if not missing or "origin" not in release.run("git", "remote").split():
         return tags
-    names = [f"refs/tags/{tag}" for d in missing for tag in candidate_tags(d)]
+    names = [f"refs/tags/{tag}" for tag in missing]
     refs = release.run("git", "ls-remote", "--tags", "--refs", "origin", *names).split()
     return tags | {ref.removeprefix("refs/tags/") for ref in refs[1::2]}
 
@@ -636,8 +630,23 @@ def push(commit: str, branch: str) -> None:
         sys.exit(f"couldn't push {branch} to origin: {error.stderr.strip()}")
 
 
+def github(path: str, body: Mapping[str, Any] | None = None, method: str | None = None) -> Any:
+    """Call GitHub's API through gh: GET, or POST with `body`, unless `method`
+    says otherwise. None for no content or a GET's 404; a write's 404 raises."""
+    method = method or ("GET" if body is None else "POST")
+    data = "" if body is None else json.dumps(body)
+    args = ("api", "--method", method, path, *(("--input", "-") if data else ()))
+    try:
+        text = release.gh(*args, input=data)
+    except subprocess.CalledProcessError as error:
+        if method == "GET" and "(HTTP 404)" in error.stderr:
+            return None
+        raise
+    return json.loads(text) if text.strip() else None
+
+
 def graphql(query: str, **variables: str) -> Any:
-    answer = release.github("/graphql", {"query": query, "variables": variables})
+    answer = github("/graphql", {"query": query, "variables": variables})
     if errors := answer.get("errors"):
         sys.exit("GitHub: " + "; ".join(error["message"] for error in errors))
     return answer["data"]
@@ -648,11 +657,11 @@ def pull_request(branch: str, title: str, body: str) -> tuple[Mapping[str, Any],
     pull request, and whether it was already open."""
     repo = release.repository()
     owner = repo.split("/")[0]
-    found = release.github(f"/repos/{repo}/pulls?head={owner}:{branch}&base={MAIN}&state=open")
+    found = github(f"/repos/{repo}/pulls?head={owner}:{branch}&base={MAIN}&state=open")
     if found:
         graphql(UPDATE_PULL_REQUEST, id=found[0]["node_id"], title=title, body=body)
         return found[0], True
-    opened = release.github(
+    opened = github(
         f"/repos/{repo}/pulls", {"title": title, "head": branch, "base": MAIN, "body": body}
     )
     return opened, False
@@ -938,7 +947,7 @@ def every_page(path: str) -> list[Any]:
     """Every item of a paged GitHub list, `path` having a query already."""
     items: list[Any] = []
     page = 1
-    while batch := release.github(f"{path}&per_page=100&page={page}"):
+    while batch := github(f"{path}&per_page=100&page={page}"):
         items.extend(batch)
         page += 1
     return items
@@ -965,9 +974,9 @@ def comment(app: str, environment: str, number: int, log: Path) -> None:
     comments = every_page(f"/repos/{repo}/issues/{number}/comments?sort=created")
     mine = next((c for c in comments if c["body"].startswith(marker)), None)
     if mine is None:
-        posted = release.github(f"/repos/{repo}/issues/{number}/comments", {"body": body})
+        posted = github(f"/repos/{repo}/issues/{number}/comments", {"body": body})
     else:
-        posted = release.github(
+        posted = github(
             f"/repos/{repo}/issues/comments/{mine['id']}", {"body": body}, method="PATCH"
         )
     release.emit("comment", {"id": posted["id"], "url": posted["html_url"]})
@@ -1001,9 +1010,9 @@ def issue(kind: str, app: str, environment: str, version: str) -> None:
     found = every_page(f"/repos/{repo}/issues?state=open")
     same = next((i for i in found if i["title"] == title and "pull_request" not in i), None)
     if same is None:
-        made = release.github(f"/repos/{repo}/issues", {"title": title, "body": text})
+        made = github(f"/repos/{repo}/issues", {"title": title, "body": text})
     else:
-        release.github(f"/repos/{repo}/issues/{same['number']}/comments", {"body": text})
+        github(f"/repos/{repo}/issues/{same['number']}/comments", {"body": text})
         made = same
     release.emit("issue", {"number": made["number"], "url": made["html_url"]})
 
@@ -1021,22 +1030,22 @@ def apply_github_environment(repo: str, name: str, branches: list[str] | None) -
     deploy from it, or any branch when None. Changes only what differs."""
     path = f"/repos/{repo}/environments/{urllib.parse.quote(name, safe='')}"
     policy = None if branches is None else BRANCHES_ONLY
-    current = release.github(path)
+    current = github(path)
     if current is None or current.get("deployment_branch_policy") != policy:
         # The PUT resets anything it leaves out, such as required reviewers.
-        release.github(path, {"deployment_branch_policy": policy}, method="PUT")
+        github(path, {"deployment_branch_policy": policy}, method="PUT")
         print(f"{name}: {'created' if current is None else 'set its branch policy'}")
     if branches is None:
         return
-    policies = release.github(f"{path}/deployment-branch-policies?per_page=100")["branch_policies"]
+    policies = github(f"{path}/deployment-branch-policies?per_page=100")["branch_policies"]
     have = {p["name"] for p in policies if p["type"] == "branch"}
     for branch in branches:
         if branch not in have:
-            release.github(f"{path}/deployment-branch-policies", {"name": branch, "type": "branch"})
+            github(f"{path}/deployment-branch-policies", {"name": branch, "type": "branch"})
             print(f"{name}: allowed branch {branch}")
     for p in policies:
         if p["type"] != "branch" or p["name"] not in branches:
-            release.github(f"{path}/deployment-branch-policies/{p['id']}", method="DELETE")
+            github(f"{path}/deployment-branch-policies/{p['id']}", method="DELETE")
             print(f"{name}: removed {p['type']} {p['name']}")
 
 
@@ -1084,7 +1093,7 @@ def recipient(config: Mapping[str, Any], profile: str) -> str | None:
 def has_age_key(repo: str, github_environment: str) -> bool:
     """Whether the GitHub environment has an FNOX_AGE_KEY secret."""
     name = urllib.parse.quote(github_environment, safe="")
-    return release.github(f"/repos/{repo}/environments/{name}/secrets/{AGE_KEY}") is not None
+    return github(f"/repos/{repo}/environments/{name}/secrets/{AGE_KEY}") is not None
 
 
 def new_identity() -> str:

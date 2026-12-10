@@ -258,15 +258,10 @@ merging its pull request, whenever suits it: the others wait.
   private key, which live in the `release` environment (the
   `RELEASE_APP_CLIENT_ID` variable and `RELEASE_APP_PRIVATE_KEY` secret). Only
   `main` may use that environment, and each job revokes its token when done.
-- A release pull request in the merge queue is left alone until it merges:
-  updating its branch would take it out of the queue
-  (`mise run //release:plan --skip-queued`). Releases go on the commit that
-  recorded the version, so later commits in the same merge group stay out of
-  the release.
-- In the merge queue, CI's `release` job fails a group whose release pull
-  request missed a change merged ahead of it (`mise run //release:check`), so
-  a release never ships code its changelog doesn't list. The queue drops the
-  pull request, the release workflow refreshes it, and it can be queued again.
+- Releases go on the commit that recorded the version, not the latest on
+  `main`. `main` has no merge queue; [Releasing through a merge
+  queue](merge-queues.md) explains how to add one without a release pull
+  request shipping changes its changelog doesn't list.
 
 ## Deployments
 

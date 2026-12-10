@@ -16,15 +16,13 @@ name: Release
 on:
   push:
     branches: [main]
-  pull_request:
-    types: [dequeued]
   workflow_dispatch:
 
 permissions: {}
 
 # One at a time, so a slow run can't overwrite newer release pull requests.
 concurrency:
-  group: ${{ github.event_name == 'pull_request' && github.run_id || 'release' }}
+  group: release
   cancel-in-progress: false
 
 env:
@@ -33,23 +31,7 @@ env:
   CLICOLOR_FORCE: "1"
 
 jobs:
-  refresh:
-    # The release environment refuses a merge ref, so start a run on main.
-    if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'release/')
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      actions: write
-    steps:
-      - name: Start a release run on main
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          MAIN: ${{ github.event.repository.default_branch }}
-        run: gh workflow run release.yaml --repo "$REPO" --ref "$MAIN"
-
   plan:
-    if: github.event_name != 'pull_request'
     environment:
       name: release
       deployment: false
@@ -84,12 +66,11 @@ jobs:
         id: publish
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
+          GH_REPO: ${{ github.repository }}
         run: mise run -q //release:publish
       - name: List packages with changes to release
         id: plan
-        env:
-          GH_TOKEN: ${{ steps.app.outputs.token }}
-        run: mise run -q //release:plan --skip-queued
+        run: mise run -q //release:plan
 
   pull-request:
     needs: plan
