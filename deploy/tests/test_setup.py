@@ -1,15 +1,17 @@
-"""`deploy.py setup`, with a fake GitHub, `mise`, `gh` and `op`, and real throwaway keys."""
+"""`setup.py`, with a fake GitHub, `mise`, `gh` and `op`, and real throwaway keys."""
 
 import json
 import os
 import subprocess
 import sys
+import tomllib
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
+import setup as setup_script
 from test_deploy import TASKS, repo, write  # noqa: F401 (repo is a fixture)
 
 import deploy
@@ -101,7 +103,7 @@ def github(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FakeG
     from the user's `gh` login, and a fake `mise` on PATH."""
     write("environments/environments.toml", ENVIRONMENTS)
     fake = FakeGitHub()
-    monkeypatch.setattr(deploy, "github", fake)
+    monkeypatch.setattr(setup_script, "api", fake)
     monkeypatch.setenv("GITHUB_REPOSITORY", REPOSITORY)
     monkeypatch.delenv("GH_TOKEN", raising=False)
     bin = tmp_path / "bin"
@@ -144,8 +146,11 @@ def calls(log: Path) -> list[dict[str, Any]]:
 
 
 def setup(monkeypatch: pytest.MonkeyPatch, *args: str) -> None:
-    monkeypatch.setattr("sys.argv", ["deploy.py", "setup", *args])
-    deploy.main()
+    """Run `mise run //deploy:setup -- <args>`, as mise hands them to setup.py."""
+    positional = [arg for arg in args if arg != "--new-keys"]
+    new_keys = "true" if "--new-keys" in args else "false"
+    monkeypatch.setattr("sys.argv", ["setup.py", *positional, new_keys])
+    setup_script.main()
 
 
 def test_an_app_with_a_preview_task_gets_both_github_environments(
@@ -307,7 +312,7 @@ def start_of(public: str) -> str:
 
 
 def recipients() -> dict[str, list[str]]:
-    profiles = deploy.tomllib.loads(SECRETS_FILE.read_text())["profiles"]
+    profiles = tomllib.loads(SECRETS_FILE.read_text())["profiles"]
     return {name: profile["providers"]["age"]["recipients"] for name, profile in profiles.items()}
 
 
@@ -413,7 +418,7 @@ def test_setup_replaces_a_key_github_lost_and_drops_its_secrets(
     after = recipients()
     assert after["deploy"] == [public_key(call["stdin"])] != before["deploy"]
     assert after["preview"] == before["preview"]
-    profiles = deploy.tomllib.loads(SECRETS_FILE.read_text())["profiles"]
+    profiles = tomllib.loads(SECRETS_FILE.read_text())["profiles"]
     assert "secrets" not in profiles["deploy"]
     assert profiles["preview"]["secrets"] == {"TOKEN": {"provider": "age", "value": "kept"}}
 
@@ -486,7 +491,7 @@ def test_new_keys_replaces_keys_the_file_and_github_both_have(
     assert not set(before["deploy"] + before["preview"]) & set(
         recipients()["deploy"] + recipients()["preview"]
     )
-    assert "secrets" not in deploy.tomllib.loads(SECRETS_FILE.read_text())["profiles"]["deploy"]
+    assert "secrets" not in tomllib.loads(SECRETS_FILE.read_text())["profiles"]["deploy"]
 
 
 @pytest.mark.parametrize(
