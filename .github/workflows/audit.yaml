@@ -5,7 +5,8 @@
 # Findings never fail a job, since advisories appear without code changes.
 #
 # Pull requests restore main's report when the scanned files are unchanged,
-# but still upload every category so none looks missing.
+# but still upload every category so none looks missing. On main,
+# prune-caches then deletes the caches this run superseded.
 name: Audit
 
 on:
@@ -49,16 +50,21 @@ jobs:
         with:
           version: ${{ env.MISE_VERSION }}
           monorepo: false # `mise run` installs the task's tools
-          cache_key_prefix: mise-v6-audit-${{ matrix.audit }}
+          # CI's lint job restores it too, and doesn't save it.
+          cache_key_prefix: mise-v6-lint/
           cache_save: ${{ env.SAVE_CACHE }}
           cache_save_post: true
+      # Every linter, so the cache this job saves serves the lint job, and
+      # all three audit jobs save the same tools whichever saves first.
+      - name: Install the linters
+        run: mise install --include-lazy
       - name: Restore main's report
         if: github.event_name == 'pull_request'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.MISE_TASK_CACHE_DIR }}
-          key: mise-audit-${{ matrix.audit }}-${{ github.sha }}
-          restore-keys: mise-audit-${{ matrix.audit }}-
+          key: mise-audit-${{ matrix.audit }}/${{ github.sha }}
+          restore-keys: mise-audit-${{ matrix.audit }}/
       # Main always scans: advisories change without code changes.
       - name: Audit
         env:
@@ -72,7 +78,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.MISE_TASK_CACHE_DIR }}
-          key: mise-audit-${{ matrix.audit }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: mise-audit-${{ matrix.audit }}/${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
       # A fork's pull request gets a read-only token, which cannot upload.
       - name: Upload to code scanning
         if: github.event.pull_request.head.repo.full_name == github.repository || github.event_name != 'pull_request'
@@ -80,3 +86,23 @@ jobs:
         with:
           sarif_file: reports/audit/${{ matrix.audit }}.sarif
           category: ${{ matrix.audit }}
+
+  prune-caches:
+    # As in ci.yaml: keep only main's newest entry of each key prefix.
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+    needs: audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write # delete caches
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - name: Delete superseded caches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: python3 .github/scripts/prune_caches.py --repo "$REPO"

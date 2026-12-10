@@ -37,15 +37,15 @@ runs:
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.cache/uv
-        key: uv-${{ hashFiles('uv.lock') }}
-        restore-keys: uv-
+        key: uv/${{ hashFiles('uv.lock') }}
+        restore-keys: uv/
     - name: pnpm store
       if: contains(format('-{0}-', inputs.ecosystems), '-node-')
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.local/share/pnpm/store
-        key: pnpm-${{ hashFiles('pnpm-lock.yaml') }}
-        restore-keys: pnpm-
+        key: pnpm/${{ hashFiles('pnpm-lock.yaml') }}
+        restore-keys: pnpm/
     # Build caches hold only what this project's job compiled: key per project.
     - name: Go caches
       if: contains(format('-{0}-', inputs.ecosystems), '-go-')
@@ -56,12 +56,14 @@ runs:
           ~/.cache/go-build
           ~/go/pkg/mod
           ~/.cache/golangci-lint
-        key: go-${{ inputs.project }}-${{ hashFiles('**/go.sum', 'go.work.sum') }}-${{ github.sha }}
-        restore-keys: go-${{ inputs.project }}-${{ hashFiles('**/go.sum', 'go.work.sum') }}-
+        # Saved on every push to main, so unchanged packages stay test cache
+        # hits; prune-caches deletes the older saves.
+        key: go-${{ inputs.project }}/${{ hashFiles('**/go.sum', 'go.work.sum') }}-${{ github.sha }}
+        restore-keys: go-${{ inputs.project }}/${{ hashFiles('**/go.sum', 'go.work.sum') }}-
     - name: Rust cache
       if: contains(format('-{0}-', inputs.ecosystems), '-cargo-')
       uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
         prefix-key: v3-rust
-        key: ${{ inputs.project }}
+        key: ${{ inputs.project }}/ # ends the key prefix (prune-caches)
         save-if: ${{ inputs.save }}

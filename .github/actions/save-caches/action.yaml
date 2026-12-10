@@ -47,13 +47,13 @@ runs:
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.cache/uv
-        key: uv-${{ hashFiles('uv.lock') }}
+        key: uv/${{ hashFiles('uv.lock') }}
     - name: pnpm store
       if: inputs.save == 'true' && contains(format('-{0}-', inputs.ecosystems), '-node-')
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.local/share/pnpm/store
-        key: pnpm-${{ hashFiles('pnpm-lock.yaml') }}
+        key: pnpm/${{ hashFiles('pnpm-lock.yaml') }}
     - name: Go caches
       if: inputs.save == 'true' && contains(format('-{0}-', inputs.ecosystems), '-go-')
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -62,4 +62,4 @@ runs:
           ~/.cache/go-build
           ~/go/pkg/mod
           ~/.cache/golangci-lint
-        key: go-${{ inputs.project }}-${{ hashFiles('**/go.sum', 'go.work.sum') }}-${{ github.sha }}
+        key: go-${{ inputs.project }}/${{ hashFiles('**/go.sum', 'go.work.sum') }}-${{ github.sha }}

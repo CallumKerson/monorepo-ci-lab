@@ -4,7 +4,8 @@ Date: 2026-12-03
 
 ## Status
 
-Accepted.
+Accepted, amended by
+[ADR 34](0034-keep-one-cache-entry-per-key-prefix-on-main.md).
 
 ## Context
 

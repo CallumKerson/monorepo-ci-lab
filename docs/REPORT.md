@@ -542,15 +542,25 @@ scenario.
 
 | Cache                                     | Key                                         | Saved by       |
 | ----------------------------------------- | ------------------------------------------- | -------------- |
-| mise tools                                | mise-action, per closure ecosystems (`cargo`, `node-uv`) | main |
+| mise tools                                | mise-action, per closure ecosystems (`cargo/`, `node-uv/`); `lint/` and `custom/` shared, see below | main |
 | mise task cache                           | `mise-tasks-<sha>-<run>`, prefix restore; merged from every job and pruned by `ci-ok` | main, weekly refresh |
-| uv cache                                  | `uv.lock` hash; the first job to save wins  | main           |
-| pnpm store                                | `pnpm-lock.yaml` hash; the first job to save wins | main     |
-| Go build and test cache, modules, golangci-lint | project + `go.sum` hashes + SHA, prefix restore | main |
-| Rust                                      | rust-cache, keyed per project (`save-if`)   | main           |
+| uv cache                                  | `uv/` + `uv.lock` hash; the first job to save wins | main    |
+| pnpm store                                | `pnpm/` + `pnpm-lock.yaml` hash; the first job to save wins | main |
+| Go build and test cache, modules, golangci-lint | `go-<project>/` + `go.sum` hashes + SHA, prefix restore | main |
+| Rust                                      | rust-cache, keyed per project (`v3-rust-<project>/`, `save-if`) | main |
 
 `.github/actions/restore-caches` and `save-caches` hold the cache steps, so
 the workflow passes only a project and its ecosystems.
+
+Two tool caches are shared by jobs that install the same tools. Audit's three
+jobs save `mise-v6-lint/` after installing every linter as well as their own
+tools, and CI's lint job only restores it. The test jobs of `custom:`
+projects (`scripts`, `release`, `deploy`, `environments`) save
+`mise-v6-custom/`, which holds Python, uv and those projects' tools (git-cliff,
+fnox, age, gh); CI's plan job and the release and deploy workflows only
+restore it. mise-action saves only when its exact key missed, so if the plan
+job, which installs only Python and uv, saved first, the test jobs' fuller set
+would never be saved.
 
 The task cache keys each task on its source contents, the config that defines
 it, tool versions, the operating system, and the keys of the tasks it depends
@@ -575,6 +585,68 @@ age out even though its dependents' PRs still use them. The weekly refresh (a
 scheduled full run on main, or `workflow_dispatch` with `refresh`) uses every
 current entry. What survives is what the current tree needs, plus anything
 used in the last 14 days.
+
+### Cache budget
+
+GitHub gives a repository 10 GB of Actions caches and, beyond it, evicts the
+least recently used entries. On 2026-12-10 this repository held 10.9 GB in 110
+entries, 9.9 GB of it mise tool caches: every tool bump on main wrote a new
+entry under each prefix and left the old ones, the lint and audit jobs cached
+the same linters four times, and Go keys included the commit, so every push
+added an entry per Go project.
+
+**The rule: each key prefix keeps one live entry.** A key's prefix is
+everything up to its last `/` (`mise-v6-cargo/`, `go-apps/go-cli/`,
+`v3-rust-apps/rs-cli/`); ending the name with `/` keeps `mise-v6-cargo/` apart
+from `mise-v6-cargo-custom-node-uv/`. On main, the `prune-caches` jobs in CI
+and Audit run after every job that saves, and
+`.github/scripts/prune_caches.py` deletes all but the newest of main's
+entries under each prefix. Keys without a `/` (the task cache's
+`mise-tasks-*`) are left alone. Pull requests don't save, so their caches
+never count. [ADR 34](adr/0034-keep-one-cache-entry-per-key-prefix-on-main.md)
+records the rules a new cache has to follow.
+
+Two guards keep pruning from taking an entry something still uses:
+
+- **A superseded entry used in the last day stays.** A pull request based on
+  an older main restores the entry for its own config or `go.sum`, which a
+  newer save on main supersedes; the prune after the next push to main
+  deletes it once nothing has used it for a day. The cost that remains: an
+  open pull request not rebased after a tool, `go.sum` or rustc bump goes
+  cold once its old entry has gone unused for a day, and compiles or installs
+  from scratch until it is rebased.
+- **A stale re-run deletes nothing.** The script exits without deleting when
+  `GITHUB_SHA` isn't main's current head. A re-run of an older run on main
+  can save entries newer than the current ones, with older contents, and
+  pruning after it would delete the current ones.
+
+What each kind holds, one entry per prefix (sizes from 2026-12-10):
+
+| Cache | Prefixes | Each | Total |
+| --- | --- | --- | --- |
+| mise tools, test jobs | one per ecosystem mix (`cargo/`, `go/`, `node/`, `uv/`, `cargo-custom-node-uv/`) | 135–510 MB | 1.2 GB |
+| mise tools, shared | `lint/`, `custom/` | 145–260 MB | 0.4 GB |
+| mise tools, CodeQL | `codeql-go/` | 130 MB | 0.1 GB |
+| Rust (`target/`, registry) | one per Rust project | 35–160 MB | 0.3 GB |
+| Go (build, test and module caches) | one per Go project | 30 MB | 0.1 GB |
+| pnpm store, uv cache | `pnpm/`, `uv/` | 20–90 MB | 0.1 GB |
+| Task cache, audit reports | `mise-tasks-*`, `mise-audit-*/` | under 1 MB | 0 |
+
+That is about 2.2 GB. The app group's job is the largest tool cache, as it
+installs every toolchain; a new ecosystem mix adds one tool cache, and a new
+Rust or Go project one build cache.
+
+Check usage with:
+
+```sh
+gh api repos/CallumKerson/monorepo-ci-lab/actions/cache/usage
+gh cache list --ref refs/heads/main --limit 200 --sort size_in_bytes --json key,sizeInBytes
+python3 .github/scripts/prune_caches.py --repo CallumKerson/monorepo-ci-lab --dry-run
+```
+
+The dry run lists what the next prune would delete. Outside Actions,
+`GITHUB_SHA` is unset, so the head check is skipped. After a run on main it
+should list nothing, until an entry it kept goes a day unused.
 
 ## Remote task cache
 
@@ -889,6 +961,8 @@ matrix entry per language whose code the change touches
 - **Build modes.** Every language uses `none` except Go, which has no `none`
   mode: its job loads `toolsets/go.toml` as mise's global config and
   installs only its Go, so `autobuild` finds the toolset's Go through mise.
+  It caches that Go under `mise-v6-codeql-go/` and the toolset file's hash,
+  so a Go bump saves a new entry and main's prune deletes the old one.
 - **Cost.** The full run in #159 took 38–60 s per language and 116 s for
   Rust. A docs-only change now runs no CodeQL job; under default setup it ran
   five.

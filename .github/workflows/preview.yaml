@@ -45,7 +45,8 @@ jobs:
         with:
           version: ${{ env.MISE_VERSION }}
           monorepo: false # `mise run //deploy:...` installs Python and uv
-          cache_key_prefix: mise-v6-deploy
+          cache_key_prefix: mise-v6-custom/ # saved only by CI, on main
+          cache_save: false
       - name: List the Deployments the pull request changes
         id: changed
         run: mise run -q //deploy:changed HEAD^1 HEAD
@@ -138,7 +139,8 @@ jobs:
         with:
           version: ${{ env.MISE_VERSION }}
           monorepo: false # `mise run //deploy:...` installs Python and uv
-          cache_key_prefix: mise-v6-deploy
+          cache_key_prefix: mise-v6-custom/ # saved only by CI, on main
+          cache_save: false
       # Missing if the preview failed before its task ran.
       - name: Fetch the preview
         continue-on-error: true
