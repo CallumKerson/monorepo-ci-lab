@@ -61,7 +61,7 @@ env:
 # `mise run` installs each job's tools, so mise-action uses `monorepo: false`.
 # Keep its install step: `cache_save_post` saves the tools afterwards.
 # Cache key prefixes end in `/`: main keeps the newest entry of each
-# (prune-caches, docs/REPORT.md#cache-budget).
+# (prune-caches, ADR 34, docs/REPORT.md#cache-budget).
 
 jobs:
   plan:
@@ -81,10 +81,10 @@ jobs:
         with:
           version: ${{ env.MISE_VERSION }}
           monorepo: false # the plan task installs Python and uv
-          # Shared with the jobs that run custom: projects' Python tasks.
+          # Shared with the custom: test jobs, which save it: they install
+          # more tools, and mise-action saves only on a miss.
           cache_key_prefix: mise-v6-custom/
-          cache_save: ${{ env.SAVE_CACHE }}
-          cache_save_post: true
+          cache_save: false
       - name: Find the base revision
         id: base
         env:
@@ -108,7 +108,7 @@ jobs:
             echo "Full run"
           fi
       # .github/scripts belongs to no project, so its tests run here.
-      - name: Test the planner
+      - name: Test .github/scripts
         run: mise run //scripts:test-planner
       # On push, CodeQL's languages come from the push's own changes.
       - name: Plan one job per affected project
