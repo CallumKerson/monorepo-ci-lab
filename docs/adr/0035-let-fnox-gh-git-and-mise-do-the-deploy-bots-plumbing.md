@@ -57,6 +57,8 @@ the lab already uses do:
   [CONTRIBUTING](../CONTRIBUTING.md#deployments) rather than the message.
 - `check` reads tasks exactly as mise finds them, including any rule mise
   adds later, at the cost of a checkout of each pinned release.
+- A mise upgrade that can't parse an old release's config makes `check`
+  fail for that pin, until it's pinned to a newer release.
 - A secrets file's problems are named by their dotted key, such as
   `profiles.deploy.providers.age.type`.
 

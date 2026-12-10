@@ -339,8 +339,11 @@ command's arguments are in its `//deploy:*` task's `usage`
   secrets file it changes through a pull request.
 - A job whose task needs secrets runs it under `fnox exec --redact`, which
   shows each secret value as `[REDACTED]` in the task's output, the preview
-  comment included (a value under 3 characters isn't redacted). When the
-  job fails with fnox's error that it can't decrypt a secret, the GitHub
+  comment included (a value under 3 characters isn't redacted). fnox
+  redacts only output that isn't a terminal, so `run` always pipes the
+  task's output through itself: a local run in a terminal is redacted too,
+  though the task's output loses its colour. When the job fails with
+  fnox's error that it can't decrypt a secret, the GitHub
   environment's `FNOX_AGE_KEY` doesn't match the secrets file's recipient:
   rerun setup with `--new-keys` and merge its file change.
 - `mise run //deploy:run -- <app> <environment> preview` runs a task locally
