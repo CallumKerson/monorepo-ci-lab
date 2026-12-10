@@ -16,3 +16,5 @@ func render(args []string) string {
 func main() {
 	fmt.Println(render(os.Args[1:]))
 }
+
+// Touched to run CodeQL Go; undone in the next commit.
