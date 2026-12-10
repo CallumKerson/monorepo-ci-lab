@@ -130,8 +130,7 @@ machine ([ADR 28](adr/0028-scan-for-secrets-before-commit-push-and-in-ci.md)).
 `.github/workflows/ci.yaml` has four jobs:
 
 1. **plan** finds the merge base (`git merge-base origin/$BASE_REF HEAD` for a
-   PR, the merge group's base SHA in a merge queue, none on main, which means
-   a full run). It logs `--affected-explain`, then runs
+   PR, none on main, which means a full run). It logs `--affected-explain`, then runs
    `mise run //scripts:plan`, which asks mise for the affected `test` tasks,
    each with every task it runs and the projects that own them
    (`--affected-json`), and returns one matrix entry per project: its
@@ -891,7 +890,7 @@ matrix entry per language whose code the change touches
 - **Cost.** The full run in #159 took 38–60 s per language and 116 s for
   Rust. A docs-only change now runs no CodeQL job; under default setup it ran
   five.
-- **Not in ci-ok**, like the audits, and not in the merge queue.
+- **Not in ci-ok**, like the audits.
 
 ## Deployments
 

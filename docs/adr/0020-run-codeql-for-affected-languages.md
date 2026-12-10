@@ -4,7 +4,8 @@ Date: 2026-12-03
 
 ## Status
 
-Accepted, amended by [ADR 27](0027-run-codeql-only-for-toolchains-whose-code-changed.md).
+Accepted, amended by [ADR 27](0027-run-codeql-only-for-toolchains-whose-code-changed.md)
+and [ADR 32](0032-release-without-a-merge-queue-and-call-github-through-gh.md).
 
 ## Context
 
