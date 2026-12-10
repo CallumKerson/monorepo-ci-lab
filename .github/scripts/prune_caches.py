@@ -53,7 +53,9 @@ def time(stamp: str) -> datetime:
 
 
 def gh(*args: str) -> subprocess.CompletedProcess:
-    return subprocess.run(("gh", *args), capture_output=True, text=True)
+    # CI forces colour for logs, which would put escape codes in gh's JSON.
+    env = {**os.environ, "NO_COLOR": "1", "CLICOLOR_FORCE": "0"}
+    return subprocess.run(("gh", *args), capture_output=True, text=True, env=env)
 
 
 def list_caches(repo: str, ref: str, run: Callable = gh) -> list[dict]:
