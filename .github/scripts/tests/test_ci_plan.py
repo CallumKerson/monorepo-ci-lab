@@ -37,13 +37,11 @@ def test_one_job_per_project_with_its_ecosystems() -> None:
                 "project": "apps/go-cli",
                 "task": "//apps/go-cli:test",
                 "ecosystems": "go",
-                "task-cache": "read-only",
             },
             {
                 "project": "apps/shop",
                 "task": "//apps/shop:test",
                 "ecosystems": "cargo-custom-node",
-                "task-cache": "read-only",
             },
         ]
     }
@@ -74,14 +72,13 @@ def test_a_task_another_job_runs_gets_no_job_of_its_own() -> None:
 
 
 def test_jobs_save_the_task_cache_only_when_the_run_saves_caches() -> None:
-    def modes(save: bool, task_cache: bool = True) -> list[str]:
-        include = ci_plan.plan([SHOP_TEST, GO_CLI_TEST], save, task_cache)["include"]
-        return [job["task-cache"] for job in include]
+    def modes(save_cache: str | None, task_cache: str | None = "on") -> list[str]:
+        return [ci_plan.task_cache_mode(e, save_cache, task_cache) for e in ("go", "cargo-custom")]
 
-    assert modes(save=False) == ["read-only", "read-only"]
+    assert modes(None) == modes("false") == ["read-only", "read-only"]
     # Rust compiles on main, so rust-cache saves a warm target/.
-    assert modes(save=True) == ["read-write", "write-only"]
-    assert modes(save=True, task_cache=False) == ["off", "off"]
+    assert modes("true") == modes("true", None) == ["read-write", "write-only"]
+    assert modes("true", "off") == ["off", "off"]
 
 
 def test_a_workspace_project_without_a_test_task_is_reported() -> None:
@@ -147,11 +144,23 @@ def test_a_pull_request_compares_with_its_merge_base(tmp_path, monkeypatch) -> N
     assert ci_plan.ci_revisions(env | {"FULL": "true"}) == ("", "")
 
 
-def test_a_merge_group_compares_with_the_queue_base(tmp_path) -> None:
+def test_a_pull_request_without_a_merge_base_is_a_full_run(tmp_path, monkeypatch, capsys) -> None:
+    git_repo(tmp_path, monkeypatch, "a.py")
+    env = {"GITHUB_EVENT_NAME": "pull_request", "GITHUB_BASE_REF": "gone"}
+    assert ci_plan.ci_revisions(env) == ("", "")
+    assert "no merge base with origin/gone: a full run." in capsys.readouterr().err
+
+
+def test_a_merge_group_compares_with_the_queue_base(tmp_path, monkeypatch) -> None:
+    git_repo(tmp_path, monkeypatch, "a.py")
+    head = ci_plan.run("git", "rev-parse", "HEAD").strip()
     event = tmp_path / "event.json"
-    event.write_text(json.dumps({"merge_group": {"base_sha": "abc"}}))
     env = {"GITHUB_EVENT_NAME": "merge_group", "GITHUB_EVENT_PATH": str(event)}
-    assert ci_plan.ci_revisions(env) == ("abc", "")
+    event.write_text(json.dumps({"merge_group": {"base_sha": head}}))
+    assert ci_plan.ci_revisions(env) == (head, "")
+    # A base the clone doesn't have means a full run.
+    event.write_text(json.dumps({"merge_group": {"base_sha": "0" * 40}}))
+    assert ci_plan.ci_revisions(env) == ("", "")
 
 
 def test_a_push_is_a_full_run_that_knows_the_commit_before_it(tmp_path) -> None:
@@ -175,6 +184,8 @@ def test_codeql_scans_the_languages_of_the_changed_source_files() -> None:
     assert languages(["apps/ts-cli/src/cli.ts", "apps/web-ui/src/App.tsx"]) == [
         "javascript-typescript"
     ]
+    assert languages(["a.jsx", "b.cjs", "c.mts", "d.cts"]) == ["javascript-typescript"]
+    assert languages(["stubs/x.pyi"]) == ["python"]
     assert languages(["libs/rs-core/src/lib.rs", "apps/go-cli/main.go"]) == ["go", "rust"]
 
 
@@ -231,9 +242,38 @@ def test_changed_files_lists_both_sides_of_a_rename(tmp_path, monkeypatch) -> No
     assert not ci_plan.is_commit("0" * 40)
 
 
-def test_test_jobs_leave_out_the_lint_only_tools(tmp_path, monkeypatch) -> None:
-    git_repo(tmp_path, monkeypatch, "README.md")
-    lint = tmp_path / ci_plan.LINT_TOOLS
-    lint.parent.mkdir(parents=True)
+def test_test_jobs_leave_out_the_lint_only_tools(tmp_path) -> None:
+    lint = tmp_path / "lint.toml"
     lint.write_text('[tools]\nruff = "1"\n"aqua:owenlamont/ryl" = { version = "2", lazy = true }\n')
-    assert ci_plan.lint_tools() == "ruff,aqua:owenlamont/ryl"
+    assert ci_plan.lint_tools(str(lint)) == "ruff,aqua:owenlamont/ryl"
+
+
+def plan_outputs(tmp_path, monkeypatch, **env: str) -> dict[str, str]:
+    """`main`'s `GITHUB_OUTPUT` lines for a fixed selection, with `env` set."""
+    for name in ("GITHUB_EVENT_NAME", "FULL", "SAVE_CACHE", "TASK_CACHE"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    out = tmp_path / "output"
+    out.unlink(missing_ok=True)
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+    graph_or_tasks = lambda *args: '{"projects": []}' if "graph" in args else "[]"  # noqa: E731
+    monkeypatch.setattr(ci_plan, "mise", graph_or_tasks)
+    selected = {"projects": [], "tasks": [SHOP_TEST, GO_CLI_TEST]}
+    monkeypatch.setattr(ci_plan, "affected", lambda base, head: selected)
+    monkeypatch.setattr(ci_plan, "changed_files", lambda base, head: ["apps/go-cli/main.go"])
+    assert ci_plan.main(["--base", "abc", "--head", "def"]) == 0
+    return dict(line.split("=", 1) for line in out.read_text().splitlines())
+
+
+def test_main_writes_each_jobs_task_cache_mode_and_the_tools_to_leave_out(
+    tmp_path, monkeypatch
+) -> None:
+    outputs = plan_outputs(tmp_path, monkeypatch, SAVE_CACHE="true")
+    modes = {j["task"]: j["task-cache"] for j in json.loads(outputs["matrix"])["include"]}
+    assert modes == {"//apps/go-cli:test": "read-write", "//apps/shop:test": "write-only"}
+    assert outputs["base"] == "abc"
+    assert outputs["disable_tools"] == ci_plan.lint_tools() != ""
+
+    outputs = plan_outputs(tmp_path, monkeypatch, SAVE_CACHE="true", TASK_CACHE="off")
+    assert {j["task-cache"] for j in json.loads(outputs["matrix"])["include"]} == {"off"}

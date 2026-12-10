@@ -14,14 +14,14 @@ plus Actions when a workflow or action changed. A full run with
 `--changes-base` (a push's `before`, in Actions) picks languages from the
 push's changes.
 
-Outputs (to $GITHUB_OUTPUT when set): `base`; `matrix`, {"include":
-[{"project", "task", "ecosystems", "task-cache"}]}, and `any`; `codeql`,
-{"include": [{"language", "build-mode"}]}, and `codeql_any`; and
-`disable_tools`, the lint-only tools the test jobs leave out. `ecosystems`
-names the caches the job restores, and `task-cache` its `--task-cache` mode,
-from `SAVE_CACHE` and `TASK_CACHE`.
+Each test job restores its `ecosystems`' caches and runs with its
+`task-cache` mode, from `SAVE_CACHE` and `TASK_CACHE`. Outputs go to
+$GITHUB_OUTPUT when it is set.
 
 Usage: mise run //scripts:plan -- [--base REV [--head REV]] [--changes-base REV]
+
+`--base` defaults to the Actions event's base, and is none, a full run,
+outside Actions or when `FULL` is "true".
 """
 
 import argparse
@@ -34,7 +34,7 @@ from collections.abc import Iterable, Mapping
 
 # `git hash-object -t tree /dev/null`: the same in every repository.
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
-LINT_TOOLS = ".config/mise/conf.d/lint.toml"
+LINT_TOOLS = os.path.join(os.path.dirname(__file__), "../../.config/mise/conf.d/lint.toml")
 
 
 def task_dir(task: str) -> str:
@@ -48,37 +48,47 @@ def ecosystems_of(task: Mapping) -> str:
     return "-".join(sorted({p.split(":", 1)[0] for p in projects}))
 
 
-def task_cache_mode(ecosystems: str, save: bool, enabled: bool) -> str:
+def task_cache_mode(ecosystems: str, save_cache: str | None, task_cache: str | None) -> str:
     """Read-only unless saving; then write-only for Rust, so it compiles and
-    rust-cache saves a warm target/."""
-    if not enabled:
+    rust-cache saves a warm target/. From `SAVE_CACHE` and `TASK_CACHE`."""
+    if task_cache == "off":
         return "off"
-    if not save:
+    if save_cache != "true":
         return "read-only"
     return "write-only" if "cargo" in ecosystems.split("-") else "read-write"
 
 
-def plan(tasks: Iterable[Mapping], save: bool = False, task_cache: bool = True) -> dict:
+def plan(tasks: Iterable[Mapping]) -> dict:
     """One matrix entry per selected task, from `--affected-json`'s `tasks`.
 
     A task another selected task runs gets no job, so an app group gets one.
     """
     tasks = list(tasks)
     run_by_others = {dep["name"] for task in tasks for dep in task["dependencies"]}
-    include = [
-        {"project": task_dir(t["name"]), "task": t["name"], "ecosystems": ecosystems_of(t)}
-        for t in sorted(tasks, key=lambda t: t["name"])
-        if t["name"] not in run_by_others
-    ]
-    for job in include:
-        job["task-cache"] = task_cache_mode(job["ecosystems"], save, task_cache)
-    return {"include": include}
+    return {
+        "include": [
+            {"project": task_dir(t["name"]), "task": t["name"], "ecosystems": ecosystems_of(t)}
+            for t in sorted(tasks, key=lambda t: t["name"])
+            if t["name"] not in run_by_others
+        ]
+    }
 
 
-# File extension -> CodeQL language.
-LANGUAGES = {".go": "go", ".py": "python", ".rs": "rust"} | dict.fromkeys(
-    (".js", ".mjs", ".ts", ".tsx"), "javascript-typescript"
-)
+# File extension -> CodeQL language. Any other extension starts no scan.
+LANGUAGES = {
+    ".go": "go",
+    ".py": "python",
+    ".pyi": "python",
+    ".rs": "rust",
+    ".js": "javascript-typescript",
+    ".jsx": "javascript-typescript",
+    ".mjs": "javascript-typescript",
+    ".cjs": "javascript-typescript",
+    ".ts": "javascript-typescript",
+    ".tsx": "javascript-typescript",
+    ".mts": "javascript-typescript",
+    ".cts": "javascript-typescript",
+}
 WORKFLOWS = (".github/workflows/", ".github/actions/")
 
 
@@ -115,7 +125,8 @@ def untested_projects(graph: Mapping, tasks: Iterable[str]) -> list[str]:
 def explain(projects: Iterable[Mapping]) -> str:
     """Why each project is affected, from `--affected-json`'s `projects`."""
     return "".join(
-        f"{p['id']}: {', '.join(' '.join(r.values()) for r in p['reasons'])}\n" for p in projects
+        f"{p['id']}: {', '.join(' '.join(map(str, r.values())) for r in p['reasons'])}\n"
+        for p in projects
     )
 
 
@@ -137,19 +148,28 @@ def mise(*args: str) -> str:
 def ci_revisions(env: Mapping[str, str]) -> tuple[str, str]:
     """This Actions run's base, and on a push the commit before it.
 
-    No base, outside Actions too, means a full run.
+    No base, outside Actions too or when there is no usable one, means a full
+    run.
     """
     event = env.get("GITHUB_EVENT_NAME")
     if env.get("FULL") == "true" or event not in ("pull_request", "merge_group", "push"):
         return "", ""
     if event == "pull_request":
-        merge_base = ("git", "merge-base", f"origin/{env['GITHUB_BASE_REF']}", "HEAD")
-        return subprocess.run(merge_base, capture_output=True, text=True).stdout.strip(), ""
+        ref = f"origin/{env['GITHUB_BASE_REF']}"
+        result = subprocess.run(("git", "merge-base", ref, "HEAD"), capture_output=True, text=True)
+        if result.returncode != 0:
+            sys.stderr.write(f"{result.stderr}no merge base with {ref}: a full run.\n")
+            return "", ""
+        return result.stdout.strip(), ""
     with open(env["GITHUB_EVENT_PATH"]) as f:
         payload = json.load(f)
-    if event == "merge_group":
-        return payload["merge_group"]["base_sha"], ""
-    return "", payload["before"]
+    if event == "push":
+        return "", payload["before"]
+    base = payload["merge_group"]["base_sha"]
+    if not is_commit(base):
+        sys.stderr.write(f"{base!r} is not a commit here: a full run.\n")
+        return "", ""
+    return base, ""
 
 
 def full_run_revisions(head: str) -> tuple[str, str]:
@@ -193,10 +213,9 @@ def codeql_revisions(revisions: tuple[str, str], head: str, changes_base: str) -
     return changes_base, head
 
 
-def lint_tools() -> str:
+def lint_tools(path: str = LINT_TOOLS) -> str:
     """The lint-only tools, comma-separated, for `MISE_DISABLE_TOOLS`."""
-    top = run("git", "rev-parse", "--show-toplevel").strip()
-    with open(os.path.join(top, LINT_TOOLS), "rb") as f:
+    with open(path, "rb") as f:
         return ",".join(tomllib.load(f)["tools"])
 
 
@@ -205,7 +224,12 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("--base", default=base, help="merge base; omit for a full run")
+    parser.add_argument(
+        "--base",
+        default=base,
+        help="the merge base; defaults to the Actions event's base, and is none (a full run)"
+        " outside Actions or when FULL=true",
+    )
     parser.add_argument("--head", default="HEAD")
     parser.add_argument(
         "--changes-base",
@@ -224,16 +248,20 @@ def main(argv: list[str]) -> int:
                 " glob in .config/mise.toml matches its directory.\n"
             )
         return 1
-    if args.base and not is_commit(args.base):
-        sys.stderr.write(f"{args.base!r} is not a commit here: a full run.\n")
-        args.base = ""
     full = not args.base
     revisions = full_run_revisions(args.head) if full else (args.base, args.head)
     selected = affected(*revisions)
-    why = explain(selected["projects"])
-    sys.stderr.write("Full run\n" if full else f"Comparing {args.base}...{args.head}\n{why}")
-    save = os.environ.get("SAVE_CACHE") == "true"
-    matrix = plan(selected["tasks"], save, os.environ.get("TASK_CACHE") != "off")
+    if full:
+        sys.stderr.write("Full run\n")
+    else:
+        sys.stderr.write(f"Comparing {args.base}...{args.head}\n{explain(selected['projects'])}")
+    save_cache, task_cache = os.environ.get("SAVE_CACHE"), os.environ.get("TASK_CACHE")
+    matrix = {
+        "include": [
+            job | {"task-cache": task_cache_mode(job["ecosystems"], save_cache, task_cache)}
+            for job in plan(selected["tasks"])["include"]
+        ]
+    }
     changes = codeql_revisions(revisions, args.head, args.changes_base if full else "")
     codeql = codeql_languages(changed_files(*changes))
 

@@ -205,8 +205,9 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.codeql) }}
     env:
-      # Compiled build modes (Go's autobuild) find the language's toolset
-      # through mise's shims.
+      # Compiled build modes (Go's autobuild) find the language's compiler
+      # through mise's shims. Its toolset file and tool must share its CodeQL
+      # name (toolsets/go.toml, go).
       MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/toolsets/${{ matrix.language }}.toml
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -217,6 +218,8 @@ jobs:
         with:
           version: ${{ env.MISE_VERSION }}
           monorepo: false
+          # Only the compiler, not the toolset's other tools.
+          install_args: ${{ matrix.language }}
           cache_key_prefix: mise-v6-codeql-${{ matrix.language }}-${{ env.TOOLSET_HASH }}
           cache_save: ${{ env.SAVE_CACHE }}
           cache_save_post: true
