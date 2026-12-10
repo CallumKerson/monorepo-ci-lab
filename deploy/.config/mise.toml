@@ -9,10 +9,12 @@ run = "uv run --no-project deploy.py check"
 
 [tasks.open]
 description = "Open a Deploy pull request for an app's release, to its first environment (needs GH_TOKEN)"
+tools = { gh = "2.106.1" }
 run = "uv run --no-project deploy.py open"
 
 [tasks.promote]
 description = "Open a Deploy pull request for the next environment in an app's Chain, after a version deployed: <app> <environment> <version> (needs GH_TOKEN)"
+tools = { gh = "2.106.1" }
 run = "uv run --no-project deploy.py promote"
 
 [tasks.changed]
@@ -34,10 +36,12 @@ run = "uv run --no-project deploy.py run"
 
 [tasks.comment]
 description = "Post a Deployment's preview on its pull request, or update the earlier one: <app> <environment> <pr> <log directory> (needs GH_TOKEN)"
+tools = { gh = "2.106.1" }
 run = "uv run --no-project deploy.py comment"
 
 [tasks.issue]
 description = "Open an issue about a failed stage or drift, or comment on the open one: deploy|smoke|promote|drift <app> <environment> <version> (needs GH_TOKEN)"
+tools = { gh = "2.106.1" }
 run = "uv run --no-project deploy.py issue"
 
 # Local only: `DEPLOY_OP_VAULT=<vault> mise run //deploy:setup -- <env> <app>
@@ -52,6 +56,6 @@ run = "uv run --no-project deploy.py setup"
 description = "Tests for deploy.py, against throwaway repositories"
 tools = { fnox = "1.52.0", age = "1.4.0" }
 run = "uv run --no-project --with pytest==9.2.0 pytest -q --junit-xml=reports/pytest.junit.xml tests"
-sources = ["*.py", "tests/**/*.py", "../release/release.py", ".config/mise.toml", "../toolsets/python.toml"]
+sources = ["*.py", "tests/**/*.py", "../release/release.py", "../release/fake_gh.py", ".config/mise.toml", "../toolsets/python.toml"]
 outputs = ["reports/pytest.junit.xml"]
 cache = { enabled = true }
