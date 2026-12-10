@@ -130,7 +130,8 @@ jobs:
         with:
           version: ${{ env.MISE_VERSION }}
           monorepo: false # `mise run //deploy:...` installs Python and uv
-          cache_key_prefix: mise-v6-deploy
+          cache_key_prefix: mise-v6-custom/ # saved only by CI, on main
+          cache_save: false
       - name: Get a token for the release app
         id: app
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
@@ -163,7 +164,8 @@ jobs:
         with:
           version: ${{ env.MISE_VERSION }}
           monorepo: false
-          cache_key_prefix: mise-v6-deploy
+          cache_key_prefix: mise-v6-custom/ # saved only by CI, on main
+          cache_save: false
       - name: Open an issue
         env:
           STAGE: ${{ needs.promote.result == 'failure' && 'promote' || needs.deploy.outputs.stage || 'deploy' }}

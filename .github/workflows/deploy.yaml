@@ -44,7 +44,8 @@ jobs:
         with:
           version: ${{ env.MISE_VERSION }}
           monorepo: false # `mise run //deploy:...` installs Python and uv
-          cache_key_prefix: mise-v6-deploy
+          cache_key_prefix: mise-v6-custom/ # saved only by CI, on main
+          cache_save: false
       - name: List the Deployments the push changed
         id: changed
         env:
@@ -93,7 +94,8 @@ jobs:
         with:
           version: ${{ env.MISE_VERSION }}
           monorepo: false
-          cache_key_prefix: mise-v6-deploy
+          cache_key_prefix: mise-v6-custom/ # saved only by CI, on main
+          cache_save: false
       - name: List the Deployments with a drift check
         id: list
         run: mise run -q //deploy:list --task drift

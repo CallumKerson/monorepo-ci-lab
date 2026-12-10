@@ -6,6 +6,7 @@
 # - codeql: one job per language whose code changed. Not in ci-ok.
 # - preview: previews each changed Deployment (preview.yaml).
 # - ci-ok: the single required check, failing closed.
+# - prune-caches: on main, deletes the caches newer saves superseded.
 #
 # Only pushes to main and the weekly refresh save caches; the refresh keeps
 # live task cache entries from ageing out.
@@ -59,6 +60,8 @@ env:
 
 # `mise run` installs each job's tools, so mise-action uses `monorepo: false`.
 # Keep its install step: `cache_save_post` saves the tools afterwards.
+# Cache key prefixes end in `/`: main keeps the newest entry of each
+# (prune-caches, docs/REPORT.md#cache-budget).
 
 jobs:
   plan:
@@ -78,7 +81,8 @@ jobs:
         with:
           version: ${{ env.MISE_VERSION }}
           monorepo: false # the plan task installs Python and uv
-          cache_key_prefix: mise-v6-plan
+          # Shared with the jobs that run custom: projects' Python tasks.
+          cache_key_prefix: mise-v6-custom/
           cache_save: ${{ env.SAVE_CACHE }}
           cache_save_post: true
       - name: Find the base revision
@@ -129,9 +133,9 @@ jobs:
         with:
           version: ${{ env.MISE_VERSION }}
           monorepo: false
-          cache_key_prefix: mise-v6-lint
-          cache_save: ${{ env.SAVE_CACHE }}
-          cache_save_post: true
+          # Audit's jobs save it, with every linter and the audit tasks' tools.
+          cache_key_prefix: mise-v6-lint/
+          cache_save: false
       # Up front: parallel hk steps race installing a shared lazy tool.
       - name: Install the linters
         run: mise install --include-lazy
@@ -163,7 +167,7 @@ jobs:
         with:
           version: ${{ env.MISE_VERSION }}
           monorepo: false # `mise run` installs the project's tools
-          cache_key_prefix: mise-v6-${{ matrix.ecosystems }}
+          cache_key_prefix: mise-v6-${{ matrix.ecosystems }}/
           cache_save: ${{ env.SAVE_CACHE }}
           cache_save_post: true
       - name: Restore caches
@@ -247,7 +251,7 @@ jobs:
         with:
           version: ${{ env.MISE_VERSION }}
           monorepo: false
-          cache_key_prefix: mise-v6-codeql-${{ matrix.toolchain }}-${{ env.TOOLSET_HASH }}
+          cache_key_prefix: mise-v6-codeql-${{ matrix.toolchain }}/${{ env.TOOLSET_HASH }}
           cache_save: ${{ env.SAVE_CACHE }}
           cache_save_post: true
       - if: matrix.toolchain
@@ -320,3 +324,23 @@ jobs:
             pull_request/*) echo "The preview ended with '$PREVIEW' (previewed: '$PREVIEWED')"; exit 1 ;;
             *) echo "The preview ran on a $EVENT event, ending with '$PREVIEW'"; exit 1 ;;
           esac
+
+  prune-caches:
+    # After every job that saves, so each key prefix keeps only main's newest.
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+    needs: [ci-ok, codeql]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write # delete caches
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - name: Delete superseded caches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: python3 .github/scripts/prune_caches.py --repo "$REPO"
