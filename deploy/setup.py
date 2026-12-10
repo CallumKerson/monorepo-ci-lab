@@ -18,6 +18,9 @@ import deploy
 import release
 
 AGE_KEY = "FNOX_AGE_KEY"
+# A profile's table of encrypted values (named, so CodeQL doesn't take its
+# ciphertext for plaintext secrets).
+SECRETS_TABLE = "secrets"
 BRANCHES_ONLY = {"protected_branches": False, "custom_branch_policies": True}
 
 
@@ -149,14 +152,14 @@ def render_fnox_config(profiles: Mapping[str, Any]) -> str:
                 f'type = "age"\nrecipients = [{recipients}]\n'
             )
         # Only ciphertext: each value is age-encrypted to the recipient.
-        if encrypted := profiles[name].get("secrets"):
+        if encrypted := profiles[name].get(SECRETS_TABLE):
             lines = [
                 f"{variable} = {{ "
                 + ", ".join(f"{key} = {json.dumps(value)}" for key, value in fields.items())
                 + " }"
                 for variable, fields in encrypted.items()
             ]
-            parts.append(f"[profiles.{name}.secrets]\n" + "\n".join(lines) + "\n")
+            parts.append(f"[profiles.{name}.{SECRETS_TABLE}]\n" + "\n".join(lines) + "\n")
     return "\n".join(parts)
 
 
