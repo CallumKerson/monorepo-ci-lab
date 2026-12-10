@@ -9,7 +9,6 @@ import (
 	common "github.com/CallumKerson/monorepo-ci-lab/libs/go-common"
 )
 
-// render joins the arguments and title-cases them.
 func render(args []string) string {
 	return common.Title(strings.Join(args, " "))
 }
