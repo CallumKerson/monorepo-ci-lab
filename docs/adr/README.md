@@ -67,11 +67,11 @@ Pull requests, issues and report sections behind the decision.
 | [11](0011-keep-lint-only-tools-apart.md) | Keep lint-only tools apart from project tools | Accepted |
 | [12](0012-ci-ok-is-the-only-required-check.md) | `ci-ok` is the only required check, and fails closed | Accepted |
 | [13](0013-files-outside-every-project-select-everything.md) | A file outside every project selects everything, unless ignored | Accepted |
-| [14](0014-release-each-app-through-its-own-release-pull-request.md) | Release each app through its own release pull request | Accepted |
+| [14](0014-release-each-app-through-its-own-release-pull-request.md) | Release each app through its own release pull request | Accepted, amended by ADR 32 |
 | [15](0015-list-released-apps-in-packages-toml.md) | List released apps in `release/packages.toml` | Superseded by ADR 23 |
-| [16](0016-a-github-app-makes-releases.md) | A GitHub App makes releases, with its key in a main-only environment | Accepted |
+| [16](0016-a-github-app-makes-releases.md) | A GitHub App makes releases, with its key in a main-only environment | Accepted, amended by ADR 32 |
 | [17](0017-pin-every-dependency-and-bump-with-renovate.md) | Pin every dependency exactly, and bump it with Renovate | Accepted, amended by ADR 30 |
-| [18](0018-versions-live-in-manifests-and-releases-make-tags.md) | Versions live in manifests, and GitHub releases make the tags | Accepted |
+| [18](0018-versions-live-in-manifests-and-releases-make-tags.md) | Versions live in manifests, and GitHub releases make the tags | Accepted, amended by ADR 32 |
 | [19](0019-audit-through-hk-and-report-to-code-scanning.md) | Audit through hk, and report to code scanning without failing CI | Accepted |
 | [20](0020-run-codeql-for-affected-languages.md) | Run CodeQL only for the languages a change affects | Accepted, amended by ADR 27 |
 | [21](0021-libraries-are-shared-apps-are-not.md) | Libraries are shared, apps are not | Accepted |
@@ -85,3 +85,4 @@ Pull requests, issues and report sections behind the decision.
 | [29](0029-lint-rust-with-the-google-rust-style-guide-kit.md) | Lint Rust with the Google Rust Style Guide kit | Accepted |
 | [30](0030-lock-every-tool-in-one-root-lock-file.md) | Lock every tool in one root lock file | Accepted |
 | [31](0031-leave-python-syntax-checks-to-ruff.md) | Leave Python syntax checks to ruff | Accepted |
+| [32](0032-release-without-a-merge-queue-and-call-github-through-gh.md) | Release without a merge-queue path, and call GitHub through gh | Accepted |

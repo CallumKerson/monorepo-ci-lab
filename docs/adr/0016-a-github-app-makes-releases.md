@@ -4,7 +4,7 @@ Date: 2026-12-01
 
 ## Status
 
-Accepted.
+Accepted, amended by [ADR 32](0032-release-without-a-merge-queue-and-call-github-through-gh.md).
 
 ## Context
 

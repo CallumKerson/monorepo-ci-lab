@@ -130,8 +130,7 @@ machine ([ADR 28](adr/0028-scan-for-secrets-before-commit-push-and-in-ci.md)).
 `.github/workflows/ci.yaml` has four jobs:
 
 1. **plan** finds the merge base (`git merge-base origin/$BASE_REF HEAD` for a
-   PR, the merge group's base SHA in a merge queue, none on main, which means
-   a full run). It logs `--affected-explain`, then runs
+   PR, none on main, which means a full run). It logs `--affected-explain`, then runs
    `mise run //scripts:plan`, which asks mise for the affected `test` tasks,
    each with every task it runs and the projects that own them
    (`--affected-json`), and returns one matrix entry per project: its
