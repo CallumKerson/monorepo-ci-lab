@@ -129,10 +129,10 @@ machine ([ADR 28](adr/0028-scan-for-secrets-before-commit-push-and-in-ci.md)).
 
 `.github/workflows/ci.yaml` has four jobs:
 
-1. **plan** finds the merge base (`git merge-base origin/$BASE_REF HEAD` for a
-   PR, the merge group's base SHA in a merge queue, none on main, which means
-   a full run). It logs `--affected-explain`, then runs
-   `mise run //scripts:plan`, which asks mise for the affected `test` tasks,
+1. **plan** runs `mise run //scripts:plan`, which finds the merge base
+   (`git merge-base origin/$BASE_REF HEAD` for a PR, the merge group's base
+   SHA in a merge queue, none on main, which means a full run), logs why each
+   project is affected, and asks mise for the affected `test` tasks,
    each with every task it runs and the projects that own them
    (`--affected-json`), and returns one matrix entry per project: its
    directory, its task and the ecosystems of those projects. A full run asks
@@ -707,8 +707,8 @@ The changes:
    part of the root config, so hk and its linters work everywhere as before,
    including git hooks. Its directory is in `affected_ignore`, so a bump
    selects no tier-2 jobs.
-2. **CI's test jobs disable those tools** (`MISE_DISABLE_TOOLS`, built from
-   that file with `mise config get`). No task there runs them, and with them
+2. **CI's test jobs disable those tools** (`MISE_DISABLE_TOOLS`, which the
+   planner reads from that file). No task there runs them, and with them
    out of the key a bump leaves every result cached.
 3. **`mise run lint --base` checks every file when lint tooling changes**:
    the root config, `hk.pkl`, the lint tools or a linter's config. Before, a
@@ -875,19 +875,20 @@ Default setup is off (#159), and CI's `codeql` job runs CodeQL instead, one
 matrix entry per language whose code the change touches
 ([ADR 27](adr/0027-run-codeql-only-for-toolchains-whose-code-changed.md)):
 
-- **Languages come from the toolchains of the projects whose files changed.**
-  The planner takes the affected projects with a changed file inside them,
-  reads each one's own config files (`mise config ls`, `include`d toolsets
-  too) and maps the tools they pin to languages: `python`,
-  `node` (`javascript-typescript`), `rust` and `go`. A changed workflow or
-  action adds `actions`. Root config, toolsets, lockfiles and dependents add
-  nothing, so a workflow-only change (#258) scans only `actions`, where it
-  scanned all five before.
+- **Languages come from the changed files' extensions**
+  ([ADR 32](adr/0032-choose-codeql-languages-by-file-extension.md)): `.py`,
+  `.rs`, `.go`, and `.ts`, `.tsx`, `.js` and `.mjs`
+  (`javascript-typescript`), in a project or not. A changed workflow or
+  action adds `actions`. Manifests, root config, toolsets, lockfiles and
+  dependents add nothing, so a workflow-only change (#258) scans only
+  `actions`, where it scanned all five before, and a build backend bump
+  (#270) scans nothing.
 - **A push to main scans what the push changed; the weekly refresh scans
   every language.** The push still tests everything. A pull request uploads
   nothing for a language it skips, so main's analysis stands.
 - **Build modes.** Every language uses `none` except Go, which has no `none`
-  mode: its job puts the toolset's Go on PATH for `autobuild`.
+  mode: its job loads `toolsets/go.toml` as mise's global config, so
+  `autobuild` finds the toolset's Go through mise.
 - **Cost.** The full run in #159 took 38–60 s per language and 116 s for
   Rust. A docs-only change now runs no CodeQL job; under default setup it ran
   five.
