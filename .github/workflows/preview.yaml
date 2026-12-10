@@ -1,30 +1,18 @@
-# Previews each Deployment a pull request changes; ci-ok needs it.
+# Previews each Deployment a pull request changes. CI calls it only when a
+# `deployment.toml` changed, and ci-ok needs it then.
 #
 # - plan: the changed Deployments. A fork changing one fails: it gets no
 #   secrets to preview with.
-# - preview: runs the app's `preview` task (`pages` for a Pages app) from
-#   the pinned release, in <app>-<environment>-preview.
-# - comment: posts each preview, in a job of its own so the app's task
-#   can't write to the pull request.
+# - preview: deployment.yaml per Deployment, which runs the app's `preview`
+#   task (`pages` for a Pages app) from the pinned release and comments it.
 name: Preview
 
 on:
   workflow_call:
-    outputs:
-      any:
-        description: Whether the pull request changes a Deployment ("true" or "false")
-        value: ${{ jobs.plan.outputs.any }}
-      previewed:
-        description: >-
-          "true" when a preview job ran, so ci-ok can tell a skipped preview from
-          a pull request that changes no Deployment
-        value: ${{ jobs.preview.outputs.previewed }}
 
 permissions: {}
 
 env:
-  # renovate: datasource=github-releases depName=jdx/mise extractVersion=^v(?<version>.+)$
-  MISE_VERSION: "2026.12.3"
   CLICOLOR_FORCE: "1"
 
 jobs:
@@ -35,18 +23,12 @@ jobs:
       contents: read
     outputs:
       deployments: ${{ steps.changed.outputs.deployments }}
-      any: ${{ steps.changed.outputs.deployments != '[]' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2 # the merge commit and main, its first parent
           persist-credentials: false
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
-        with:
-          version: ${{ env.MISE_VERSION }}
-          monorepo: false # `mise run //deploy:...` installs Python and uv
-          cache_key_prefix: mise-v6-custom/ # saved only by CI, on main
-          cache_save: false
+      - uses: ./.github/actions/setup-mise
       - name: List the Deployments the pull request changes
         id: changed
         run: mise run -q //deploy:changed HEAD^1 HEAD
@@ -58,100 +40,29 @@ jobs:
 
   preview:
     needs: plan
-    if: needs.plan.outputs.any == 'true'
+    if: needs.plan.outputs.deployments != '[]'
     name: ${{ matrix.app }} ${{ matrix.environment }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    permissions:
-      contents: read # the release, for the app's tasks
-      id-token: write # the app's tasks may log in with the job's OIDC token
-    environment:
-      # None for a Pages app, which needs no secrets.
-      name: >-
-        ${{ matrix.kind != 'pages'
-        && format('{0}-{1}-preview', matrix.app, matrix.environment) || '' }}
-      deployment: false
-    # Shared with deploys and drift checks; never cancelled.
-    concurrency:
-      group: deploy-${{ matrix.app }}-${{ matrix.environment }}
-      cancel-in-progress: false
-      queue: max
-    strategy:
-      fail-fast: false
-      matrix:
-        include: ${{ fromJSON(needs.plan.outputs.deployments) }}
-    outputs:
-      previewed: "true"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false # the app's tasks run in this job
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
-        with:
-          version: ${{ env.MISE_VERSION }}
-          monorepo: false # `mise run` installs the app's tools
-          cache: false # the job holds secrets
-      # The app's tasks and program as released, never the pull request's.
-      - name: Check out the release
-        env:
-          TAG: ${{ matrix.tag }}
-          GH_TOKEN: ${{ github.token }} # to fetch the tag, kept out of the clone
-        run: mise run -q //deploy:checkout "$TAG" "$RUNNER_TEMP/release"
-      - name: Preview
-        id: preview
-        env:
-          APP: ${{ matrix.app }}
-          ENVIRONMENT: ${{ matrix.environment }}
-          TASK: ${{ matrix.kind == 'pages' && 'pages' || 'preview' }}
-          # Decrypts the Deployment's secrets; empty for apps with none.
-          FNOX_AGE_KEY: ${{ secrets.FNOX_AGE_KEY }}
-          GITHUB_TOKEN: ${{ github.token }} # the job's own: tasks download the release
-        run: >-
-          mise run -q //deploy:run "$APP" "$ENVIRONMENT" "$TASK" --secrets preview
-          --checkout "$RUNNER_TEMP/release" --log "$RUNNER_TEMP/preview"
-      - name: Keep the preview for the comment
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: preview-${{ matrix.app }}-${{ matrix.environment }}
-          path: ${{ runner.temp }}/preview/
-          if-no-files-found: ignore # the preview never ran: comment says so
-          retention-days: 1
-
-  comment:
-    needs: [plan, preview]
-    if: ${{ !cancelled() && needs.preview.result != 'skipped' }}
-    name: comment ${{ matrix.app }} ${{ matrix.environment }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
+    # Every permission a job in deployment.yaml declares; each job takes
+    # only its own, and with stage: preview none deploys or opens issues.
     permissions:
       contents: read
-      pull-requests: write # comment the preview
+      id-token: write
+      pages: write
+      pull-requests: write
+      issues: write
     strategy:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.deployments) }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
-        with:
-          version: ${{ env.MISE_VERSION }}
-          monorepo: false # `mise run //deploy:...` installs Python and uv
-          cache_key_prefix: mise-v6-custom/ # saved only by CI, on main
-          cache_save: false
-      # Missing if the preview failed before its task ran.
-      - name: Fetch the preview
-        continue-on-error: true
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: preview-${{ matrix.app }}-${{ matrix.environment }}
-          path: ${{ runner.temp }}/preview
-      - name: Comment the preview on the pull request
-        env:
-          APP: ${{ matrix.app }}
-          ENVIRONMENT: ${{ matrix.environment }}
-          PULL_REQUEST: ${{ github.event.pull_request.number }}
-          GH_TOKEN: ${{ github.token }}
-        run: mise run -q //deploy:comment "$APP" "$ENVIRONMENT" "$PULL_REQUEST" "$RUNNER_TEMP/preview"
+    # Needed for environment secrets; there are no repository secrets.
+    # jactionlint ignore=secrets-inherit
+    uses: ./.github/workflows/deployment.yaml
+    with:
+      app: ${{ matrix.app }}
+      environment: ${{ matrix.environment }}
+      version: ${{ matrix.version }}
+      tag: ${{ matrix.tag }}
+      kind: ${{ matrix.kind }}
+      root: ${{ matrix.root }}
+      stage: preview
+    secrets: inherit

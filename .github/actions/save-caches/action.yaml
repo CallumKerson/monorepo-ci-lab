@@ -1,8 +1,8 @@
 name: Save caches
 description: >-
-  On main, save what restore-caches restored, and upload this job's task cache
-  for ci-ok to merge into the single repository-wide entry. Does nothing
-  otherwise. rust-cache saves itself in its post step.
+  On main, save what restore-caches restored, the project's task cache pruned
+  of entries unused for 14 days. Does nothing otherwise. rust-cache saves
+  itself in its post step.
 inputs:
   project:
     description: The project's directory, such as apps/py-cli
@@ -16,30 +16,22 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Collect the task cache entries this job wrote or used
+    # mise ages an entry by its last use, which it records as the files'
+    # modification time on every store and cache hit; restores keep it.
+    - name: Remove task cache entries unused for 14 days
       if: inputs.save == 'true'
-      id: new
-      shell: bash
+      shell: sh
       env:
-        PROJECT: ${{ inputs.project }}
-      # Newer than restore-caches' marker: written, or hit, by this job.
-      run: |
-        out="$RUNNER_TEMP/mise-tasks-new"
-        mkdir -p "$out"
-        cd "$MISE_TASK_CACHE_DIR"
-        find . -type f -newer "$RUNNER_TEMP/mise-tasks-restored" -exec cp --parents {} "$out" \;
-        echo "Task cache entries written or used: $(find "$out" -type f | wc -l)"
-        echo "dir=$out" >> "$GITHUB_OUTPUT"
-        echo "artifact=mise-tasks-${PROJECT//\//-}" >> "$GITHUB_OUTPUT"
-    - name: Upload the new task cache entries
+        MISE_TASK_CACHE_MAX_AGE: 14d
+      run: mise cache prune --verbose
+    # Per run, not per commit: cache keys are immutable, and the weekly
+    # refresh usually runs on a commit whose push already saved.
+    - name: mise task cache
       if: inputs.save == 'true'
-      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        name: ${{ steps.new.outputs.artifact }}
-        path: ${{ steps.new.outputs.dir }}
-        include-hidden-files: true
-        retention-days: 1
-        if-no-files-found: ignore
+        path: ${{ env.MISE_TASK_CACHE_DIR }}
+        key: mise-tasks-${{ inputs.project }}/${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
     # Several projects share each package store's key; the first save wins
     # and the rest find the key taken, which is harmless.
     - name: uv cache

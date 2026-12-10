@@ -1,0 +1,35 @@
+name: Set up mise
+description: >-
+  Install the pinned mise with jdx/mise-action, which restores a tool cache.
+  By default the job restores the shared `mise-v6-custom/` cache, which only
+  CI's `custom:` test jobs save, and saves nothing.
+inputs:
+  cache:
+    description: '"false" for a job that holds secrets or publishes: no tool cache at all'
+    default: "true"
+  cache-key-prefix:
+    description: The tool cache's key prefix, ending in `/` (ADR 34)
+    default: mise-v6-custom/
+  save:
+    description: Whether to save the tool cache ("true" on main), after the job's own installs
+    default: "false"
+  install-args:
+    description: Arguments for mise-action's `mise install`, such as one tool
+    default: ""
+runs:
+  using: composite
+  steps:
+    # `mise run` installs each job's tools, so `monorepo: false`. Keep the
+    # install step: `cache_save_post` saves the tools afterwards.
+    - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      env:
+        # renovate: datasource=github-releases depName=jdx/mise extractVersion=^v(?<version>.+)$
+        MISE_VERSION: "2026.12.3"
+      with:
+        version: ${{ env.MISE_VERSION }}
+        monorepo: false
+        install_args: ${{ inputs.install-args }}
+        cache: ${{ inputs.cache }}
+        cache_key_prefix: ${{ inputs.cache-key-prefix }}
+        cache_save: ${{ inputs.save }}
+        cache_save_post: true
