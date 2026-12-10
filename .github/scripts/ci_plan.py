@@ -5,16 +5,21 @@
 
 mise selects the work (`mise run --affected --affected-json test`); this
 script only turns it into GitHub Actions matrices and never chooses projects.
-A full run asks with every file changed.
+In Actions it finds the base itself: the merge base on a pull request, the
+queue's base in a merge group, and none, a full run, otherwise or when `FULL`
+is "true". A full run asks with every file changed.
 
-CodeQL gets one job per language: the toolchains of affected projects whose
-own files changed, plus Actions when a workflow changed. With
-`--changes-base`, a full run picks languages from the push's changes.
+CodeQL gets one job per language whose source files changed, by extension,
+plus Actions when a workflow or action changed. A full run with
+`--changes-base` (a push's `before`, in Actions) picks languages from the
+push's changes.
 
-Outputs (to $GITHUB_OUTPUT when set): `matrix`, {"include": [{"project",
-"task", "ecosystems"}]}, and `any`; `codeql`, {"include": [{"language",
-"build-mode", "toolchain"?}]}, and `codeql_any`. `ecosystems` names the
-caches the job restores.
+Outputs (to $GITHUB_OUTPUT when set): `base`; `matrix`, {"include":
+[{"project", "task", "ecosystems", "task-cache"}]}, and `any`; `codeql`,
+{"include": [{"language", "build-mode"}]}, and `codeql_any`; and
+`disable_tools`, the lint-only tools the test jobs leave out. `ecosystems`
+names the caches the job restores, and `task-cache` its `--task-cache` mode,
+from `SAVE_CACHE` and `TASK_CACHE`.
 
 Usage: mise run //scripts:plan -- [--base REV [--head REV]] [--changes-base REV]
 """
@@ -24,10 +29,12 @@ import json
 import os
 import subprocess
 import sys
-from collections.abc import Callable, Iterable, Mapping
+import tomllib
+from collections.abc import Iterable, Mapping
 
 # `git hash-object -t tree /dev/null`: the same in every repository.
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+LINT_TOOLS = ".config/mise/conf.d/lint.toml"
 
 
 def task_dir(task: str) -> str:
@@ -41,7 +48,17 @@ def ecosystems_of(task: Mapping) -> str:
     return "-".join(sorted({p.split(":", 1)[0] for p in projects}))
 
 
-def plan(tasks: Iterable[Mapping]) -> dict:
+def task_cache_mode(ecosystems: str, save: bool, enabled: bool) -> str:
+    """Read-only unless saving; then write-only for Rust, so it compiles and
+    rust-cache saves a warm target/."""
+    if not enabled:
+        return "off"
+    if not save:
+        return "read-only"
+    return "write-only" if "cargo" in ecosystems.split("-") else "read-write"
+
+
+def plan(tasks: Iterable[Mapping], save: bool = False, task_cache: bool = True) -> dict:
     """One matrix entry per selected task, from `--affected-json`'s `tasks`.
 
     A task another selected task runs gets no job, so an app group gets one.
@@ -53,42 +70,31 @@ def plan(tasks: Iterable[Mapping]) -> dict:
         for t in sorted(tasks, key=lambda t: t["name"])
         if t["name"] not in run_by_others
     ]
+    for job in include:
+        job["task-cache"] = task_cache_mode(job["ecosystems"], save, task_cache)
     return {"include": include}
 
 
-# CodeQL language -> build mode and the tool marking a project's code in it.
-# Actions is selected by workflow changes. Go needs its toolchain: it has no
-# `none` build mode.
-CODEQL = {
-    "actions": ("none", None),
-    "go": ("autobuild", "go"),
-    "javascript-typescript": ("none", "node"),
-    "python": ("none", "python"),
-    "rust": ("none", "rust"),
-}
+# File extension -> CodeQL language.
+LANGUAGES = {".go": "go", ".py": "python", ".rs": "rust"} | dict.fromkeys(
+    (".js", ".mjs", ".ts", ".tsx"), "javascript-typescript"
+)
 WORKFLOWS = (".github/workflows/", ".github/actions/")
 
 
-def codeql_languages(
-    projects: Iterable[Mapping], files: Iterable[str], tools_of: Callable[[str], set[str]]
-) -> dict:
-    """One CodeQL matrix entry per language whose code the change touches.
+def codeql_languages(files: Iterable[str]) -> dict:
+    """One CodeQL matrix entry per language whose source files changed.
 
-    Only affected projects with a changed file inside them count: mise's reasons
-    can't tell, as it drops them when a file outside every project changed too.
+    Go has no `none` build mode, so it builds with the toolset's Go.
     """
     files = list(files)
-    changed = sorted(
-        p["root"] for p in projects if any(f.startswith(p["root"] + "/") for f in files)
-    )
-    tools = set().union(*(tools_of(root) for root in changed))
-    workflows = any(f.startswith(WORKFLOWS) for f in files)
+    languages = {LANGUAGES.get(os.path.splitext(f)[1]) for f in files} - {None}
+    if any(f.startswith(WORKFLOWS) for f in files):
+        languages.add("actions")
     return {
         "include": [
-            {"language": language, "build-mode": mode}
-            | ({"toolchain": tool} if tool and mode != "none" else {})
-            for language, (mode, tool) in CODEQL.items()
-            if (tool in tools) or (tool is None and workflows)
+            {"language": language, "build-mode": "autobuild" if language == "go" else "none"}
+            for language in sorted(languages)
         ]
     }
 
@@ -106,6 +112,13 @@ def untested_projects(graph: Mapping, tasks: Iterable[str]) -> list[str]:
     )
 
 
+def explain(projects: Iterable[Mapping]) -> str:
+    """Why each project is affected, from `--affected-json`'s `projects`."""
+    return "".join(
+        f"{p['id']}: {', '.join(' '.join(r.values()) for r in p['reasons'])}\n" for p in projects
+    )
+
+
 # --- I/O ----------------------------------------------------------------------
 
 
@@ -119,6 +132,24 @@ def run(*argv: str) -> str:
 
 def mise(*args: str) -> str:
     return run("mise", *args)
+
+
+def ci_revisions(env: Mapping[str, str]) -> tuple[str, str]:
+    """This Actions run's base, and on a push the commit before it.
+
+    No base, outside Actions too, means a full run.
+    """
+    event = env.get("GITHUB_EVENT_NAME")
+    if env.get("FULL") == "true" or event not in ("pull_request", "merge_group", "push"):
+        return "", ""
+    if event == "pull_request":
+        merge_base = ("git", "merge-base", f"origin/{env['GITHUB_BASE_REF']}", "HEAD")
+        return subprocess.run(merge_base, capture_output=True, text=True).stdout.strip(), ""
+    with open(env["GITHUB_EVENT_PATH"]) as f:
+        payload = json.load(f)
+    if event == "merge_group":
+        return payload["merge_group"]["base_sha"], ""
+    return "", payload["before"]
 
 
 def full_run_revisions(head: str) -> tuple[str, str]:
@@ -162,32 +193,23 @@ def codeql_revisions(revisions: tuple[str, str], head: str, changes_base: str) -
     return changes_base, head
 
 
-def project_tools(root: str) -> set[str]:
-    """The tools a project's own config files pin, `include`d toolsets too.
-
-    A project rooted at a file has none.
-    """
+def lint_tools() -> str:
+    """The lint-only tools, comma-separated, for `MISE_DISABLE_TOOLS`."""
     top = run("git", "rev-parse", "--show-toplevel").strip()
-    directory = os.path.realpath(os.path.join(top, root))
-    if not os.path.isdir(directory):
-        return set()
-    return {
-        tool
-        for config in json.loads(mise("-C", directory, "config", "ls", "--json"))
-        if os.path.realpath(config["path"]).startswith(directory + os.sep)
-        for tool in config["tools"]
-    }
+    with open(os.path.join(top, LINT_TOOLS), "rb") as f:
+        return ",".join(tomllib.load(f)["tools"])
 
 
 def main(argv: list[str]) -> int:
+    base, before = ci_revisions(os.environ)
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("--base", default="", help="merge base; omit for a full run")
+    parser.add_argument("--base", default=base, help="merge base; omit for a full run")
     parser.add_argument("--head", default="HEAD")
     parser.add_argument(
         "--changes-base",
-        default="",
+        default=before,
         help="on a full run, choose CodeQL's languages from the changes since this revision",
     )
     args = parser.parse_args(argv)
@@ -202,20 +224,28 @@ def main(argv: list[str]) -> int:
                 " glob in .config/mise.toml matches its directory.\n"
             )
         return 1
+    if args.base and not is_commit(args.base):
+        sys.stderr.write(f"{args.base!r} is not a commit here: a full run.\n")
+        args.base = ""
     full = not args.base
     revisions = full_run_revisions(args.head) if full else (args.base, args.head)
     selected = affected(*revisions)
-    matrix = plan(selected["tasks"])
+    why = explain(selected["projects"])
+    sys.stderr.write("Full run\n" if full else f"Comparing {args.base}...{args.head}\n{why}")
+    save = os.environ.get("SAVE_CACHE") == "true"
+    matrix = plan(selected["tasks"], save, os.environ.get("TASK_CACHE") != "off")
     changes = codeql_revisions(revisions, args.head, args.changes_base if full else "")
-    codeql = codeql_languages(selected["projects"], changed_files(*changes), project_tools)
+    codeql = codeql_languages(changed_files(*changes))
 
     print(json.dumps({"matrix": matrix, "codeql": codeql}, indent=2))
     if out := os.environ.get("GITHUB_OUTPUT"):
         with open(out, "a") as f:
+            f.write(f"base={args.base}\n")
             f.write(f"matrix={json.dumps(matrix)}\n")
             f.write(f"any={'true' if matrix['include'] else 'false'}\n")
             f.write(f"codeql={json.dumps(codeql)}\n")
             f.write(f"codeql_any={'true' if codeql['include'] else 'false'}\n")
+            f.write(f"disable_tools={lint_tools()}\n")
     return 0
 
 

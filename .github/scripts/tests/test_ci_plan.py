@@ -33,11 +33,17 @@ def test_ecosystems_come_from_every_project_the_job_runs_tasks_in() -> None:
 def test_one_job_per_project_with_its_ecosystems() -> None:
     assert ci_plan.plan([SHOP_TEST, GO_CLI_TEST]) == {
         "include": [
-            {"project": "apps/go-cli", "task": "//apps/go-cli:test", "ecosystems": "go"},
+            {
+                "project": "apps/go-cli",
+                "task": "//apps/go-cli:test",
+                "ecosystems": "go",
+                "task-cache": "read-only",
+            },
             {
                 "project": "apps/shop",
                 "task": "//apps/shop:test",
                 "ecosystems": "cargo-custom-node",
+                "task-cache": "read-only",
             },
         ]
     }
@@ -61,12 +67,21 @@ def test_a_task_another_job_runs_gets_no_job_of_its_own() -> None:
         ),
         task("//apps/rs-cli:test", "cargo:rs-cli", ("//apps/rs-cli:lint", "cargo:rs-cli")),
     ]
-    assert ci_plan.plan(tasks) == {
-        "include": [
-            {"project": "apps/rs-cli", "task": "//apps/rs-cli:test", "ecosystems": "cargo"},
-            {"project": "apps/shop", "task": "//apps/shop:test", "ecosystems": "cargo-custom-node"},
-        ]
-    }
+    assert [job["task"] for job in ci_plan.plan(tasks)["include"]] == [
+        "//apps/rs-cli:test",
+        "//apps/shop:test",
+    ]
+
+
+def test_jobs_save_the_task_cache_only_when_the_run_saves_caches() -> None:
+    def modes(save: bool, task_cache: bool = True) -> list[str]:
+        include = ci_plan.plan([SHOP_TEST, GO_CLI_TEST], save, task_cache)["include"]
+        return [job["task-cache"] for job in include]
+
+    assert modes(save=False) == ["read-only", "read-only"]
+    # Rust compiles on main, so rust-cache saves a warm target/.
+    assert modes(save=True) == ["read-write", "write-only"]
+    assert modes(save=True, task_cache=False) == ["off", "off"]
 
 
 def test_a_workspace_project_without_a_test_task_is_reported() -> None:
@@ -83,15 +98,37 @@ def test_a_workspace_project_without_a_test_task_is_reported() -> None:
     assert ci_plan.untested_projects(graph, tasks) == ["uv:py-billing"]
 
 
-def test_a_full_run_compares_revisions_that_add_every_file(tmp_path, monkeypatch) -> None:
+def test_the_log_says_why_each_project_is_affected() -> None:
+    projects = [
+        {
+            "id": "uv:py-cli",
+            "root": "apps/py-cli",
+            "reasons": [
+                {"type": "global-path", "path": ".config/mise.toml"},
+                {"type": "dependent", "dependency": "uv:py-common"},
+            ],
+        }
+    ]
+    assert ci_plan.explain(projects) == (
+        "uv:py-cli: global-path .config/mise.toml, dependent uv:py-common\n"
+    )
+
+
+def git_repo(tmp_path, monkeypatch, *paths: str) -> list[str]:
+    """A repository in `tmp_path` with one commit adding `paths`; its git command."""
     monkeypatch.chdir(tmp_path)
     git = ["git", "-c", "user.name=t", "-c", "user.email=t@invalid"]
-    subprocess.run([*git[:1], "init", "-q"], check=True)
-    for path in ("README.md", "apps/a/main.go"):
+    subprocess.run([*git[:1], "init", "-q", "-b", "main"], check=True)
+    for path in paths:
         (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
-        (tmp_path / path).write_text("x\n")
+        (tmp_path / path).write_text("print('a long enough line to detect')\n")
     subprocess.run([*git, "add", "."], check=True)
     subprocess.run([*git, "commit", "-q", "-m", "First"], check=True)
+    return git
+
+
+def test_a_full_run_compares_revisions_that_add_every_file(tmp_path, monkeypatch) -> None:
+    git_repo(tmp_path, monkeypatch, "README.md", "apps/a/main.go")
 
     base, head = ci_plan.full_run_revisions("HEAD")
 
@@ -100,95 +137,69 @@ def test_a_full_run_compares_revisions_that_add_every_file(tmp_path, monkeypatch
     assert diff.split() == ["README.md", "apps/a/main.go"]
 
 
-def project(root: str) -> dict:
-    """A project entry as `--affected-json` prints it."""
-    return {"id": f"custom:{root}", "root": root, "reasons": [{"type": "dependent"}]}
+def test_a_pull_request_compares_with_its_merge_base(tmp_path, monkeypatch) -> None:
+    git = git_repo(tmp_path, monkeypatch, "a.py")
+    first = ci_plan.run("git", "rev-parse", "HEAD").strip()
+    subprocess.run([*git, "update-ref", "refs/remotes/origin/main", "HEAD"], check=True)
+    subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "Change"], check=True)
+    env = {"GITHUB_EVENT_NAME": "pull_request", "GITHUB_BASE_REF": "main"}
+    assert ci_plan.ci_revisions(env) == (first, "")
+    assert ci_plan.ci_revisions(env | {"FULL": "true"}) == ("", "")
 
 
-TOOLS = {
-    "apps/py-cli": {"python", "uv", "ty"},
-    "apps/ts-cli": {"node", "pnpm", "go"},
-    "apps/go-cli": {"go"},
-    "apps/shop/api": {"rust"},
-}
-# Every project above is affected, as a change outside every project makes it.
-EVERY = [project(root) for root in TOOLS]
+def test_a_merge_group_compares_with_the_queue_base(tmp_path) -> None:
+    event = tmp_path / "event.json"
+    event.write_text(json.dumps({"merge_group": {"base_sha": "abc"}}))
+    env = {"GITHUB_EVENT_NAME": "merge_group", "GITHUB_EVENT_PATH": str(event)}
+    assert ci_plan.ci_revisions(env) == ("abc", "")
 
 
-def languages(files: list[str], projects: list[dict] = EVERY) -> list[str]:
-    include = ci_plan.codeql_languages(projects, files, lambda root: TOOLS.get(root, set()))
-    return [e["language"] for e in include["include"]]
+def test_a_push_is_a_full_run_that_knows_the_commit_before_it(tmp_path) -> None:
+    event = tmp_path / "event.json"
+    event.write_text(json.dumps({"before": "abc"}))
+    env = {"GITHUB_EVENT_NAME": "push", "GITHUB_EVENT_PATH": str(event)}
+    assert ci_plan.ci_revisions(env) == ("", "abc")
 
 
-def test_codeql_scans_the_toolchains_of_the_projects_whose_code_changed() -> None:
+def test_other_events_and_local_runs_are_full_runs() -> None:
+    assert ci_plan.ci_revisions({"GITHUB_EVENT_NAME": "schedule"}) == ("", "")
+    assert ci_plan.ci_revisions({}) == ("", "")
+
+
+def languages(files: list[str]) -> list[str]:
+    return [e["language"] for e in ci_plan.codeql_languages(files)["include"]]
+
+
+def test_codeql_scans_the_languages_of_the_changed_source_files() -> None:
     assert languages(["apps/py-cli/main.py"]) == ["python"]
-    assert languages(["apps/ts-cli/src/cli.ts"]) == ["go", "javascript-typescript"]
+    assert languages(["apps/ts-cli/src/cli.ts", "apps/web-ui/src/App.tsx"]) == [
+        "javascript-typescript"
+    ]
+    assert languages(["libs/rs-core/src/lib.rs", "apps/go-cli/main.go"]) == ["go", "rust"]
 
 
-def test_codeql_scans_nothing_when_no_project_is_affected() -> None:
-    assert languages([], []) == []
-    assert languages(["apps/py-cli/main.py"], []) == []
+def test_codeql_scans_source_files_outside_every_project() -> None:
+    assert languages([".github/scripts/ci_plan.py"]) == ["python"]
 
 
-def test_codeql_ignores_projects_only_affected_through_others() -> None:
-    # A dependent's own code didn't change, and the changed project's scan
-    # covers the new code.
-    assert languages(["apps/shop/api/src/main.rs"]) == ["rust"]
+def test_codeql_scans_nothing_for_manifests_config_or_lockfiles() -> None:
+    # #270 bumped uv_build in each pyproject.toml; the code was the same.
+    assert languages(["apps/py-cli/pyproject.toml", "toolsets/python.toml"]) == []
+    assert languages([".config/mise.toml", "Cargo.lock", "uv.lock", "docs/REPORT.md"]) == []
 
 
-def test_a_project_root_is_a_directory_not_a_prefix() -> None:
-    assert languages(["apps/py-cli-two/main.py"]) == []
-
-
-def test_codeql_scans_nothing_for_a_root_config_change() -> None:
-    assert languages([".config/mise.toml"]) == []
-    assert languages(["toolsets/python.toml"]) == []
-
-
-def test_codeql_scans_nothing_for_a_lockfile_only_change() -> None:
-    # The dependency audits cover a dependency change; the code is the same.
-    assert languages(["Cargo.lock", "uv.lock"]) == []
-
-
-def test_codeql_scans_only_actions_when_only_a_workflow_changes() -> None:
-    # A workflow is outside every project, so it affects all of them.
+def test_codeql_scans_actions_when_a_workflow_or_action_changes() -> None:
     assert languages([".github/workflows/scenarios.yaml"]) == ["actions"]
     assert languages([".github/actions/restore-caches/action.yaml"]) == ["actions"]
-
-
-def test_codeql_scans_actions_with_the_changed_code() -> None:
-    # mise reports no `changed-path` for go-cli here, as ci.yaml is outside
-    # every project, so the planner reads the changed files itself.
     assert languages([".github/workflows/ci.yaml", "apps/go-cli/main.go"]) == ["actions", "go"]
 
 
-def test_codeql_entries_carry_their_build_mode_and_any_toolchain_it_needs() -> None:
-    include = ci_plan.codeql_languages([project("x")], ["x/main.go"], lambda root: {"go", "python"})
-    assert include["include"] == [
-        {"language": "go", "build-mode": "autobuild", "toolchain": "go"},
+def test_only_go_builds() -> None:
+    include = ci_plan.codeql_languages(["x/main.go", "x/main.py"])["include"]
+    assert include == [
+        {"language": "go", "build-mode": "autobuild"},
         {"language": "python", "build-mode": "none"},
     ]
-    workflow = ci_plan.codeql_languages(
-        [project("x")], [".github/workflows/ci.yaml"], lambda root: set()
-    )
-    assert workflow["include"] == [{"language": "actions", "build-mode": "none"}]
-
-
-def test_codeql_reads_only_the_changed_projects_tools() -> None:
-    read = []
-
-    def tools(root: str) -> set[str]:
-        read.append(root)
-        return TOOLS[root]
-
-    ci_plan.codeql_languages(EVERY, ["apps/py-cli/x.py"], tools)
-    assert read == ["apps/py-cli"]
-
-
-def test_a_full_run_scans_every_language() -> None:
-    # A full run adds every file.
-    files = [f"{root}/x" for root in TOOLS] + [".github/workflows/ci.yaml"]
-    assert languages(files) == list(ci_plan.CODEQL)
 
 
 PLAN = ("empty", "everything")
@@ -212,13 +223,7 @@ def test_a_push_without_a_usable_previous_commit_scans_everything(monkeypatch) -
 
 
 def test_changed_files_lists_both_sides_of_a_rename(tmp_path, monkeypatch) -> None:
-    monkeypatch.chdir(tmp_path)
-    git = ["git", "-c", "user.name=t", "-c", "user.email=t@invalid"]
-    subprocess.run([*git[:1], "init", "-q"], check=True)
-    (tmp_path / "a").mkdir()
-    (tmp_path / "a" / "x.py").write_text("print('a long enough line to detect')\n")
-    subprocess.run([*git, "add", "."], check=True)
-    subprocess.run([*git, "commit", "-q", "-m", "First"], check=True)
+    git = git_repo(tmp_path, monkeypatch, "a/x.py")
     subprocess.run([*git, "mv", "a", "b"], check=True)
     subprocess.run([*git, "commit", "-q", "-m", "Move"], check=True)
     assert ci_plan.changed_files("HEAD~1", "HEAD") == ["a/x.py", "b/x.py"]
@@ -226,20 +231,9 @@ def test_changed_files_lists_both_sides_of_a_rename(tmp_path, monkeypatch) -> No
     assert not ci_plan.is_commit("0" * 40)
 
 
-def test_project_tools_are_only_the_projects_own(tmp_path, monkeypatch) -> None:
-    root = tmp_path / "apps" / "py-cli"
-    root.mkdir(parents=True)
-    configs = [
-        {"path": str(root / ".config" / "mise.toml"), "tools": ["python", "uv"]},
-        {"path": str(tmp_path / ".config" / "mise.toml"), "tools": ["oxlint"]},
-        {"path": ".config/mise/config.toml", "tools": ["node"]},  # a global config
-    ]
-    monkeypatch.setattr(ci_plan, "mise", lambda *args: json.dumps(configs))
-    monkeypatch.setattr(ci_plan, "run", lambda *args: f"{tmp_path}\n")
-    assert ci_plan.project_tools("apps/py-cli") == {"python", "uv"}
-
-
-def test_a_project_rooted_at_a_file_has_no_tools(tmp_path, monkeypatch) -> None:
-    (tmp_path / "tsconfig.base.json").write_text("{}")
-    monkeypatch.setattr(ci_plan, "run", lambda *args: f"{tmp_path}\n")
-    assert ci_plan.project_tools("tsconfig.base.json") == set()
+def test_test_jobs_leave_out_the_lint_only_tools(tmp_path, monkeypatch) -> None:
+    git_repo(tmp_path, monkeypatch, "README.md")
+    lint = tmp_path / ci_plan.LINT_TOOLS
+    lint.parent.mkdir(parents=True)
+    lint.write_text('[tools]\nruff = "1"\n"aqua:owenlamont/ryl" = { version = "2", lazy = true }\n')
+    assert ci_plan.lint_tools() == "ruff,aqua:owenlamont/ryl"
