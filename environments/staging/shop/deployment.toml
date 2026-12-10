@@ -1,3 +1,3 @@
 # Written by the deploy tooling: `version`, the shop release this environment
 # runs. There is none until the first Deploy pull request pins one.
-version = "0.4.1"
+version = "0.4.0"
