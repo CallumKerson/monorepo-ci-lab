@@ -554,10 +554,13 @@ the workflow passes only a project and its ecosystems.
 
 Two tool caches are shared by jobs that install the same tools. Audit's three
 jobs save `mise-v6-lint/` after installing every linter as well as their own
-tools, and CI's lint job only restores it. CI's plan job and the test jobs of
-`custom:` projects (`scripts`, `release`, `deploy`, `environments`) save
-`mise-v6-custom/`, which holds Python and uv; the release and deploy
-workflows only restore it.
+tools, and CI's lint job only restores it. The test jobs of `custom:`
+projects (`scripts`, `release`, `deploy`, `environments`) save
+`mise-v6-custom/`, which holds Python, uv and those projects' tools (git-cliff,
+fnox, age, gh); CI's plan job and the release and deploy workflows only
+restore it. mise-action saves only when its exact key missed, so if the plan
+job, which installs only Python and uv, saved first, the test jobs' fuller set
+would never be saved.
 
 The task cache keys each task on its source contents, the config that defines
 it, tool versions, the operating system, and the keys of the tasks it depends
@@ -600,7 +603,22 @@ and Audit run after every job that saves, and
 `.github/scripts/prune_caches.py` deletes all but the newest of main's
 entries under each prefix. Keys without a `/` (the task cache's
 `mise-tasks-*`) are left alone. Pull requests don't save, so their caches
-never count.
+never count. [ADR 34](adr/0034-keep-one-cache-entry-per-key-prefix-on-main.md)
+records the rules a new cache has to follow.
+
+Two guards keep pruning from taking an entry something still uses:
+
+- **A superseded entry used in the last day stays.** A pull request based on
+  an older main restores the entry for its own config or `go.sum`, which a
+  newer save on main supersedes; the prune after the next push to main
+  deletes it once nothing has used it for a day. The cost that remains: an
+  open pull request not rebased after a tool, `go.sum` or rustc bump goes
+  cold once its old entry has gone unused for a day, and compiles or installs
+  from scratch until it is rebased.
+- **A stale re-run deletes nothing.** The script exits without deleting when
+  `GITHUB_SHA` isn't main's current head. A re-run of an older run on main
+  can save entries newer than the current ones, with older contents, and
+  pruning after it would delete the current ones.
 
 What each kind holds, one entry per prefix (sizes from 2026-12-10):
 
@@ -626,8 +644,9 @@ gh cache list --ref refs/heads/main --limit 200 --sort size_in_bytes --json key,
 python3 .github/scripts/prune_caches.py --repo CallumKerson/monorepo-ci-lab --dry-run
 ```
 
-The dry run lists what the next prune would delete; after a run on main it
-should list nothing.
+The dry run lists what the next prune would delete. Outside Actions,
+`GITHUB_SHA` is unset, so the head check is skipped. After a run on main it
+should list nothing, until an entry it kept goes a day unused.
 
 ## Remote task cache
 
