@@ -2,6 +2,7 @@ import inspect
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tomllib
@@ -426,6 +427,30 @@ def test_every_problem_is_reported(
     ]
 
 
+def test_a_release_whose_tasks_mise_can_t_list_as_json_is_reported(
+    valid: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # As a mise that can't read an old release's config might.
+    bin_dir = tmp_path / "bad-mise"
+    bin_dir.mkdir()
+    (bin_dir / "mise").write_text("#!/bin/sh\necho 'not JSON'\n")
+    (bin_dir / "mise").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+
+    assert check(monkeypatch, capsys) == [
+        f"environments/{where}: couldn't list {tag}'s tasks: Expecting value: line 1 column 1"
+        " (char 0)"
+        for where, tag in (
+            ("production/shop", "shop-v1.0.0"),
+            ("production/site", "site-v1.0.0"),
+            ("staging/shop", "shop-v1.1.0"),
+        )
+    ]
+
+
 def test_an_unknown_command_fails(
     repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -643,6 +668,30 @@ def test_a_secret_needs_an_upper_snake_case_name_the_tooling_doesn_t_use(
     assert check(monkeypatch, capsys) == [
         f"environments/staging/shop: fnox.toml: `profiles.deploy.secrets.{name}` needs an"
         " upper snake case name that isn't PATH and doesn't start with DEPLOY_ or FNOX_"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "key"),
+    [
+        ("deploy.providers.age", 'deploy.providers."my.age"', "providers.my.age"),
+        ("CLOUDFLARE_API_TOKEN", '"CLOUDFLARE API TOKEN"', "secrets.CLOUDFLARE API TOKEN"),
+    ],
+)
+def test_a_provider_or_secret_needs_a_bare_key_name(
+    valid: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    old: str,
+    new: str,
+    key: str,
+) -> None:
+    # Setup writes names as bare keys, so it could write no others as TOML.
+    secrets_file(SECRETS_FILE.replace(old, new, 1))
+
+    assert check(monkeypatch, capsys) == [
+        f"environments/staging/shop: fnox.toml: `profiles.deploy.{key}` needs a name of only"
+        " letters, digits, _ and -"
     ]
 
 
@@ -1035,6 +1084,8 @@ def test_run_decrypts_the_profile_s_secrets_into_the_task(
     assert env["TOKEN"] == "deploy-token"
     assert env["OTHER"] == "x"
     assert "FNOX_AGE_KEY" not in env
+    # Set only for the fnox that decrypts, so a task's own fnox finds its config.
+    assert "FNOX_CONFIG_DIR" not in env
 
 
 def test_run_with_the_preview_key_can_t_read_deploy_secrets(
@@ -1188,6 +1239,42 @@ def test_run_masks_secrets_in_the_log(
     assert "tok" not in text
     assert "abcdef" not in text
     assert "ran apps/shop:preview" in text
+
+
+def identity(keys: Keys, profile: str) -> str:
+    """The profile's private key alone, as FNOX_AGE_KEY holds it."""
+    return next(line for line in keys.private(profile).splitlines() if line.startswith("AGE-"))
+
+
+@pytest.mark.skipif(
+    shutil.which("fnox") is None,
+    reason="needs fnox on PATH: run it through `mise run //deploy:test`, which has the pinned one",
+)
+@pytest.mark.parametrize("wrong", ["malformed", "another profile's"])
+def test_run_never_prints_a_key_that_can_t_decrypt(
+    repo: Path,
+    task: Path,
+    keys: Keys,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    wrong: str,
+) -> None:
+    encrypt(keys, {"deploy": {"TOKEN": "deploy-token"}}, tmp_path)
+    key = identity(keys, "preview")
+    if wrong == "malformed":
+        key = identity(keys, "deploy")[:-8] + "qqqqqqqq"  # a bad checksum
+    monkeypatch.setenv("FNOX_AGE_KEY", key)
+    log = tmp_path / "preview"
+
+    args = ("shop", "staging", "deploy", "--secrets", "deploy", "--log", str(log))
+    assert run_task(monkeypatch, *args) not in (0, None)
+
+    printed = capfd.readouterr()
+    for text in (printed.out, printed.err, (log / "output.log").read_text()):
+        assert key[20:60] not in text
+        assert "deploy-token" not in text
+    assert not task.exists()
 
 
 def test_run_if_present_runs_a_task_the_app_has(
@@ -1382,6 +1469,35 @@ def test_issue_names_the_stage_that_failed(
     assert says in stdin
 
 
+def test_comment_needs_a_pull_request_number(
+    issues: fake_gh.FakeGh, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with pytest.raises(SystemExit) as exit:
+        cli(monkeypatch, "comment", "shop", "staging", "7/files", str(tmp_path))
+
+    assert exit.value.code == "usage: comment's <pull-request> is a number, not '7/files'"
+    assert issues.calls == []
+
+
+def test_gh_uses_the_repository_comments_go_to(
+    issues: fake_gh.FakeGh, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Not gh's own choice, such as a fork's `upstream`.
+    monkeypatch.setenv("GH_REPO", "upstream/lab")
+    seen = tmp_path / "gh_repo"
+    wrapper = tmp_path / "wrapper"
+    wrapper.mkdir()
+    (wrapper / "gh").write_text(
+        f'#!/bin/sh\necho "$GH_REPO" >> "{seen}"\nexec "{tmp_path}/gh" "$@"\n'
+    )
+    (wrapper / "gh").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{wrapper}{os.pathsep}{os.environ['PATH']}")
+
+    cli(monkeypatch, "issue", "deploy", "shop", "staging", "1.2.0")
+
+    assert set(seen.read_text().split()) == {"owner/lab"}
+
+
 def test_issue_opens_one_for_a_failed_deploy(
     issues: fake_gh.FakeGh, output: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1402,6 +1518,9 @@ def test_issue_comments_on_the_open_one(
 
     cli(monkeypatch, "issue", "drift", "shop", "production", "1.0.0")
 
+    [listed] = [c["args"] for c in issues.calls if c["args"][:2] == ["issue", "list"]]
+    search = listed[listed.index("--search") + 1]
+    assert search == '"Drift check failed: shop in production" in:title'
     [(args, stdin)] = writes(issues)
     assert args[:3] == ["issue", "comment", "4"]
     assert "differs from its stack" in stdin
@@ -1910,6 +2029,18 @@ def test_open_pushes_through_gh_s_credential_helper(
     assert push[3:7] == GH_CREDENTIALS
     for args in calls.calls:
         assert not [arg for arg in args if TOKEN in arg]
+    assert pin("deploy/staging/shop", "staging", "shop") == 'version = "1.2.0"\n'
+
+
+def test_open_skips_the_checkout_s_pre_push_hook(
+    github: fake_gh.FakeGh, output: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A local run's hooks check the caller's work, not the bot's pin.
+    write(".git/hooks/pre-push", "#!/bin/sh\necho checked >&2\nexit 1\n")
+    Path(".git/hooks/pre-push").chmod(0o755)
+
+    cli(monkeypatch, "open", "shop", "1.2.0")
+
     assert pin("deploy/staging/shop", "staging", "shop") == 'version = "1.2.0"\n'
 
 

@@ -10,8 +10,10 @@ import json
 import os
 import subprocess
 import sys
+import tomllib
 import urllib.parse
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 
 import deploy
@@ -131,6 +133,26 @@ def save_age_key(repo: str, github_environment: str, identity: str, public: str)
         sys.exit(f"couldn't set {github_environment}'s {AGE_KEY} with `gh secret set`")
 
 
+def read_secrets_file(path: Path, new_keys: bool) -> dict[str, Any]:
+    """The secrets file at `path`, if any; exits when it's broken. New keys
+    replace every profile it may have, so then it needs only to be TOML with
+    tables of profiles, whatever their shape, and none of it is kept."""
+    if not new_keys:
+        return deploy.read_secrets_file(path)
+    try:
+        profiles = tomllib.loads(deploy.read(path) or "").get("profiles", {})
+    except tomllib.TOMLDecodeError:
+        profiles = None
+    if not isinstance(profiles, dict) or not all(isinstance(p, dict) for p in profiles.values()):
+        sys.exit(f"{path} isn't TOML with a table for each profile, so setup can't replace it")
+    return {}
+
+
+def toml_string(value: str) -> str:
+    """`value` as a TOML basic string, keeping any non-ASCII as it is."""
+    return json.dumps(value, ensure_ascii=False).replace("\x7f", "\\u007f")
+
+
 def render_fnox_config(profiles: Mapping[str, Any]) -> str:
     """A secrets file holding `profiles`, in the shape `check` allows. Names
     are bare keys: `check` allows no others."""
@@ -143,7 +165,7 @@ def render_fnox_config(profiles: Mapping[str, Any]) -> str:
         if name not in profiles:
             continue
         for provider, settings in profiles[name].get("providers", {}).items():
-            recipients = ", ".join(json.dumps(r) for r in settings["recipients"])
+            recipients = ", ".join(toml_string(r) for r in settings["recipients"])
             parts.append(
                 f"[profiles.{name}.providers.{provider}]\n"
                 f'type = "age"\nrecipients = [{recipients}]\n'
@@ -152,7 +174,7 @@ def render_fnox_config(profiles: Mapping[str, Any]) -> str:
         if encrypted := profiles[name].get("secrets"):
             lines = [
                 f"{variable} = {{ "
-                + ", ".join(f"{key} = {json.dumps(value)}" for key, value in fields.items())
+                + ", ".join(f"{key} = {toml_string(value)}" for key, value in fields.items())
                 + " }"
                 for variable, fields in encrypted.items()
             ]
@@ -193,9 +215,8 @@ def setup(environment: str, app: str, new_keys: str = "false") -> None:
     has_setup = f"//{root}:setup" in tasks
     names = github_environments(app, environment)
     path = (deploy.ENVIRONMENTS / environment / app / deploy.SECRETS_FILE).resolve()
-    # Before any change, so a missing vault or a secrets file of the wrong
-    # shape changes nothing.
-    secrets = deploy.read_secrets_file(path) if has_setup else {}
+    # Before any change, so a missing vault or a broken secrets file changes nothing.
+    secrets = read_secrets_file(path, new_keys == "true") if has_setup else {}
     needed = [
         profile
         for profile in deploy.PROFILES

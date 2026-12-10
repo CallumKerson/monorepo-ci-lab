@@ -51,8 +51,7 @@ class Deployment:
 
 
 def version_key(version: str) -> tuple[Any, ...]:
-    """A key that orders versions as semver does: each number by value, a
-    pre-release before its release, and build metadata ignored."""
+    """A key that orders versions as semver does, ignoring build metadata."""
     core, _, pre = version.split("+", 1)[0].partition("-")
     numbers = tuple(int(part) for part in core.split("."))
     if not pre:
@@ -90,12 +89,9 @@ def deployments(ref: str | None = None) -> list[Deployment]:
     else:
         files = release.run("git", "ls-tree", "-r", "--name-only", ref, "--", f"{ENVIRONMENTS}/")
         paths = {Path(*Path(f).parts[:3]) for f in files.splitlines() if len(Path(f).parts) > 3}
-    found = []
-    for path in sorted(paths):
-        text = read(path / "deployment.toml", ref)
-        settings = None if text is None else tomllib.loads(text)
-        found.append(Deployment(path.name, path.parent.name, settings))
-    return found
+    texts = {path: read(path / "deployment.toml", ref) for path in sorted(paths)}
+    settings = {path: None if t is None else tomllib.loads(t) for path, t in texts.items()}
+    return [Deployment(path.name, path.parent.name, s) for path, s in settings.items()]
 
 
 def auto_merge(deployment: Deployment, config: Mapping[str, Any]) -> bool:
@@ -153,11 +149,12 @@ def released_tasks(tags: Iterable[str]) -> dict[str, set[str] | str]:
             env = {**os.environ, "MISE_TRUSTED_CONFIG_PATHS": str(tree)}
             command = ["mise", "tasks", "ls", "--all", "--json"]
             listed = subprocess.run(command, cwd=tree, env=env, capture_output=True, text=True)
-        found[tag] = (
-            {task["name"] for task in json.loads(listed.stdout)}
-            if listed.returncode == 0
-            else f"couldn't list {tag}'s tasks: {first_line(listed.stderr)}"
-        )
+        try:
+            if listed.returncode:
+                raise ValueError(first_line(listed.stderr))
+            found[tag] = {task["name"] for task in json.loads(listed.stdout)}
+        except (ValueError, TypeError, KeyError) as error:
+            found[tag] = f"couldn't list {tag}'s tasks: {error}"
     return found
 
 
@@ -186,9 +183,10 @@ def release_tags(found: Iterable[Deployment]) -> set[str]:
 
 
 # A secrets file's shape: a dict is a table, which may be left out, of only those
-# keys, or any with ANY; `str` a non-empty string; another string that value;
-# and a (test, description) pair a value (None when left out) passing the test.
+# keys, or any bare key with ANY; `str` a non-empty string; another string that
+# value; and a (test, description) pair a value (None when left out) passing the test.
 ANY = "*"
+BARE_KEY = re.compile(r"[A-Za-z0-9_-]+")
 RECIPIENTS = (
     lambda r: isinstance(r, list) and len(r) == 1 and str(r[0]).startswith("age1pq1"),
     "a list of exactly one post-quantum recipient (age1pq1…)",
@@ -219,6 +217,8 @@ def shape_problems(value: Any, shape: Any, where: str = "") -> list[str]:
             item, at = shape.get(key, shape.get(ANY)), f"{where}.{key}" if where else key
             if item is None:
                 lines.append(f"`{at}` isn't allowed: only {', '.join(shape)}")
+            elif key not in shape and not BARE_KEY.fullmatch(key):
+                lines.append(f"`{at}` needs a name of only letters, digits, _ and -")
             elif key in value or not isinstance(item, dict):
                 lines += shape_problems(value.get(key), item, at)
         return lines
@@ -323,8 +323,7 @@ def problems(apps: Mapping[str, str], tasks: set[str]) -> list[str]:
 
 def check() -> None:
     lines = problems(release.find_apps(), release.task_names())
-    for line in lines:
-        print(line, file=sys.stderr)
+    sys.stderr.write("".join(f"{line}\n" for line in lines))
     sys.exit(1 if lines else 0)
 
 
@@ -380,10 +379,8 @@ def notes(app: str, root: str, pin: str | None, version: str, ref: str) -> str:
             continue
         part = f"## {heading}\n\n{body.strip()}\n"
         if parts and sum(len(p) + 1 for p in parts) + len(part) > NOTES_LIMIT:
-            url = (
-                f"https://github.com/{release.repository()}/blob/"
-                f"{release.tag(app, version)}/{root}/CHANGELOG.md"
-            )
+            blob = f"{release.tag(app, version)}/{root}/CHANGELOG.md"
+            url = f"https://github.com/{release.repository()}/blob/{blob}"
             parts.append(f"Older releases are in [{app}'s changelog]({url}).\n")
             break
         parts.append(part)
@@ -443,7 +440,7 @@ def propose(deployment: Deployment, version: str, base: str) -> dict[str, Any] |
         git = ("git", "-C", str(tree))
         release.run(*git, "add", "--", str(path))
         release.run(*git, *identity, "commit", "-q", "--no-verify", "-m", title)
-        push = ("push", "-q", "--force", "origin", f"HEAD:refs/heads/{branch}")
+        push = ("push", "-q", "--no-verify", "--force", "origin", f"HEAD:refs/heads/{branch}")
         try:
             release.run(*git, *GH_CREDENTIALS, *push)
         except subprocess.CalledProcessError as error:
@@ -537,9 +534,8 @@ def run_task(
     log: str = "",
     if_present: str = "false",
 ) -> None:
-    """Run the app's task for the environment, with DEPLOY_* variables and,
-    with `secrets`, that profile's secrets, redacted in its output by fnox;
-    exit as it does. See the //deploy:run task for the rest."""
+    """Run the app's task for the environment (see //deploy:run), with DEPLOY_* variables
+    and, with `secrets`, that profile's secrets, redacted by fnox; exit as it does."""
     deployment_dir = (ENVIRONMENTS / environment / app).resolve()
     logs = Path(log).resolve() if log else None
     where = Path(checkout or ".").resolve()
@@ -580,10 +576,11 @@ def run_task(
             fail(f"{name} has no FNOX_AGE_KEY; run `{setup}`")
         # Only this file's secrets (no global config), failing rather than running without one.
         fnox = ("fnox", "-c", str(path), "-P", secrets, "--if-missing", "error", "--no-color")
-        command = [*fnox, "--non-interactive", "--no-daemon", "exec", "--redact", "--", *command]
+        fnox += ("--non-interactive", "--no-daemon", "exec", "--redact", "--")
+        # FNOX_CONFIG_DIR is for this fnox only, not any the task runs.
+        command = [*fnox, "env", "-u", "FNOX_CONFIG_DIR", *command]
         env |= {"FNOX_AGE_KEY": key, "FNOX_CONFIG_DIR": os.devnull}
-    if logs is None:
-        sys.exit(subprocess.run(command, env=env).returncode)
+    # Always piped, as fnox redacts only output that isn't a terminal.
     lines = []
     with subprocess.Popen(
         command, env=env, stdout=PIPE, stderr=STDOUT, text=True, errors="replace"
@@ -591,7 +588,8 @@ def run_task(
         for line in process.stdout or []:
             print(line, end="", flush=True)
             lines.append(line)
-    write_log(logs, "".join(lines), process.returncode)
+    if logs is not None:
+        write_log(logs, "".join(lines), process.returncode)
     sys.exit(process.returncode)
 
 
@@ -608,6 +606,8 @@ def run_url() -> str:
 
 def comment(app: str, environment: str, pull_request: str, log: str) -> None:
     """Post or update the Deployment's preview comment on the pull request; emit it."""
+    if not pull_request.isdigit():
+        sys.exit(f"usage: comment's <pull-request> is a number, not {pull_request!r}")
     repo = release.repository()
     marker = f"<!-- deploy preview: {app}/{environment} -->"
     outcome, output = Path(log, "outcome"), Path(log, "output.log")
@@ -625,10 +625,8 @@ def comment(app: str, environment: str, pull_request: str, log: str) -> None:
     path = f"repos/{repo}/issues/{pull_request}/comments"
     pages = json.loads(release.gh("api", "--paginate", "--slurp", path))
     mine = next((c for page in pages for c in page if c["body"].startswith(marker)), None)
-    if mine is not None:
-        args = ("--method", "PATCH", f"repos/{repo}/issues/comments/{mine['id']}")
-    else:
-        args = ("--method", "POST", path)
+    url = path if mine is None else f"repos/{repo}/issues/comments/{mine['id']}"
+    args = ("--method", "POST" if mine is None else "PATCH", url)
     posted = json.loads(release.gh("api", *args, "--input", "-", input=json.dumps({"body": body})))
     release.emit("comment", {"id": posted["id"], "url": posted["html_url"]})
 
@@ -661,8 +659,8 @@ def issue(stage: str, app: str, environment: str, version: str) -> None:
     run = f"see [the run]({run_url()})"
     values = {"app": app, "environment": environment, "version": version, "run": run}
     title, text = (template.format(**values) for template in ISSUES[stage])
-    fields = ("--json", "number,title,url")
-    listed = release.gh("issue", "list", "--state", "open", "--limit", "1000", *fields)
+    search = ("--search", f'"{title}" in:title', "--json", "number,title,url")
+    listed = release.gh("issue", "list", "--state", "open", *search)
     same = next((i for i in json.loads(listed) if i["title"] == title), None)
     if same is None:
         url = release.gh("issue", "create", "--title", title, "--body-file", "-", input=text)
@@ -691,6 +689,9 @@ def main() -> None:
     if function is None or len(args) != function.__code__.co_argcount:
         sys.exit(f"usage: deploy.py {'|'.join(COMMANDS)} [args]: see the //deploy:* tasks")
     os.chdir(release.run("git", "rev-parse", "--show-toplevel").strip())
+    if command in ("open", "promote", "comment", "issue"):
+        # gh's own choice can differ, such as a fork's `upstream`.
+        os.environ["GH_REPO"] = release.repository()
     function(*args)
 
 

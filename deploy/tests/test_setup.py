@@ -494,6 +494,69 @@ def test_new_keys_replaces_keys_the_file_and_github_both_have(
     assert "secrets" not in tomllib.loads(SECRETS_FILE.read_text())["profiles"]["deploy"]
 
 
+EMPTY_VALUE = '\n[profiles.deploy.secrets]\nTOKEN = { provider = "age", value = "" }\n'
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ('recipients = ["age1pq1', 'recipients = ["age1classic'),
+        ("\n[profiles.preview", EMPTY_VALUE + "\n[profiles.preview"),
+        ("\n[profiles.preview", '\n[profiles.deploy.env]\nX = "1"\n\n[profiles.preview'),
+    ],
+)
+def test_new_keys_replaces_a_secrets_file_of_the_wrong_shape(
+    github: FakeGitHub, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, old: str, new: str
+) -> None:
+    setup_shop(monkeypatch)
+    text = SECRETS_FILE.read_text().replace(old, new, 1)
+    SECRETS_FILE.write_text(text)
+    assert deploy.secrets_file_problems(text, "shop", True) != []
+    github.age_keys |= {"shop-staging", "shop-staging-preview"}
+
+    setup_shop(monkeypatch, "--new-keys")
+
+    assert deploy.secrets_file_problems(SECRETS_FILE.read_text(), "shop", True) == []
+
+
+def test_new_keys_needs_a_secrets_file_of_profile_tables(
+    github: FakeGitHub, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write(str(SECRETS_FILE), '[profiles]\ndeploy = "x"\n')
+    monkeypatch.setattr(release, "task_names", lambda: TASKS | {"//apps/shop:setup"})
+
+    with pytest.raises(SystemExit) as exit:
+        setup(monkeypatch, "staging", "shop", "--new-keys")
+
+    assert str(exit.value.code).endswith(
+        "environments/staging/shop/fnox.toml isn't TOML with a table for each profile,"
+        " so setup can't replace it"
+    )
+    assert github.writes() == []
+    assert SECRETS_FILE.read_text() == '[profiles]\ndeploy = "x"\n'
+
+
+def test_setup_keeps_a_description_s_non_ascii_text(
+    github: FakeGitHub, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup_shop(monkeypatch)
+    description = "Clé \U0001f511 and\ttab \x7f"
+    SECRETS_FILE.write_text(
+        SECRETS_FILE.read_text()
+        + '\n[profiles.preview.secrets]\nTOKEN = { provider = "age", value = "kept",'
+        + ' description = "Clé \U0001f511 and\\ttab \\u007f" }\n'
+    )
+    github.age_keys |= {"shop-staging-preview"}
+
+    setup_shop(monkeypatch)
+
+    text = SECRETS_FILE.read_text()
+    assert "Clé \U0001f511" in text
+    secret = tomllib.loads(text)["profiles"]["preview"]["secrets"]["TOKEN"]
+    assert secret["description"] == description
+    assert deploy.secrets_file_problems(text, "shop", True) == []
+
+
 @pytest.mark.parametrize(
     "text",
     [
@@ -501,6 +564,8 @@ def test_new_keys_replaces_keys_the_file_and_github_both_have(
         "profiles = 1\n",
         '[profiles]\ndeploy = "x"\n',
         "[profiles.deploy]\nproviders = 1\n",
+        # Not a bare key, which setup would write as one.
+        '[profiles.deploy.secrets]\n"A TOKEN" = { provider = "age", value = "x" }\n',
     ],
 )
 def test_setup_fails_clearly_on_a_secrets_file_of_the_wrong_shape(
