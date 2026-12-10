@@ -442,10 +442,9 @@ Six more came out of running on GitHub:
    Node for ts-lambda's type check.
 7. **One task cache for the whole repository.** Main saved one task cache
    per ecosystem job, but a small PR ran a single job named `all`, which
-   looked for an `all` cache that never existed. Now each main job uploads
-   its task cache as an artifact and `ci-ok` merges them into one
-   `mise-tasks-<sha>-<run>` entry (entries are content addressed, so merging the
-   directories merges the caches). Every job restores that one entry.
+   looked for an `all` cache that never existed. Each main job then uploaded
+   its task cache as an artifact, and `ci-ok` merged them into one entry that
+   every job restored. Since #279 each project has a task cache of its own.
 8. **Keep the task cache inside the workspace.** `actions/cache` rejects
    paths containing `..` and only logs a warning, so the cache at
    `$GITHUB_WORKSPACE/../mise-task-cache` was never saved and every PR
@@ -484,10 +483,9 @@ Six more came out of running on GitHub:
     and Rust jobs 16–21 s. The only thing dropped is `rustup doc`.
 14. **Upload only the task cache entries a job wrote.** Each main job
     restored the whole merged task cache and uploaded the whole directory, so
-    all 17 artifacts were identical copies (63 KB each). `restore-caches`
-    now marks when it restored, `save-caches` uploads only newer entries
-    (0.6–3 KB per project), and `ci-ok` restores the previous cache before
-    adding them.
+    all 17 artifacts were identical copies (63 KB each). Uploading only the
+    newer entries cut that to 0.6–3 KB per project, until #279 dropped the
+    artifacts for a task cache per project.
 
 And one locally, from the rerun of the scenarios:
 
@@ -542,7 +540,7 @@ scenario.
 | Cache                                     | Key                                         | Saved by       |
 | ----------------------------------------- | ------------------------------------------- | -------------- |
 | mise tools                                | mise-action, per closure ecosystems (`cargo/`, `node-uv/`); `lint/` and `custom/` shared, see below | main |
-| mise task cache                           | `mise-tasks-<project>/` + SHA and run, prefix restore; pruned by the project's job | main, weekly refresh |
+| mise task cache                           | `mise-tasks-<project-key>/` + SHA and run, prefix restore; pruned by the project's job | main, weekly refresh |
 | uv cache                                  | `uv/` + `uv.lock` hash; the first job to save wins | main    |
 | pnpm store                                | `pnpm/` + `pnpm-lock.yaml` hash; the first job to save wins | main |
 | Go build and test cache, modules, golangci-lint | `go-<project>/` + `go.sum` hashes + SHA, prefix restore | main |
@@ -575,7 +573,9 @@ main restore their project's newest task cache, and `actions/cache` keeps
 modification times through the round trip. After its task, each job on main
 runs `mise cache prune` with `MISE_TASK_CACHE_MAX_AGE=14d`, which removes
 each entry unused for 14 days whole, then saves the project's cache as
-`mise-tasks-<project>/<sha>-<run>-<attempt>`. Until #279 every job uploaded
+`mise-tasks-<project-key>/<sha>-<run>-<attempt>`, where the key is the
+project's path with `:` for `/`, so no project's prefix starts a nested
+one's. Until #279 every job uploaded
 its new entries and `ci-ok` merged them into one cache for the repository. Before mise 2026.12.1, prune judged each file by its
 access time and could leave a manifest without its archive, so a script did
 this.
@@ -629,7 +629,7 @@ What each kind holds, one entry per prefix (sizes from 2026-12-10):
 | Rust (`target/`, registry) | one per Rust project | 35–160 MB | 0.3 GB |
 | Go (build, test and module caches) | one per Go project | 30 MB | 0.1 GB |
 | pnpm store, uv cache | `pnpm/`, `uv/` | 20–90 MB | 0.1 GB |
-| Task cache, audit reports | one per project (`mise-tasks-apps/py-cli/`), `mise-audit/` | under 1 MB | 0 |
+| Task cache, audit reports | one per project (`mise-tasks-apps:py-cli/`), `mise-audit/` | under 1 MB | 0 |
 
 That is about 2.2 GB. The app group's job is the largest tool cache, as it
 installs every toolchain; a new ecosystem mix adds one tool cache, and a new
@@ -672,7 +672,7 @@ to come from the server. Results are in `docs/results/scenarios-remote.*`.
   local and remote hits together; only an empty local cache proves the remote
   works.
 - **On GitHub it would replace the per-project caches.** Jobs would read and
-  write the server directly, so the `mise-tasks-<project>/` caches go away,
+  write the server directly, so the `mise-tasks-<project-key>/` caches go away,
   and a project would share entries with every other. The cost is running the server (`mbx-cache` on S3,
   with OIDC so CI holds no token).
 

@@ -88,5 +88,5 @@ Pull requests, issues and report sections behind the decision.
 | [32](0032-release-without-a-merge-queue-and-call-github-through-gh.md) | Release without a merge-queue path, and call GitHub through gh | Accepted |
 | [33](0033-choose-codeql-languages-by-file-extension.md) | Choose CodeQL languages by file extension | Accepted |
 | [34](0034-keep-one-cache-entry-per-key-prefix-on-main.md) | Keep one cache entry per key prefix on main | Accepted, amended by ADR 36 |
-| [36](0036-cache-tasks-per-project-and-preview-only-changed-deployments.md) | Cache tasks per project, and preview only when a Deployment changes | Accepted |
 | [35](0035-let-fnox-gh-git-and-mise-do-the-deploy-bots-plumbing.md) | Let fnox, gh, git and mise do the deploy bot's plumbing | Accepted |
+| [36](0036-cache-tasks-per-project-and-preview-only-changed-deployments.md) | Cache tasks per project, and preview only when a Deployment changes | Accepted |
