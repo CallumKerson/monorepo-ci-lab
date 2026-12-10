@@ -15,7 +15,6 @@ on:
   pull_request:
   push:
     branches: [main]
-  merge_group:
   schedule:
     - cron: "17 4 * * 1" # Mondays, the weekly refresh
   workflow_dispatch:
@@ -86,14 +85,12 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
-          MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
           FORCE_FULL: ${{ inputs.full || false }}
         # No base: check everything.
         run: |
           base=""
           case "$EVENT" in
             pull_request) base=$(git merge-base "origin/$BASE_REF" HEAD || true) ;;
-            merge_group) base="$MERGE_GROUP_BASE" ;;
           esac
           if [ -n "$base" ] && [ "$FORCE_FULL" != "true" ] && git cat-file -e "$base^{commit}"; then
             echo "base=$base" >> "$GITHUB_OUTPUT"
@@ -203,30 +200,10 @@ jobs:
           ecosystems: ${{ matrix.ecosystems }}
           save: ${{ env.SAVE_CACHE }}
 
-  release:
-    # Fails a merge group whose release pull request misses a change queued
-    # ahead of it; release.yaml refreshes it on `dequeued`.
-    if: github.event_name == 'merge_group'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0 # git-cliff needs the tags and the history since them
-      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
-        with:
-          version: ${{ env.MISE_VERSION }}
-          monorepo: false # `mise run //release:check` installs git-cliff and Python
-          cache_key_prefix: mise-v6-release
-      - name: Check the group's release pull requests are current
-        env:
-          BASE: ${{ github.event.merge_group.base_sha }}
-        run: mise run -q //release:check "$BASE"
-
   codeql:
     # A skipped language keeps its last analysis.
     needs: plan
-    if: needs.plan.outputs.codeql_any == 'true' && github.event_name != 'merge_group'
+    if: needs.plan.outputs.codeql_any == 'true'
     name: codeql (${{ matrix.language }})
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -278,7 +255,7 @@ jobs:
   ci-ok:
     # Always runs, so a run with no test jobs still has a result.
     if: always()
-    needs: [plan, lint, test, release, preview]
+    needs: [plan, lint, test, preview]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -296,21 +273,16 @@ jobs:
           PLAN: ${{ needs.plan.result }}
           LINT: ${{ needs.lint.result }}
           TEST: ${{ needs.test.result }}
-          RELEASE: ${{ needs.release.result }}
           PREVIEW: ${{ needs.preview.result }}
           DEPLOYMENTS: ${{ needs.preview.outputs.any }}
           PREVIEWED: ${{ needs.preview.outputs.previewed }}
           EVENT: ${{ github.event_name }}
           SELECTED: ${{ needs.plan.outputs.any }}
         run: |
-          echo "plan: $PLAN, lint: $LINT, test: $TEST, release: $RELEASE, preview: $PREVIEW"
+          echo "plan: $PLAN, lint: $LINT, test: $TEST, preview: $PREVIEW"
           echo "Projects selected: ${SELECTED:-unknown}; Deployments changed: ${DEPLOYMENTS:-unknown}"
           [ "$PLAN" = success ] || { echo "The plan job did not pass"; exit 1; }
           [ "$LINT" = success ] || { echo "The lint job did not pass"; exit 1; }
-          case "$EVENT/$RELEASE" in
-            merge_group/success | */skipped) ;;
-            *) echo "The release check ended with '$RELEASE'"; exit 1 ;;
-          esac
           case "$SELECTED/$TEST" in
             true/success | false/skipped) ;;
             *) echo "The test jobs ended with '$TEST', but the plan selected projects: '$SELECTED'"; exit 1 ;;
