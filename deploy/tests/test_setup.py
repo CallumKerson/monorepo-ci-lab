@@ -101,7 +101,7 @@ def github(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FakeG
     from the user's `gh` login, and a fake `mise` on PATH."""
     write("environments/environments.toml", ENVIRONMENTS)
     fake = FakeGitHub()
-    monkeypatch.setattr(release, "github", fake)
+    monkeypatch.setattr(deploy, "github", fake)
     monkeypatch.setenv("GITHUB_REPOSITORY", REPOSITORY)
     monkeypatch.delenv("GH_TOKEN", raising=False)
     bin = tmp_path / "bin"

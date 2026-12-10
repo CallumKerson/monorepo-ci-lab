@@ -1,4 +1,4 @@
-# 32. Choose CodeQL languages by file extension
+# 33. Choose CodeQL languages by file extension
 
 Date: 2026-12-10
 

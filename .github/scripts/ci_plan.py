@@ -5,9 +5,9 @@
 
 mise selects the work (`mise run --affected --affected-json test`); this
 script only turns it into GitHub Actions matrices and never chooses projects.
-In Actions it finds the base itself: the merge base on a pull request, the
-queue's base in a merge group, and none, a full run, otherwise or when `FULL`
-is "true". A full run asks with every file changed.
+In Actions it finds the base itself: the merge base on a pull request, and
+none, a full run, otherwise or when `FULL` is "true". A full run asks with
+every file changed.
 
 CodeQL gets one job per language whose source files changed, by extension,
 plus Actions when a workflow or action changed. A full run with
@@ -152,24 +152,17 @@ def ci_revisions(env: Mapping[str, str]) -> tuple[str, str]:
     run.
     """
     event = env.get("GITHUB_EVENT_NAME")
-    if env.get("FULL") == "true" or event not in ("pull_request", "merge_group", "push"):
+    if env.get("FULL") == "true" or event not in ("pull_request", "push"):
         return "", ""
-    if event == "pull_request":
-        ref = f"origin/{env['GITHUB_BASE_REF']}"
-        result = subprocess.run(("git", "merge-base", ref, "HEAD"), capture_output=True, text=True)
-        if result.returncode != 0:
-            sys.stderr.write(f"{result.stderr}no merge base with {ref}: a full run.\n")
-            return "", ""
-        return result.stdout.strip(), ""
-    with open(env["GITHUB_EVENT_PATH"]) as f:
-        payload = json.load(f)
     if event == "push":
-        return "", payload["before"]
-    base = payload["merge_group"]["base_sha"]
-    if not is_commit(base):
-        sys.stderr.write(f"{base!r} is not a commit here: a full run.\n")
+        with open(env["GITHUB_EVENT_PATH"]) as f:
+            return "", json.load(f)["before"]
+    ref = f"origin/{env['GITHUB_BASE_REF']}"
+    result = subprocess.run(("git", "merge-base", ref, "HEAD"), capture_output=True, text=True)
+    if result.returncode != 0:
+        sys.stderr.write(f"{result.stderr}no merge base with {ref}: a full run.\n")
         return "", ""
-    return base, ""
+    return result.stdout.strip(), ""
 
 
 def full_run_revisions(head: str) -> tuple[str, str]:

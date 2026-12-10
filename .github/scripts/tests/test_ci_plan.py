@@ -151,18 +151,6 @@ def test_a_pull_request_without_a_merge_base_is_a_full_run(tmp_path, monkeypatch
     assert "no merge base with origin/gone: a full run." in capsys.readouterr().err
 
 
-def test_a_merge_group_compares_with_the_queue_base(tmp_path, monkeypatch) -> None:
-    git_repo(tmp_path, monkeypatch, "a.py")
-    head = ci_plan.run("git", "rev-parse", "HEAD").strip()
-    event = tmp_path / "event.json"
-    env = {"GITHUB_EVENT_NAME": "merge_group", "GITHUB_EVENT_PATH": str(event)}
-    event.write_text(json.dumps({"merge_group": {"base_sha": head}}))
-    assert ci_plan.ci_revisions(env) == (head, "")
-    # A base the clone doesn't have means a full run.
-    event.write_text(json.dumps({"merge_group": {"base_sha": "0" * 40}}))
-    assert ci_plan.ci_revisions(env) == ("", "")
-
-
 def test_a_push_is_a_full_run_that_knows_the_commit_before_it(tmp_path) -> None:
     event = tmp_path / "event.json"
     event.write_text(json.dumps({"before": "abc"}))

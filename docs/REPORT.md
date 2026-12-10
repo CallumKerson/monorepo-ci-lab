@@ -130,13 +130,12 @@ machine ([ADR 28](adr/0028-scan-for-secrets-before-commit-push-and-in-ci.md)).
 `.github/workflows/ci.yaml` has four jobs:
 
 1. **plan** runs `mise run //scripts:plan`, which finds the merge base
-   (`git merge-base origin/$BASE_REF HEAD` for a PR, the merge group's base
-   SHA in a merge queue, none on main, schedule and dispatch, which means a
-   full run), logs why each project is affected, and asks mise for the
-   affected `test` tasks, each with every task it runs and the projects that
-   own them (`--affected-json`), and returns one matrix entry per project:
-   its directory, its task, the ecosystems of those projects and its
-   `--task-cache` mode (`task-cache`). A full run asks
+   (`git merge-base origin/$BASE_REF HEAD` for a PR, none on main, schedule
+   and dispatch, which means a full run), logs why each project is affected,
+   and asks mise for the affected `test` tasks, each with every task it runs
+   and the projects that own them (`--affected-json`), and returns one matrix
+   entry per project: its directory, its task, the ecosystems of those
+   projects and its `--task-cache` mode (`task-cache`). A full run asks
    the same question between two throwaway commits, one empty and one with
    the whole tree, so every file counts as changed. The script keeps no
    project or tool list.
@@ -877,7 +876,7 @@ matrix entry per language whose code the change touches
 ([ADR 27](adr/0027-run-codeql-only-for-toolchains-whose-code-changed.md)):
 
 - **Languages come from the changed files' extensions**
-  ([ADR 32](adr/0032-choose-codeql-languages-by-file-extension.md)): `.py`
+  ([ADR 33](adr/0033-choose-codeql-languages-by-file-extension.md)): `.py`
   and `.pyi`, `.rs`, `.go`, and `.js`, `.jsx`, `.mjs`, `.cjs`, `.ts`,
   `.tsx`, `.mts` and `.cts` (`javascript-typescript`), in a project or not. A changed workflow or
   action adds `actions`. Manifests, root config, toolsets, lockfiles and
@@ -893,7 +892,7 @@ matrix entry per language whose code the change touches
 - **Cost.** The full run in #159 took 38–60 s per language and 116 s for
   Rust. A docs-only change now runs no CodeQL job; under default setup it ran
   five.
-- **Not in ci-ok**, like the audits, and not in the merge queue.
+- **Not in ci-ok**, like the audits.
 
 ## Deployments
 
