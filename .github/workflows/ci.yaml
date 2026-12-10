@@ -138,6 +138,7 @@ jobs:
         uses: ./.github/actions/restore-caches
         with:
           project: ${{ matrix.project }}
+          project-key: ${{ matrix.project-key }}
           ecosystems: ${{ matrix.ecosystems }}
           save: ${{ env.SAVE_CACHE }}
       - name: ${{ matrix.task }}
@@ -156,6 +157,7 @@ jobs:
         uses: ./.github/actions/save-caches
         with:
           project: ${{ matrix.project }}
+          project-key: ${{ matrix.project-key }}
           ecosystems: ${{ matrix.ecosystems }}
           save: ${{ env.SAVE_CACHE }}
 
@@ -199,8 +201,8 @@ jobs:
   preview:
     needs: plan
     if: needs.plan.outputs.preview == 'true'
-    # Every permission a job in deployment.yaml declares; each job takes
-    # only its own.
+    # Every permission a job in deployment.yaml declares, as GitHub checks
+    # skipped jobs too; each job takes only its own.
     permissions:
       contents: read
       id-token: write

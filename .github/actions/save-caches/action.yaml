@@ -7,6 +7,9 @@ inputs:
   project:
     description: The project's directory, such as apps/py-cli
     required: true
+  project-key:
+    description: The project as one cache key segment, such as apps:py-cli (from ci_plan.py)
+    required: true
   ecosystems:
     description: Ecosystems in the task's closure, joined by "-" (from ci_plan.py)
     required: true
@@ -31,7 +34,7 @@ runs:
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ env.MISE_TASK_CACHE_DIR }}
-        key: mise-tasks-${{ inputs.project }}/${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+        key: mise-tasks-${{ inputs.project-key }}/${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
     # Several projects share each package store's key; the first save wins
     # and the rest find the key taken, which is harmless.
     - name: uv cache

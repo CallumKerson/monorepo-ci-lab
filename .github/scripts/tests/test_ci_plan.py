@@ -26,6 +26,12 @@ GO_CLI_TEST = task(
 )
 
 
+def test_a_projects_cache_key_never_prefixes_a_nested_projects() -> None:
+    shop, web = ci_plan.cache_segment("apps/shop"), ci_plan.cache_segment("apps/shop/web")
+    assert (shop, web) == ("apps:shop", "apps:shop:web")
+    assert not f"mise-tasks-{web}/".startswith(f"mise-tasks-{shop}/")
+
+
 def test_ecosystems_come_from_every_project_the_job_runs_tasks_in() -> None:
     assert ci_plan.ecosystems_of(SHOP_TEST) == "cargo-custom-node"
 
@@ -35,11 +41,13 @@ def test_one_job_per_project_with_its_ecosystems() -> None:
         "include": [
             {
                 "project": "apps/go-cli",
+                "project-key": "apps:go-cli",
                 "task": "//apps/go-cli:test",
                 "ecosystems": "go",
             },
             {
                 "project": "apps/shop",
+                "project-key": "apps:shop",
                 "task": "//apps/shop:test",
                 "ecosystems": "cargo-custom-node",
             },
