@@ -68,6 +68,19 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, list[str]
     return release.package_roots(GRAPH, PACKAGES)
 
 
+@pytest.mark.parametrize(
+    "url", ["git@github.com:owner/lab.git", "https://github.com/owner/lab.git"]
+)
+def test_the_repository_is_origin_s_without_github_repository(
+    repo: dict[str, list[str]], url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("GITHUB_REPOSITORY")
+    git("remote", "add", "upstream", "https://github.com/someone/else.git")
+    git("remote", "add", "origin", url)
+
+    assert release.repository() == "owner/lab"
+
+
 def prepare_on_branch(repo: dict[str, list[str]], name: str) -> str:
     """Prepare `name`'s release on its own branch from main, as the workflow does."""
     return prepare_package_on_branch(name, repo[name], PACKAGES[name])

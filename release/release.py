@@ -4,11 +4,10 @@ The commands and their arguments are the `//release:*` tasks in mise.
 Every top-level directory in apps/ is an app (docs/adr/0023). Its release
 covers commits under its root and under every project it depends on in
 mise's project graph, so a library change releases the apps that use it.
-Tags are `<name>-v<version>`.
-
-`prepare` records the version in the package's manifest (and lockfile), or
-`.release-version` where there is none. `publish` releases the commit the
-release pull request merged as, so the version is the one it showed.
+Tags are `<name>-v<version>`. `prepare` records the version in the
+package's manifest (and lockfile), or `.release-version` where there is
+none. `publish` releases the commit the release pull request merged as, so
+the version is the one it showed.
 
 GitHub calls go through `gh`, so need GH_TOKEN, and GH_REPO outside a clone
 of the repository. `publish` and `plan` also write their JSON to
@@ -44,7 +43,11 @@ def run(*args: str, env: Mapping[str, str] | None = None, input: str | None = No
 
 def gh(*args: str, input: str = "") -> str:
     # Without colour, even under CI's CLICOLOR_FORCE: escape codes broke parsing (#85).
-    return run("gh", *args, env={"NO_COLOR": "1", "CLICOLOR_FORCE": "0"}, input=input)
+    try:
+        return run("gh", *args, env={"NO_COLOR": "1", "CLICOLOR_FORCE": "0"}, input=input)
+    except subprocess.CalledProcessError as error:
+        error.add_note(error.stderr.strip())
+        raise
 
 
 def emit(key: str, value: Any) -> None:
@@ -57,10 +60,10 @@ def emit(key: str, value: Any) -> None:
 
 
 def repository() -> str:
-    """`owner/name` on GitHub: GITHUB_REPOSITORY, or the one gh finds."""
-    if repo := os.environ.get("GITHUB_REPOSITORY"):
-        return repo
-    return gh("api", "repos/{owner}/{repo}", "--jq", ".full_name").strip()
+    """`owner/name` on GitHub: GITHUB_REPOSITORY, or the `origin` remote's."""
+    return os.environ.get("GITHUB_REPOSITORY") or re.sub(
+        r"^.*github\.com[:/]|\.git$", "", run("git", "remote", "get-url", "origin").strip()
+    )
 
 
 def find_apps() -> dict[str, str]:
@@ -236,9 +239,8 @@ def releases(packages: Mapping[str, str]) -> list[dict[str, str]]:
 
 def tag_commit(name: str) -> str | None:
     """The commit the tag `name` points at, if the tag exists."""
-    ref = f"refs/tags/{name}^{{commit}}"
     try:
-        return run("git", "rev-parse", "--verify", "--quiet", ref).strip()
+        return run("git", "rev-parse", "-q", "--verify", f"refs/tags/{name}^{{commit}}").strip()
     except subprocess.CalledProcessError:
         return None
 
@@ -302,13 +304,11 @@ def published(
     or `binary` tasks, which leave files in dist/), sign and deploy."""
 
     def having(*names: str, **task: str) -> list[dict[str, str]]:
-        roots = ((r, packages[r["package"]]) for r in created)
-        found = (
-            r | {"root": root} | task
-            for r, root in roots
-            if any(f"//{root}:{n}" in tasks for n in names)
-        )
-        return list(found)
+        return [
+            r | {"root": packages[r["package"]]} | task
+            for r in created
+            if any(f"//{packages[r['package']]}:{n}" in tasks for n in names)
+        ]
 
     binary = having("binary", task="binary")
     assets = having("build", task="build") + binary
@@ -337,9 +337,12 @@ COMMANDS = {"plan": plan_command, "prepare": prepare_command, "publish": publish
 
 
 def main() -> None:
+    command, *args = sys.argv[1:] or [""]
+    function = COMMANDS.get(command)
+    if function is None or len(args) != function.__code__.co_argcount - 1:
+        sys.exit(f"usage: release.py {'|'.join(COMMANDS)} [args]: see the //release:* tasks")
     os.chdir(run("git", "rev-parse", "--show-toplevel").strip())
-    command, *args = sys.argv[1:]
-    COMMANDS[command](find_apps(), *args)
+    function(find_apps(), *args)
 
 
 if __name__ == "__main__":

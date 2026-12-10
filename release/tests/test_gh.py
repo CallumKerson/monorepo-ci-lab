@@ -31,6 +31,15 @@ def test_the_longest_matching_answer_wins(gh: fake_gh.FakeGh) -> None:
     assert error.value.stderr == "release not found"
 
 
+def test_a_failure_says_why(gh: fake_gh.FakeGh) -> None:
+    gh.answer("api", exit=1, stderr="gh: Bad credentials (HTTP 401)\n")
+
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        release.gh("api", "user")
+    assert error.value.__notes__ == ["gh: Bad credentials (HTTP 401)"]
+    assert error.value.stderr == "gh: Bad credentials (HTTP 401)\n"
+
+
 def test_a_call_with_no_answer_fails(gh: fake_gh.FakeGh) -> None:
     with pytest.raises(subprocess.CalledProcessError, match="exit status 1") as error:
         release.gh("pr", "list")
