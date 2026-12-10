@@ -195,7 +195,7 @@ def setup(environment: str, app: str, new_keys: str = "false") -> None:
     path = (deploy.ENVIRONMENTS / environment / app / deploy.SECRETS_FILE).resolve()
     # Before any change, so a missing vault or a secrets file of the wrong
     # shape changes nothing.
-    secrets = deploy.read_secrets_file(path) if has_setup else {}
+    current = deploy.read_secrets_file(path) if has_setup else {}
     needed = [
         profile
         for profile in deploy.PROFILES
@@ -203,7 +203,7 @@ def setup(environment: str, app: str, new_keys: str = "false") -> None:
         and (profile == "deploy" or previews)
         and (
             new_keys == "true"
-            or recipient(secrets, profile) is None
+            or recipient(current, profile) is None
             or not has_age_key(repo, names[profile])
         )
     ]
@@ -219,16 +219,16 @@ def setup(environment: str, app: str, new_keys: str = "false") -> None:
         return
     for profile in deploy.PROFILES:
         if profile not in needed:
-            if recipient(secrets, profile) is not None:
+            if recipient(current, profile) is not None:
                 print(f"{names[profile]}: kept its {AGE_KEY}")
             continue
         identity, public = new_identity()
         save_age_key(repo, names[profile], identity, public)
-        secrets.setdefault("profiles", {})[profile] = {
+        current.setdefault("profiles", {})[profile] = {
             "providers": {"age": {"type": "age", "recipients": [public]}}
         }
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(render_fnox_config(secrets["profiles"]))
+        path.write_text(render_fnox_config(current["profiles"]))
         print(f"{names[profile]}: new {AGE_KEY}, with its public key in {path.name}")
     os.environ["DEPLOY_FNOX_CONFIG"] = str(path)
     deploy.run_task(app, environment, "setup")
