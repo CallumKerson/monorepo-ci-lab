@@ -241,16 +241,12 @@ def released_tasks(releases: Mapping[str, str]) -> dict[str, set[str] | str]:
     }
 
 
-def candidate_tags(deployment: Deployment) -> list[str]:
-    """The tags the pinned version's release may have."""
-    if deployment.version is None:
-        return []
-    return [release.tag(deployment.app, deployment.version)]
-
-
 def release_tag(deployment: Deployment, tags: set[str]) -> str | None:
     """The tag in `tags` of the pinned version's release; None when there's none."""
-    return next((tag for tag in candidate_tags(deployment) if tag in tags), None)
+    if deployment.version is None:
+        return None
+    tag = release.tag(deployment.app, deployment.version)
+    return tag if tag in tags else None
 
 
 def app_root(deployment: Deployment, apps: Mapping[str, str]) -> str:
@@ -279,10 +275,11 @@ def describe(
 def release_tags(found: Iterable[Deployment]) -> set[str]:
     """The local tags, plus the origin's for any pin they miss."""
     tags = set(release.run("git", "tag", "--list").split())
-    missing = [d for d in found if d.version is not None and release_tag(d, tags) is None]
+    pinned = [release.tag(d.app, d.version) for d in found if d.version is not None]
+    missing = [tag for tag in pinned if tag not in tags]
     if not missing or "origin" not in release.run("git", "remote").split():
         return tags
-    names = [f"refs/tags/{tag}" for d in missing for tag in candidate_tags(d)]
+    names = [f"refs/tags/{tag}" for tag in missing]
     refs = release.run("git", "ls-remote", "--tags", "--refs", "origin", *names).split()
     return tags | {ref.removeprefix("refs/tags/") for ref in refs[1::2]}
 
