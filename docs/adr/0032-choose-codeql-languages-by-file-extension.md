@@ -23,16 +23,23 @@ entry to tell the job which.
 
 ## Decision
 
-- The planner maps the changed files' extensions to languages: `.py` to
-  `python`, `.rs` to `rust`, `.go` to `go`, and `.ts`, `.tsx`, `.js` and
-  `.mjs` to `javascript-typescript`. A changed workflow or action still
-  adds `actions`. Where the file is, in a project or not, doesn't matter.
+- The planner maps the changed files' extensions to languages: `.py` and
+  `.pyi` to `python`, `.rs` to `rust`, `.go` to `go`, and `.js`, `.jsx`,
+  `.mjs`, `.cjs`, `.ts`, `.tsx`, `.mts` and `.cts` to
+  `javascript-typescript`. Any extension not listed starts no scan. A
+  changed workflow or action still adds `actions`. Where the file is, in
+  a project or not, doesn't matter.
 - The changed files are the same as under ADR 27: from the merge base on
   a pull request, from the push's `before` on `main`, and every file on
-  a full run without one, which so scans every language.
+  a full run without one, so a full run scans every language.
 - Go's job loads its toolset as mise's global config
-  (`MISE_GLOBAL_CONFIG_FILE`), so mise-action installs it and autobuild
-  finds Go through mise. The script and the `toolchain` field are gone.
+  (`MISE_GLOBAL_CONFIG_FILE`), mise-action installs only its Go, and
+  autobuild finds Go through mise. The script and the `toolchain` field
+  are gone.
+
+Keeping the tool-based scheme and ignoring manifest files was considered,
+but it would still miss source files outside every project and keep a
+`mise config ls` per project and the tool-to-language table.
 
 ## Consequences
 
@@ -44,8 +51,8 @@ entry to tell the job which.
   now scans its language.
 - The planner no longer reads any project's config, so it runs no `mise`
   command per project.
-- A language whose code lives in files with other extensions, such as
-  `.cjs` or `.pyi`, isn't scanned for a change to only those files.
+- A change to only files with an extension not listed scans nothing; a
+  new source extension needs adding to the planner's table.
 
 ## Links
 
