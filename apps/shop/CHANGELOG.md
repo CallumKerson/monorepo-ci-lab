@@ -1,5 +1,12 @@
 # Changelog
 
+## shop [v0.4.2](https://github.com/CallumKerson/monorepo-ci-lab/releases/tag/shop-v0.4.2) (2026-12-11)
+
+### Bug Fixes
+
+- **pulumi:** Download the release's assets before a drift check (#296) (cb51ab5)
+
+
 ## shop [v0.4.1](https://github.com/CallumKerson/monorepo-ci-lab/releases/tag/shop-v0.4.1) (2026-12-09)
 
 ### Bug Fixes
