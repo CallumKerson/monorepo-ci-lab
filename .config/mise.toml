@@ -122,6 +122,11 @@ exec hk run ci --junit-xml reports/hk.junit.xml --all
 description = "Fix formatting in every file, Go and Rust included"
 run = "hk fix --all"
 
+[tasks."test:affected"]
+description = "Test the projects changed since main, and their dependents"
+# Without a base, --affected compares with HEAD~1 outside CI.
+run = "mise run --affected --affected-base origin/main test"
+
 # --- Task inputs --------------------------------------------------------------
 [task_config]
 cascade = true

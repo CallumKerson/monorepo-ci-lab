@@ -40,8 +40,8 @@ those.
 
 1. `mise run fmt`
 2. `mise run lint --base origin/main`
-3. `mise run --affected test`: type checks, lint and tests for the
-   changed projects and everything that depends on them.
+3. `mise run test:affected`: type checks, lint and tests for the projects
+   changed since `main` and everything that depends on them.
 
 When a change touches selection, caching or the planner, also run the
 scenarios it affects:
