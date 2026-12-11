@@ -45,7 +45,8 @@ def test_publishes_a_version_of_the_named_worker_from_the_bundle(recorder: Recor
     # The provider hashes the file itself, and rejects a hash given to it.
     assert "contentSha256" not in modules["index_bg.wasm"]
     assert "assets" not in version.inputs
-    assert "bindings" not in version.inputs or version.inputs["bindings"] == []
+    # None, not []: Cloudflare returns none, so [] in state reads as drift.
+    assert "bindings" not in version.inputs
 
 
 def test_deploys_the_version_to_all_traffic(recorder: Recorder, api_bundle):
