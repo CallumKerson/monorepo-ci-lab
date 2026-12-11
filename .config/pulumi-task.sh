@@ -4,7 +4,8 @@
 #
 # Usage: pulumi-task.sh setup|preview|deploy|drift
 #
-# preview and deploy unpack the pinned release's assets into $DEPLOY_ASSETS.
+# preview, deploy and drift unpack the pinned release's assets into
+# $DEPLOY_ASSETS: refreshing a Worker re-hashes its bundle from there.
 # deploy writes the stack's `url` output, if any, to $GITHUB_OUTPUT.
 #
 # Apps add credentials through $PULUMI_EXEC (a command prefix, such as
@@ -114,6 +115,7 @@ case $action in
   drift)
     require_config
     login
+    download
     # Reads live state, unlike `preview --expect-no-changes`.
     run_pulumi refresh --preview-only --expect-no-changes
     ;;
