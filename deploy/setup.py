@@ -39,11 +39,6 @@ def api(path: str, body: Mapping[str, Any] | None = None, method: str | None = N
     return json.loads(text) if text.strip() else None
 
 
-def github_environments(app: str, environment: str) -> dict[str, str]:
-    """Each profile's GitHub environment: deploy's, then preview's (and drift's)."""
-    return {"deploy": f"{app}-{environment}", "preview": f"{app}-{environment}-preview"}
-
-
 def apply_github_environment(repo: str, name: str, branches: list[str] | None) -> None:
     """Create or update GitHub environment `name` so that only `branches` may
     deploy from it, or any branch when None. Changes only what differs."""
@@ -212,7 +207,7 @@ def setup(environment: str, app: str, new_keys: str = "false") -> None:
     repo = release.repository()
     previews = found.previews
     has_setup = found.has("setup")
-    names = github_environments(app, environment)
+    names = {p: deploy.github_environment(app, environment, p) for p in deploy.PROFILES}
     path = (deploy.ENVIRONMENTS / environment / app / deploy.SECRETS_FILE).resolve()
     # Before any change, so a missing vault or a broken secrets file changes nothing.
     secrets = read_secrets_file(path, new_keys == "true") if has_setup else {}

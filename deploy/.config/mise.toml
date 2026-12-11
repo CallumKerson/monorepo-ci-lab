@@ -33,17 +33,25 @@ arg "<version>" help="The version deployed and checked there"
 run = 'uv run --no-project deploy.py promote "${usage_app?}" "${usage_environment?}" "${usage_version?}"'
 
 [tasks.changed]
-description = "List the Deployments whose pin changed between two commits, as JSON"
+description = "List a stage of the Deployments whose pin changed between two commits, as JSON"
 usage = '''
+arg "<stage>" {
+  choices "preview" "deploy" "drift"
+}
 arg "<before>"
 arg "<after>"
 '''
-run = 'uv run --no-project deploy.py changed "${usage_before?}" "${usage_after?}"'
+run = 'uv run --no-project deploy.py changed "${usage_stage?}" "${usage_before?}" "${usage_after?}"'
 
 [tasks.list]
-description = "List every Deployment, or those whose app has a task, as JSON"
-usage = 'flag "--task <task>" help="Only Deployments whose app has this task"'
-run = 'uv run --no-project deploy.py list "${usage_task:-}"'
+description = "List a stage of every Deployment, or those whose app has a task, as JSON"
+usage = '''
+arg "<stage>" {
+  choices "preview" "deploy" "drift"
+}
+flag "--task <task>" help="Only Deployments whose app has this task"
+'''
+run = 'uv run --no-project deploy.py list "${usage_stage?}" "${usage_task:-}"'
 
 [tasks.checkout]
 description = "Fetch a release's tag and add a worktree of it, for run --checkout"
