@@ -353,6 +353,8 @@ def stage_plan(app: release.App, environment: str, name: str) -> dict[str, Any]:
         "comment": name == "preview",
         "promote": deploys,
         "report": name != "preview",
+        # Closes the failure issues a pass fixes (see RESOLVES).
+        "resolve": name in RESOLVES,
     }
 
 
@@ -710,6 +712,35 @@ def issue(stage: str, app: str, environment: str, version: str) -> None:
     release.emit("issue", {"number": same["number"], "url": same["url"]})
 
 
+# Each stage that passing closes issues for, and the failed stages it fixes:
+# a deploy that passes has deployed, smoke-checked and promoted.
+RESOLVES = {"deploy": ("deploy", "smoke", "promote"), "drift": ("drift",)}
+
+
+def failure_title(stage: str, app: str, environment: str) -> re.Pattern[str]:
+    """The titles of the Deployment's `stage` failure issues, for any version."""
+    template = ISSUES[stage][0]
+    parts = (part.format(app=app, environment=environment) for part in template.split("{version}"))
+    return re.compile(r"\S+".join(re.escape(part) for part in parts))
+
+
+def resolve(stage: str, app: str, environment: str) -> None:
+    """Close the Deployment's open failure issues that `stage` passing fixes,
+    each with a comment linking this run; emit their numbers."""
+    titles = [failure_title(failed, app, environment) for failed in RESOLVES[stage]]
+    fields = ("--state", "open", "--limit", "1000", "--json", "number,title,url")
+    found = [
+        i
+        for i in json.loads(release.gh("issue", "list", *fields))
+        if any(title.fullmatch(i["title"]) for title in titles)
+    ]
+    what = {"deploy": "deploy to", "drift": "drift check in"}[stage]
+    text = f"{app}'s {what} {environment} passed: see [the run]({run_url()})."
+    for i in found:
+        release.gh("issue", "close", str(i["number"]), "--comment", text)
+    release.emit("resolved", [i["number"] for i in found])
+
+
 COMMANDS = {
     "check": check,
     "changed": changed,
@@ -720,6 +751,7 @@ COMMANDS = {
     "run": run_task,
     "comment": comment,
     "issue": issue,
+    "resolve": resolve,
 }
 
 
@@ -729,7 +761,7 @@ def main() -> None:
     if function is None or len(args) != function.__code__.co_argcount:
         sys.exit(f"usage: deploy.py {'|'.join(COMMANDS)} [args]: see the //deploy:* tasks")
     os.chdir(release.run("git", "rev-parse", "--show-toplevel").strip())
-    if command in ("open", "promote", "comment", "issue"):
+    if command in ("open", "promote", "comment", "issue", "resolve"):
         # gh's own choice can differ, such as a fork's `upstream`.
         os.environ["GH_REPO"] = release.repository()
     function(*args)

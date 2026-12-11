@@ -542,16 +542,16 @@ def test_a_deployment_describes_how_it_deploys(repo: Path) -> None:
 PULUMI = ("preview", "deploy")
 STAGE_TABLE = [
     # tasks, stage, GitHub environment, task, secrets, if_present, then the
-    # jobs and steps: is_deployment, pages, smoke, comment, promote, report.
-    (PULUMI, "preview", "shop-staging-preview", "preview", "preview", False, (0, 0, 0, 1, 0, 0)),
-    (PULUMI, "deploy", "shop-staging", "deploy", "deploy", False, (1, 0, 1, 0, 1, 1)),
-    (PULUMI, "drift", "shop-staging-preview", "drift", "preview", True, (0, 0, 0, 0, 0, 1)),
-    (("pages",), "preview", "", "pages", "preview", False, (0, 0, 0, 1, 0, 0)),
-    (("pages",), "deploy", "shop-staging", "pages", "deploy", False, (0, 1, 0, 0, 1, 1)),
-    (("pages",), "drift", "", "drift", "preview", True, (0, 0, 0, 0, 0, 1)),
+    # jobs and steps: is_deployment, pages, smoke, comment, promote, report, resolve.
+    (PULUMI, "preview", "shop-staging-preview", "preview", "preview", False, (0, 0, 0, 1, 0, 0, 0)),
+    (PULUMI, "deploy", "shop-staging", "deploy", "deploy", False, (1, 0, 1, 0, 1, 1, 1)),
+    (PULUMI, "drift", "shop-staging-preview", "drift", "preview", True, (0, 0, 0, 0, 0, 1, 1)),
+    (("pages",), "preview", "", "pages", "preview", False, (0, 0, 0, 1, 0, 0, 0)),
+    (("pages",), "deploy", "shop-staging", "pages", "deploy", False, (0, 1, 0, 0, 1, 1, 1)),
+    (("pages",), "drift", "", "drift", "preview", True, (0, 0, 0, 0, 0, 1, 1)),
     # A preview task gives a Pages app a preview environment, as setup makes one.
     (("pages", "preview"), "preview", "shop-staging-preview", "pages", "preview", False,
-     (0, 0, 0, 1, 0, 0)),
+     (0, 0, 0, 1, 0, 0, 0)),
 ]  # fmt: skip
 
 
@@ -568,7 +568,7 @@ def test_a_stage_makes_every_choice_deployment_yaml_needs(
     jobs: tuple[int, ...],
 ) -> None:
     app = release.App("shop", "apps/shop", frozenset(f"//apps/shop:{t}" for t in tasks))
-    names = ("is_deployment", "pages", "smoke", "comment", "promote", "report")
+    names = ("is_deployment", "pages", "smoke", "comment", "promote", "report", "resolve")
 
     assert deploy.stage_plan(app, "staging", stage) == {
         "stage": stage,
@@ -1422,6 +1422,7 @@ def issues(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> fake_
     gh.answer("api", "--method", stdout=json.dumps(posted))
     gh.answer("issue", "list", stdout="[]")
     gh.answer("issue", "create", stdout="https://github.com/owner/lab/issues/9\n")
+    gh.answer("issue", "close")
     gh.answer("issue", "comment", stdout="https://github.com/owner/lab/issues/4#issuecomment-1\n")
     return gh
 
@@ -1579,6 +1580,61 @@ def test_issue_comments_on_the_open_one(
     assert args[:3] == ["issue", "comment", "4"]
     assert "differs from its stack" in stdin
     assert outputs(output)["issue"] == {"number": 4, "url": "u4"}
+
+
+OPEN_ISSUES = [
+    {"number": 1, "title": "Deploy failed: shop v1.1.0 to staging", "url": "u1"},
+    {"number": 2, "title": "Smoke check failed: shop v1.2.0 in staging", "url": "u2"},
+    {"number": 3, "title": "Promote failed: shop v1.2.0 from staging", "url": "u3"},
+    {"number": 4, "title": "Drift check failed: shop in staging", "url": "u4"},
+    # Another environment, app or stage, or a title that only starts the same.
+    {"number": 5, "title": "Deploy failed: shop v1.1.0 to production", "url": "u5"},
+    {"number": 6, "title": "Deploy failed: shopfront v1.1.0 to staging", "url": "u6"},
+    {"number": 7, "title": "Drift check failed: shop in production", "url": "u7"},
+    {"number": 8, "title": "Deploy failed: shop v1.1.0 to staging, again", "url": "u8"},
+]
+
+
+def closed(gh: fake_gh.FakeGh) -> list[str]:
+    """The issues closed, in order."""
+    return [args[2] for args, _ in writes(gh) if args[:2] == ["issue", "close"]]
+
+
+def test_a_passing_deploy_closes_its_failure_issues_for_any_version(
+    issues: fake_gh.FakeGh, output: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    issues.answer("issue", "list", stdout=json.dumps(OPEN_ISSUES))
+
+    cli(monkeypatch, "resolve", "deploy", "shop", "staging")
+
+    assert closed(issues) == ["1", "2", "3"]
+    [(args, _), *_] = writes(issues)
+    comment = args[args.index("--comment") + 1]
+    assert comment == (
+        "shop's deploy to staging passed:"
+        " see [the run](https://github.com/owner/lab/actions/runs/42)."
+    )
+    assert outputs(output)["resolved"] == [1, 2, 3]
+
+
+def test_a_passing_drift_check_closes_only_its_drift_issue(
+    issues: fake_gh.FakeGh, output: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    issues.answer("issue", "list", stdout=json.dumps(OPEN_ISSUES))
+
+    cli(monkeypatch, "resolve", "drift", "shop", "staging")
+
+    assert closed(issues) == ["4"]
+    assert outputs(output)["resolved"] == [4]
+
+
+def test_resolve_does_nothing_with_no_open_issue(
+    issues: fake_gh.FakeGh, output: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cli(monkeypatch, "resolve", "drift", "shop", "staging")
+
+    assert writes(issues) == []
+    assert outputs(output)["resolved"] == []
 
 
 CHANGELOG = """\

@@ -193,7 +193,8 @@ Promotion.
 
 **Drift check**:
 The daily run of an app's `drift` task, which fails, and opens an issue,
-when a Deployment's live state differs from what was deployed.
+when a Deployment's live state differs from what was deployed. The next
+drift check that passes closes the issue.
 
 ## Security
 

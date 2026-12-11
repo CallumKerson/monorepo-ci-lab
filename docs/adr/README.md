@@ -78,7 +78,7 @@ Pull requests, issues and report sections behind the decision.
 | [22](0022-sign-cli-releases-with-packslip.md) | Sign CLI releases with packslip, so mise can install them | Accepted |
 | [23](0023-every-top-level-directory-in-apps-is-an-app.md) | Every top-level directory in `apps/` is an app | Accepted |
 | [24](0024-shared-tooling-works-by-convention.md) | Shared tooling works by convention, never by knowing a project | Accepted, amended by ADR 25 |
-| [25](0025-deploy-released-apps-through-deploy-pull-requests.md) | Deploy released apps through Deploy pull requests | Accepted, amended by ADRs 35 and 36 |
+| [25](0025-deploy-released-apps-through-deploy-pull-requests.md) | Deploy released apps through Deploy pull requests | Accepted, amended by ADRs 35, 36 and 38 |
 | [26](0026-run-the-scenarios-locally-not-in-ci.md) | Run the scenarios locally, not in CI | Accepted |
 | [27](0027-run-codeql-only-for-toolchains-whose-code-changed.md) | Run CodeQL only for toolchains whose code changed | Accepted, amended by ADR 33 |
 | [28](0028-scan-for-secrets-before-commit-push-and-in-ci.md) | Scan for secrets before a commit, before a push and in CI | Accepted |
@@ -91,3 +91,4 @@ Pull requests, issues and report sections behind the decision.
 | [35](0035-let-fnox-gh-git-and-mise-do-the-deploy-bots-plumbing.md) | Let fnox, gh, git and mise do the deploy bot's plumbing | Accepted |
 | [36](0036-cache-tasks-per-project-and-preview-only-changed-deployments.md) | Cache tasks per project, and preview only when a Deployment changes | Accepted, amended by ADR 37 |
 | [37](0037-the-deploy-bot-plans-each-deployment-stage.md) | The deploy bot plans each Deployment stage | Accepted |
+| [38](0038-a-passing-stage-closes-the-failure-issues-it-fixes.md) | A passing stage closes the failure issues it fixes | Accepted |
