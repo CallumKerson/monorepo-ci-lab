@@ -1,5 +1,12 @@
 # Changelog
 
+## shop [v0.4.3](https://github.com/CallumKerson/monorepo-ci-lab/releases/tag/shop-v0.4.3) (2026-12-11)
+
+### Bug Fixes
+
+- **cloudflare-worker:** Send no bindings for a Worker with none (#303) (8cc6124)
+
+
 ## shop [v0.4.2](https://github.com/CallumKerson/monorepo-ci-lab/releases/tag/shop-v0.4.2) (2026-12-11)
 
 ### Bug Fixes
