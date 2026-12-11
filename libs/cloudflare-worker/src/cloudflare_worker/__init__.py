@@ -61,7 +61,9 @@ class WorkerDeployment(pulumi.ComponentResource):
             main_module=MAIN_MODULE,
             compatibility_date=compatibility_date,
             modules=modules(bundle),
-            bindings=all_bindings,
+            # None, not []: Cloudflare returns no bindings for a Worker with
+            # none, so [] in the state would read as drift on every refresh.
+            bindings=all_bindings or None,
             assets=(
                 cloudflare.WorkerVersionAssetsArgs(directory=str(assets))
                 if assets.is_dir()
