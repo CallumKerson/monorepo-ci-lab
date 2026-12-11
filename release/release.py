@@ -19,7 +19,8 @@ import os
 import re
 import subprocess
 import sys
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -71,6 +72,44 @@ def find_apps() -> dict[str, str]:
     files = run("git", "ls-files", "--", APPS).splitlines()
     names = sorted({f.split("/")[1] for f in files if f.count("/") > 1})
     return {name: f"{APPS}/{name}" for name in names}
+
+
+@dataclass(frozen=True)
+class App:
+    """An app, and what its tasks say it can do (docs/adr/0024, 0025)."""
+
+    name: str
+    root: str
+    # mise's task names, such as //apps/shop:deploy; other projects' are ignored.
+    tasks: frozenset[str]
+
+    def has(self, task: str) -> bool:
+        return f"//{self.root}:{task}" in self.tasks
+
+    @property
+    def kind(self) -> str | None:
+        """How it deploys: "pages", "pulumi", or None when it isn't deployable."""
+        if self.has("pages"):
+            return "pages"
+        return "pulumi" if self.has("preview") and self.has("deploy") else None
+
+    @property
+    def deployable(self) -> bool:
+        return self.kind is not None
+
+    @property
+    def previews(self) -> bool:
+        return self.has("preview")
+
+    def with_tasks(self, tasks: Iterable[str]) -> App:
+        """The app with these tasks instead, such as its release's."""
+        return replace(self, tasks=frozenset(tasks))
+
+
+def apps() -> dict[str, App]:
+    """App name to App, with the tasks mise lists."""
+    tasks = frozenset(task_names())
+    return {name: App(name, root, tasks) for name, root in find_apps().items()}
 
 
 def version_path(root: str) -> Path:
@@ -298,21 +337,21 @@ def task_names() -> set[str]:
 
 
 def published(
-    packages: Mapping[str, str], created: list[dict[str, str]], tasks: set[str]
+    created: list[dict[str, str]], found: Mapping[str, App]
 ) -> dict[str, list[dict[str, str]]]:
     """`publish`'s output: the created releases to build and attach (`build`
     or `binary` tasks, which leave files in dist/), sign and deploy."""
 
-    def having(*names: str, **task: str) -> list[dict[str, str]]:
+    def having(can: Callable[[App], bool], **task: str) -> list[dict[str, str]]:
         return [
-            r | {"root": packages[r["package"]]} | task
+            r | {"root": found[r["package"]].root} | task
             for r in created
-            if any(f"//{packages[r['package']]}:{n}" in tasks for n in names)
+            if can(found[r["package"]])
         ]
 
-    binary = having("binary", task="binary")
-    assets = having("build", task="build") + binary
-    return {"assets": assets, "binary": binary, "deployable": having("deploy", "pages")}
+    binary = having(lambda app: app.has("binary"), task="binary")
+    assets = having(lambda app: app.has("build"), task="build") + binary
+    return {"assets": assets, "binary": binary, "deployable": having(lambda app: app.deployable)}
 
 
 def plan_command(packages: Mapping[str, str]) -> None:
@@ -330,7 +369,7 @@ def prepare_command(packages: Mapping[str, str], name: str) -> None:
 
 def publish_command(packages: Mapping[str, str]) -> None:
     created = publish(packages)
-    emit("published", published(packages, created, task_names() if created else set()))
+    emit("published", published(created, apps() if created else {}))
 
 
 COMMANDS = {"plan": plan_command, "prepare": prepare_command, "publish": publish_command}
