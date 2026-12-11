@@ -44,11 +44,11 @@ jobs:
         env:
           BEFORE: ${{ github.event.before }}
           AFTER: ${{ github.sha }}
-        run: mise run -q //deploy:changed "$BEFORE" "$AFTER"
+        run: mise run -q //deploy:changed deploy "$BEFORE" "$AFTER"
       - name: List the Deployments with a drift check
         id: drift
         if: github.event_name != 'push'
-        run: mise run -q //deploy:list --task drift
+        run: mise run -q //deploy:list drift --task drift
 
   deploy:
     needs: plan
@@ -70,11 +70,5 @@ jobs:
     # jactionlint ignore=secrets-inherit
     uses: ./.github/workflows/deployment.yaml
     with:
-      app: ${{ matrix.app }}
-      environment: ${{ matrix.environment }}
-      version: ${{ matrix.version }}
-      tag: ${{ matrix.tag }}
-      kind: ${{ matrix.kind }}
-      root: ${{ matrix.root }}
-      stage: ${{ github.event_name == 'push' && 'deploy' || 'drift' }}
+      deployment: ${{ toJSON(matrix) }}
     secrets: inherit

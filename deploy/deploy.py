@@ -321,10 +321,46 @@ def check() -> None:
     sys.exit(1 if lines else 0)
 
 
+def github_environment(app: str, environment: str, profile: str) -> str:
+    """The GitHub environment whose FNOX_AGE_KEY decrypts secrets `profile`:
+    `<app>-<environment>` for deploys, with `-preview` for previews and drift checks."""
+    return f"{app}-{environment}" + ("-preview" if profile == "preview" else "")
+
+
+def stage_plan(app: release.App, environment: str, name: str) -> dict[str, Any]:
+    """What stage `name` (preview, deploy or drift) of the app's Deployment
+    runs: deployment.yaml reads its choices only from this."""
+    pages, deploys = app.kind == "pages", name == "deploy"
+    profile = "deploy" if deploys else "preview"
+    return {
+        "stage": name,
+        # Without a preview task, an app has no preview environment: a Pages
+        # site's build needs no secrets.
+        "github_environment": (
+            github_environment(app.name, environment, profile) if deploys or app.previews else ""
+        ),
+        # A Pages app previews and deploys by building its site.
+        "task": "pages" if pages and name != "drift" else name,
+        "secrets": profile,
+        # A release with no `drift` task passes.
+        "if_present": name == "drift",
+        # The run job records a GitHub deployment; the pages job does for a Pages app.
+        "is_deployment": deploys and not pages,
+        "pages": deploys and pages,
+        # The run job's smoke check; the pages job runs a Pages app's.
+        "smoke": deploys and not pages,
+        # The follow-up jobs.
+        "comment": name == "preview",
+        "promote": deploys,
+        "report": name != "preview",
+    }
+
+
 def describe(
-    deployment: Deployment, apps: Mapping[str, release.App], tags: set[str]
-) -> dict[str, str | None]:
-    """The Deployment as a workflow matrix entry."""
+    deployment: Deployment, apps: Mapping[str, release.App], tags: set[str], name: str
+) -> dict[str, Any]:
+    """The Deployment's stage `name` as a workflow matrix entry, and
+    deployment.yaml's one input."""
     app = deployed_app(deployment, apps)
     return {
         "app": deployment.app,
@@ -333,34 +369,44 @@ def describe(
         "tag": release_tag(deployment, tags),
         "kind": app.kind,
         "root": app.root,
+        **stage_plan(app, deployment.environment, name),
     }
 
 
-def emit_matrix(found: Iterable[Deployment]) -> None:
-    """Emit the Deployments as `deployments`, workflow matrix entries (see `describe`)."""
+STAGES = ("preview", "deploy", "drift")
+
+
+def emit_matrix(found: Iterable[Deployment], name: str) -> None:
+    """Emit the Deployments' stage `name` as `deployments`, workflow matrix
+    entries (see `describe`)."""
+    if name not in STAGES:
+        sys.exit(f"stage {name} isn't one of {', '.join(STAGES)}")
     found = list(found)
     apps, tags = release.apps(), release_tags(found)
-    release.emit("deployments", [describe(d, apps, tags) for d in found])
+    release.emit("deployments", [describe(d, apps, tags, name) for d in found])
 
 
-def changed(before: str, after: str) -> None:
-    """Emit each Deployment whose pin differs between two commits."""
+def changed(stage: str, before: str, after: str) -> None:
+    """Emit `stage` of each Deployment whose pin differs between two commits."""
     olds = [] if re.fullmatch("0+", before) else deployments(before)
     pins = {(d.app, d.environment): d.version for d in olds}
     emit_matrix(
-        d
-        for d in deployments(after)
-        if d.version is not None and pins.get((d.app, d.environment)) != d.version
+        (
+            d
+            for d in deployments(after)
+            if d.version is not None and pins.get((d.app, d.environment)) != d.version
+        ),
+        stage,
     )
 
 
-def list_deployments(task: str) -> None:
-    """Emit every pinned Deployment, or those whose app has `task`."""
+def list_deployments(stage: str, task: str) -> None:
+    """Emit `stage` of every pinned Deployment, or those whose app has `task`."""
     found = [d for d in deployments() if d.version is not None]
     if task:
         apps = release.apps()
         found = [d for d in found if d.app in apps and apps[d.app].has(task)]
-    emit_matrix(found)
+    emit_matrix(found, stage)
 
 
 def notes(app: str, root: str, pin: str | None, version: str, ref: str) -> str:
@@ -552,8 +598,8 @@ def run_task(
             fail(f"{app} has no {task} task{place}: is its release too old to deploy?")
     env = {k: v for k, v in os.environ.items() if not NOT_FOR_TASKS.match(k)} | {
         "DEPLOY_ENVIRONMENT": environment,
-        "DEPLOY_GITHUB_ENVIRONMENT": f"{app}-{environment}",
-        "DEPLOY_PREVIEW_GITHUB_ENVIRONMENT": f"{app}-{environment}-preview",
+        "DEPLOY_GITHUB_ENVIRONMENT": github_environment(app, environment, "deploy"),
+        "DEPLOY_PREVIEW_GITHUB_ENVIRONMENT": github_environment(app, environment, "preview"),
         "DEPLOY_DEPLOYMENT_DIR": str(deployment_dir),
     }
     command = task_command(apps[app].root, task)
@@ -565,7 +611,7 @@ def run_task(
     if profiles.get(secrets, {}).get("secrets"):
         key = os.environ.get("FNOX_AGE_KEY", "")
         if not key.strip():
-            name = f"{app}-{environment}" + ("-preview" if secrets == "preview" else "")
+            name = github_environment(app, environment, secrets)
             setup = f"mise run //deploy:setup -- {environment} {app}"
             fail(f"{name} has no FNOX_AGE_KEY; run `{setup}`")
         # Only this file's secrets (no global config), failing rather than running without one.

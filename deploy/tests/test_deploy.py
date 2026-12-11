@@ -8,6 +8,7 @@ import sys
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import fake_gh
 import pytest
@@ -517,22 +518,71 @@ def test_a_deployment_describes_how_it_deploys(repo: Path) -> None:
     shop = deploy.Deployment("shop", "production", {"version": "1.0.0"})
     site = deploy.Deployment("site", "staging", {"version": "2.0.0"})
 
-    assert deploy.describe(shop, apps, tags) == {
+    assert deploy.describe(shop, apps, tags, "drift") == {
         "app": "shop",
         "environment": "production",
         "version": "1.0.0",
         "tag": "shop-v1.0.0",
         "kind": "pulumi",
         "root": "apps/shop",
+        **deploy.stage_plan(apps["shop"], "production", "drift"),
     }
-    assert deploy.describe(site, apps, tags) == {
+    assert deploy.describe(site, apps, tags, "deploy") == {
         "app": "site",
         "environment": "staging",
         "version": "2.0.0",
         "tag": "site-v2.0.0",
         "kind": "pages",
         "root": "apps/site",
+        **deploy.stage_plan(apps["site"], "staging", "deploy"),
     }
+
+
+# Each stage of each kind of app: what deployment.yaml then runs.
+PULUMI = ("preview", "deploy")
+STAGE_TABLE = [
+    # tasks, stage, GitHub environment, task, secrets, if_present, then the
+    # jobs and steps: is_deployment, pages, smoke, comment, promote, report.
+    (PULUMI, "preview", "shop-staging-preview", "preview", "preview", False, (0, 0, 0, 1, 0, 0)),
+    (PULUMI, "deploy", "shop-staging", "deploy", "deploy", False, (1, 0, 1, 0, 1, 1)),
+    (PULUMI, "drift", "shop-staging-preview", "drift", "preview", True, (0, 0, 0, 0, 0, 1)),
+    (("pages",), "preview", "", "pages", "preview", False, (0, 0, 0, 1, 0, 0)),
+    (("pages",), "deploy", "shop-staging", "pages", "deploy", False, (0, 1, 0, 0, 1, 1)),
+    (("pages",), "drift", "", "drift", "preview", True, (0, 0, 0, 0, 0, 1)),
+    # A preview task gives a Pages app a preview environment, as setup makes one.
+    (("pages", "preview"), "preview", "shop-staging-preview", "pages", "preview", False,
+     (0, 0, 0, 1, 0, 0)),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("tasks", "stage", "environment", "task", "secrets", "if_present", "jobs"), STAGE_TABLE
+)
+def test_a_stage_makes_every_choice_deployment_yaml_needs(
+    tasks: tuple[str, ...],
+    stage: str,
+    environment: str,
+    task: str,
+    secrets: str,
+    if_present: bool,
+    jobs: tuple[int, ...],
+) -> None:
+    app = release.App("shop", "apps/shop", frozenset(f"//apps/shop:{t}" for t in tasks))
+    names = ("is_deployment", "pages", "smoke", "comment", "promote", "report")
+
+    assert deploy.stage_plan(app, "staging", stage) == {
+        "stage": stage,
+        "github_environment": environment,
+        "task": task,
+        "secrets": secrets,
+        "if_present": if_present,
+        **{name: bool(on) for name, on in zip(names, jobs, strict=True)},
+    }
+
+
+def test_a_profile_s_github_environment_is_named_for_the_deployment() -> None:
+    assert deploy.github_environment("shop", "staging", "deploy") == "shop-staging"
+    assert deploy.github_environment("shop", "staging", "preview") == "shop-staging-preview"
 
 
 # As `//deploy:setup` writes it, with placeholder keys and ciphertexts.
@@ -754,15 +804,24 @@ def bump(environment: str, app: str, version: str) -> str:
     return git("rev-parse", "HEAD").strip()
 
 
-def shop(environment: str, version: str, tag: str | None) -> dict[str, str | None]:
+def entry(
+    app: str, environment: str, version: str, tag: str | None, stage: str = "deploy"
+) -> dict[str, Any]:
+    """A matrix entry as `changed` and `list` emit it (see the stage table test)."""
+    found = release.App(app, f"apps/{app}", frozenset(TASKS))
     return {
-        "app": "shop",
+        "app": app,
         "environment": environment,
         "version": version,
         "tag": tag,
-        "kind": "pulumi",
-        "root": "apps/shop",
+        "kind": found.kind,
+        "root": found.root,
+        **deploy.stage_plan(found, environment, stage),
     }
+
+
+def shop(environment: str, version: str, tag: str | None, stage: str = "deploy") -> dict[str, Any]:
+    return entry("shop", environment, version, tag, stage)
 
 
 def test_changed_lists_a_bumped_deployment(
@@ -771,7 +830,7 @@ def test_changed_lists_a_bumped_deployment(
     git("tag", "shop-v1.2.0")
     after = bump("staging", "shop", "1.2.0")
 
-    cli(monkeypatch, "changed", "main~1", after)
+    cli(monkeypatch, "changed", "deploy", "main~1", after)
 
     assert outputs(output) == {"deployments": [shop("staging", "1.2.0", "shop-v1.2.0")]}
 
@@ -782,7 +841,7 @@ def test_changed_counts_a_reverted_pin(
     before = bump("staging", "shop", "1.2.0")
     bump("staging", "shop", "1.1.0")
 
-    cli(monkeypatch, "changed", before, "HEAD")
+    cli(monkeypatch, "changed", "deploy", before, "HEAD")
 
     assert outputs(output) == {"deployments": [shop("staging", "1.1.0", "shop-v1.1.0")]}
 
@@ -796,19 +855,12 @@ def test_changed_lists_several_deployments(
     deployment("staging", "site", "2.0.0", stack=False)
     commit_all("chore(deploy): promote the shop and add the site")
 
-    cli(monkeypatch, "changed", "before", "HEAD")
+    cli(monkeypatch, "changed", "deploy", "before", "HEAD")
 
     assert outputs(output) == {
         "deployments": [
             shop("production", "1.1.0", "shop-v1.1.0"),
-            {
-                "app": "site",
-                "environment": "staging",
-                "version": "2.0.0",
-                "tag": "site-v2.0.0",
-                "kind": "pages",
-                "root": "apps/site",
-            },
+            entry("site", "staging", "2.0.0", "site-v2.0.0"),
         ]
     }
 
@@ -825,7 +877,7 @@ def test_changed_ignores_changes_that_aren_t_pins(
     )
     commit_all("feat(shop): change the shop and its settings")
 
-    cli(monkeypatch, "changed", "before", "HEAD")
+    cli(monkeypatch, "changed", "deploy", "before", "HEAD")
 
     assert outputs(output) == {"deployments": []}
 
@@ -836,20 +888,13 @@ def test_list_lists_every_deployment(
     git("tag", "site-v2.0.0")
     deployment("staging", "site", "2.0.0", stack=False)
 
-    cli(monkeypatch, "list")
+    cli(monkeypatch, "list", "deploy")
 
     assert outputs(output) == {
         "deployments": [
             shop("production", "1.0.0", "shop-v1.0.0"),
             shop("staging", "1.1.0", "shop-v1.1.0"),
-            {
-                "app": "site",
-                "environment": "staging",
-                "version": "2.0.0",
-                "tag": "site-v2.0.0",
-                "kind": "pages",
-                "root": "apps/site",
-            },
+            entry("site", "staging", "2.0.0", "site-v2.0.0"),
         ]
     }
 
@@ -860,14 +905,23 @@ def test_list_takes_only_apps_with_a_task(
     monkeypatch.setattr(release, "task_names", lambda: TASKS | {"//apps/shop:drift"})
     deployment("staging", "site", "2.0.0", stack=False)
 
-    cli(monkeypatch, "list", "--task", "drift")
+    cli(monkeypatch, "list", "drift", "--task", "drift")
 
     assert outputs(output) == {
         "deployments": [
-            shop("production", "1.0.0", "shop-v1.0.0"),
-            shop("staging", "1.1.0", "shop-v1.1.0"),
+            shop("production", "1.0.0", "shop-v1.0.0", "drift"),
+            shop("staging", "1.1.0", "shop-v1.1.0", "drift"),
         ]
     }
+
+
+def test_changed_and_list_take_only_a_stage(
+    repo: Path, output: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with pytest.raises(SystemExit) as exit:
+        cli(monkeypatch, "list", "smoke")
+
+    assert exit.value.code == "stage smoke isn't one of preview, deploy, drift"
 
 
 def unpin(environment: str, app: str) -> None:
@@ -881,8 +935,8 @@ def test_list_skips_an_unpinned_deployment(
     monkeypatch.setattr(release, "task_names", lambda: TASKS | {"//apps/shop:drift"})
     unpin("production", "shop")
 
-    cli(monkeypatch, "list")
-    cli(monkeypatch, "list", "--task", "drift")
+    cli(monkeypatch, "list", "deploy")
+    cli(monkeypatch, "list", "deploy", "--task", "drift")
 
     # Nothing is deployed there to check for drift, or to deploy.
     assert outputs(output) == {"deployments": [shop("staging", "1.1.0", "shop-v1.1.0")]}
@@ -895,7 +949,7 @@ def test_changed_skips_an_unpinned_deployment(
     unpin("staging", "site")
     commit_all("chore: set up the site in staging")
 
-    cli(monkeypatch, "changed", "before", "HEAD")
+    cli(monkeypatch, "changed", "deploy", "before", "HEAD")
 
     assert outputs(output) == {"deployments": []}
 
@@ -2133,7 +2187,7 @@ def test_changed_lists_every_deployment_after_a_zero_before(
     repo: Path, output: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # A push that creates the branch has no commit before it.
-    cli(monkeypatch, "changed", "0" * 40, "HEAD")
+    cli(monkeypatch, "changed", "deploy", "0" * 40, "HEAD")
 
     assert outputs(output) == {
         "deployments": [
@@ -2149,7 +2203,7 @@ def test_changed_explains_a_commit_the_clone_lacks(
     missing = "1" * 40
 
     with pytest.raises(SystemExit) as exit:
-        cli(monkeypatch, "changed", missing, "HEAD")
+        cli(monkeypatch, "changed", "deploy", missing, "HEAD")
 
     message = str(exit.value.code)
     assert missing in message
@@ -2162,7 +2216,7 @@ def test_list_names_a_deployment_whose_app_is_gone(
     deployment("staging", "gone", "1.0.0")
 
     with pytest.raises(SystemExit) as exit:
-        cli(monkeypatch, "list")
+        cli(monkeypatch, "list", "deploy")
 
     assert exit.value.code == "environments/staging/gone: gone isn't an app"
 

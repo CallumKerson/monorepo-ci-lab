@@ -6,7 +6,8 @@ Date: 2026-12-10
 
 Accepted. Amends [ADR 5](0005-share-the-task-cache-from-main.md),
 [ADR 25](0025-deploy-released-apps-through-deploy-pull-requests.md) and
-[ADR 34](0034-keep-one-cache-entry-per-key-prefix-on-main.md).
+[ADR 34](0034-keep-one-cache-entry-per-key-prefix-on-main.md). Amended by
+[ADR 37](0037-the-deploy-bot-plans-each-deployment-stage.md).
 
 ## Context
 
