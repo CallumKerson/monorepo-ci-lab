@@ -455,12 +455,55 @@ def test_releases_are_the_versions_release_pull_requests_merged(
     assert "First fix" in found[0]["notes"]
 
 
+def found_apps(*tasks: str) -> dict[str, release.App]:
+    return {name: release.App(name, root, frozenset(tasks)) for name, root in PACKAGES.items()}
+
+
+@pytest.mark.parametrize(
+    ("tasks", "kind", "previews"),
+    [
+        ({"preview", "deploy"}, "pulumi", True),
+        ({"pages"}, "pages", False),
+        ({"pages", "preview", "deploy"}, "pages", True),
+        ({"deploy"}, None, False),
+        ({"preview"}, None, True),
+        ({"test"}, None, False),
+    ],
+)
+def test_an_app_deploys_with_preview_and_deploy_tasks_or_a_pages_task(
+    tasks: set[str], kind: str | None, previews: bool
+) -> None:
+    app = release.App("app", "apps/app", frozenset(f"//apps/app:{t}" for t in tasks))
+
+    assert (app.kind, app.deployable, app.previews) == (kind, kind is not None, previews)
+
+
+def test_an_app_ignores_other_projects_tasks() -> None:
+    app = found_apps("//apps/other:pages", "//apps/app:test")["app"]
+
+    assert (app.has("pages"), app.has("test"), app.deployable) == (False, True, False)
+
+
+def test_apps_have_the_tasks_mise_lists(
+    repo: dict[str, list[str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(release, "task_names", lambda: {"//apps/app:pages"})
+
+    assert release.apps() == found_apps("//apps/app:pages")
+
+
 def test_published_lists_the_created_releases_to_build_sign_and_deploy() -> None:
     app = {"package": "app", "version": "0.2.0", "tag": "app-v0.2.0"}
     other = {"package": "other", "version": "0.1.0", "tag": "other-v0.1.0"}
-    tasks = {"//apps/app:binary", "//apps/app:build", "//apps/app:deploy", "//apps/other:pages"}
+    apps = found_apps(
+        "//apps/app:binary",
+        "//apps/app:build",
+        "//apps/app:preview",
+        "//apps/app:deploy",
+        "//apps/other:pages",
+    )
 
-    assert release.published(PACKAGES, [app, other], tasks) == {
+    assert release.published([app, other], apps) == {
         "assets": [
             {**app, "root": "apps/app", "task": "build"},
             {**app, "root": "apps/app", "task": "binary"},
@@ -468,11 +511,18 @@ def test_published_lists_the_created_releases_to_build_sign_and_deploy() -> None
         "binary": [{**app, "root": "apps/app", "task": "binary"}],
         "deployable": [{**app, "root": "apps/app"}, {**other, "root": "apps/other"}],
     }
-    assert release.published(PACKAGES, [other], {"//apps/other:test"}) == {
+    assert release.published([other], found_apps("//apps/other:test")) == {
         "assets": [],
         "binary": [],
         "deployable": [],
     }
+
+
+def test_published_doesn_t_deploy_an_app_with_only_a_deploy_task() -> None:
+    # check would reject its Deploy pull request (docs/adr/0025).
+    created = [{"package": "app", "version": "0.2.0", "tag": "app-v0.2.0"}]
+
+    assert release.published(created, found_apps("//apps/app:deploy"))["deployable"] == []
 
 
 def test_emit_prints_json_without_github_output(

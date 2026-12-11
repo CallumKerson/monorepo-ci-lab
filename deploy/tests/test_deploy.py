@@ -512,12 +512,12 @@ def test_a_deployment_can_override_auto_merge(repo: Path) -> None:
 
 
 def test_a_deployment_describes_how_it_deploys(repo: Path) -> None:
-    apps = release.find_apps()
+    apps = release.apps()
     tags = {"shop-v1.1.0", "shop-v1.0.0", "site-v2.0.0"}
     shop = deploy.Deployment("shop", "production", {"version": "1.0.0"})
     site = deploy.Deployment("site", "staging", {"version": "2.0.0"})
 
-    assert deploy.describe(shop, apps, TASKS, tags) == {
+    assert deploy.describe(shop, apps, tags) == {
         "app": "shop",
         "environment": "production",
         "version": "1.0.0",
@@ -525,7 +525,7 @@ def test_a_deployment_describes_how_it_deploys(repo: Path) -> None:
         "kind": "pulumi",
         "root": "apps/shop",
     }
-    assert deploy.describe(site, apps, TASKS, tags) == {
+    assert deploy.describe(site, apps, tags) == {
         "app": "site",
         "environment": "staging",
         "version": "2.0.0",

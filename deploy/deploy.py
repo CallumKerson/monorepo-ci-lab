@@ -100,12 +100,6 @@ def auto_merge(deployment: Deployment, config: Mapping[str, Any]) -> bool:
     return bool({**defaults, **(deployment.settings or {})}.get("auto_merge", False))
 
 
-def kind(root: str, tasks: set[str]) -> str | None:
-    """How the app at `root` deploys: "pages", "pulumi", or None when it isn't deployable."""
-    pulumi = {f"//{root}:preview", f"//{root}:deploy"} <= tasks
-    return "pages" if f"//{root}:pages" in tasks else "pulumi" if pulumi else None
-
-
 def first_line(text: str | None) -> str:
     return next(iter((text or "").strip().splitlines()), "")
 
@@ -164,8 +158,8 @@ def release_tag(deployment: Deployment, tags: set[str]) -> str | None:
     return tag if tag in tags else None
 
 
-def app_root(deployment: Deployment, apps: Mapping[str, str]) -> str:
-    """The Deployment's app's project root; exits when the app is gone."""
+def deployed_app(deployment: Deployment, apps: Mapping[str, release.App]) -> release.App:
+    """The Deployment's app; exits when the app is gone."""
     if deployment.app not in apps:
         sys.exit(f"{deployment.path}: {deployment.app} isn't an app")
     return apps[deployment.app]
@@ -260,7 +254,7 @@ def read_secrets_file(path: Path) -> dict[str, Any]:
     return config
 
 
-def problems(apps: Mapping[str, str], tasks: set[str]) -> list[str]:
+def problems(apps: Mapping[str, release.App]) -> list[str]:
     """What's wrong with environments/, one line each; empty when it's valid."""
     order = environments()["order"]
     found = deployments()
@@ -282,19 +276,18 @@ def problems(apps: Mapping[str, str], tasks: set[str]) -> list[str]:
         if d.app not in apps:
             lines.append(f"{where}{d.app} isn't an app")
             continue
-        how = kind(apps[d.app], tasks)
-        if how is None:
+        app = apps[d.app]
+        if app.kind is None:
             lines.append(
                 f"{where}{d.app} isn't deployable"
                 " (it needs `preview` and `deploy` tasks, or a `pages` task)"
             )
             continue
         stack = f"Pulumi.{d.environment}.yaml"
-        if how == "pulumi" and not (d.path / stack).exists():
+        if app.kind == "pulumi" and not (d.path / stack).exists():
             lines.append(f"{where}{stack} is missing")
         if (text := read(d.path / SECRETS_FILE)) is not None:
-            previews = f"//{apps[d.app]}:preview" in tasks
-            lines += [where + line for line in secrets_file_problems(text, d.app, previews)]
+            lines += [where + line for line in secrets_file_problems(text, d.app, app.previews)]
         if d.settings is None:
             lines.append(f"{where}deployment.toml is missing")
         if d.version is None or tags is None:
@@ -307,46 +300,47 @@ def problems(apps: Mapping[str, str], tasks: set[str]) -> list[str]:
             )
         elif isinstance(released, str):
             lines.append(where + released)
-        elif kind(apps[d.app], released) is None:
+        elif not app.with_tasks(released).deployable:
             lines.append(
                 f"{where}{d.app} {d.version}'s release has no deploy tasks (preview and deploy,"
                 " or pages): pin a newer release, or leave version out until one exists"
             )
     deployed = {d.app for d in found}
     needs = {"pulumi": "`preview` and `deploy` tasks", "pages": "a `pages` task"}
-    for app, root in apps.items():
-        how = kind(root, tasks)
-        if how is not None and app not in deployed:
-            lines.append(f"{root}: {app} has {needs[how]} but no Deployment in {ENVIRONMENTS}/")
+    for app in apps.values():
+        if app.kind is not None and app.name not in deployed:
+            lines.append(
+                f"{app.root}: {app.name} has {needs[app.kind]} but no Deployment in {ENVIRONMENTS}/"
+            )
     return lines
 
 
 def check() -> None:
-    lines = problems(release.find_apps(), release.task_names())
+    lines = problems(release.apps())
     sys.stderr.write("".join(f"{line}\n" for line in lines))
     sys.exit(1 if lines else 0)
 
 
 def describe(
-    deployment: Deployment, apps: Mapping[str, str], tasks: set[str], tags: set[str]
+    deployment: Deployment, apps: Mapping[str, release.App], tags: set[str]
 ) -> dict[str, str | None]:
     """The Deployment as a workflow matrix entry."""
-    root = app_root(deployment, apps)
+    app = deployed_app(deployment, apps)
     return {
         "app": deployment.app,
         "environment": deployment.environment,
         "version": deployment.version,
         "tag": release_tag(deployment, tags),
-        "kind": kind(root, tasks),
-        "root": root,
+        "kind": app.kind,
+        "root": app.root,
     }
 
 
 def emit_matrix(found: Iterable[Deployment]) -> None:
     """Emit the Deployments as `deployments`, workflow matrix entries (see `describe`)."""
     found = list(found)
-    apps, tasks, tags = release.find_apps(), release.task_names(), release_tags(found)
-    release.emit("deployments", [describe(d, apps, tasks, tags) for d in found])
+    apps, tags = release.apps(), release_tags(found)
+    release.emit("deployments", [describe(d, apps, tags) for d in found])
 
 
 def changed(before: str, after: str) -> None:
@@ -364,8 +358,8 @@ def list_deployments(task: str) -> None:
     """Emit every pinned Deployment, or those whose app has `task`."""
     found = [d for d in deployments() if d.version is not None]
     if task:
-        apps, tasks = release.find_apps(), release.task_names()
-        found = [d for d in found if d.app in apps and f"//{apps[d.app]}:{task}" in tasks]
+        apps = release.apps()
+        found = [d for d in found if d.app in apps and apps[d.app].has(task)]
     emit_matrix(found)
 
 
@@ -428,7 +422,7 @@ def propose(deployment: Deployment, version: str, base: str) -> dict[str, Any] |
         print(f"{app} is already at {pinned} in {environment}{newer}", file=sys.stderr)
         return None
     title = f"chore(deploy): {app} v{version} to {environment}"
-    body = notes(app, app_root(deployment, release.find_apps()), pinned, version, base)
+    body = notes(app, deployed_app(deployment, release.apps()).root, pinned, version, base)
     branch = f"deploy/{environment}/{app}"
     path = deployment.path / "deployment.toml"
     text = with_version(path, read(path, base) or "", version)
@@ -547,10 +541,10 @@ def run_task(
             write_log(logs, message + "\n", 1)
         sys.exit(message)
 
-    apps = release.find_apps()
+    apps = release.apps()
     if app not in apps:
         fail(f"{app} isn't an app{place}")
-    if f"//{apps[app]}:{task}" not in release.task_names():
+    if not apps[app].has(task):
         if if_present == "true":
             print(f"{app} has no {task} task{place}: nothing to run", file=sys.stderr)
             sys.exit(0)
@@ -562,7 +556,7 @@ def run_task(
         "DEPLOY_PREVIEW_GITHUB_ENVIRONMENT": f"{app}-{environment}-preview",
         "DEPLOY_DEPLOYMENT_DIR": str(deployment_dir),
     }
-    command = task_command(apps[app], task)
+    command = task_command(apps[app].root, task)
     path = deployment_dir / SECRETS_FILE
     try:
         profiles = read_secrets_file(path).get("profiles", {}) if secrets else {}

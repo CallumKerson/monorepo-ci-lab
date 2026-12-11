@@ -193,12 +193,11 @@ def setup(environment: str, app: str, new_keys: str = "false") -> None:
     config = deploy.environments()
     if environment not in config["order"]:
         sys.exit(f"environment {environment} isn't in environments.toml's order")
-    apps = release.find_apps()
+    apps = release.apps()
     if app not in apps:
         sys.exit(f"{app} isn't an app")
-    root = apps[app]
-    tasks = release.task_names()
-    if deploy.kind(root, tasks) is None:
+    found = apps[app]
+    if not found.deployable:
         sys.exit(
             f"{app} isn't deployable (it needs `preview` and `deploy` tasks, or a `pages` task)"
         )
@@ -211,8 +210,8 @@ def setup(environment: str, app: str, new_keys: str = "false") -> None:
             " deploy: list at least one, or remove the key to let any branch deploy"
         )
     repo = release.repository()
-    previews = f"//{root}:preview" in tasks
-    has_setup = f"//{root}:setup" in tasks
+    previews = found.previews
+    has_setup = found.has("setup")
     names = github_environments(app, environment)
     path = (deploy.ENVIRONMENTS / environment / app / deploy.SECRETS_FILE).resolve()
     # Before any change, so a missing vault or a broken secrets file changes nothing.
