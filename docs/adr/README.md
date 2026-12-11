@@ -58,7 +58,7 @@ Pull requests, issues and report sections behind the decision.
 | [2](0002-three-tiers-of-checks.md) | Three tiers of checks | Accepted, amended by ADRs 28 and 31 |
 | [3](0003-prove-every-shortcut-with-a-scenario.md) | Prove every shortcut with a mutation scenario | Accepted, amended by ADR 26 |
 | [4](0004-declare-edges-mise-cannot-infer.md) | Declare the edges mise can't infer | Accepted |
-| [5](0005-share-the-task-cache-from-main.md) | Share the mise task cache from main only | Accepted |
+| [5](0005-share-the-task-cache-from-main.md) | Share the mise task cache from main only | Accepted, amended by ADR 36 |
 | [6](0006-each-language-has-a-toolset-and-task-templates.md) | Each language has a toolset and task templates | Accepted |
 | [7](0007-one-ci-job-per-affected-project.md) | One CI job per affected project | Accepted |
 | [8](0008-cache-rust-builds-with-rust-cache.md) | Cache Rust builds with rust-cache on hosted runners | Accepted, amended by ADR 34 |
@@ -78,7 +78,7 @@ Pull requests, issues and report sections behind the decision.
 | [22](0022-sign-cli-releases-with-packslip.md) | Sign CLI releases with packslip, so mise can install them | Accepted |
 | [23](0023-every-top-level-directory-in-apps-is-an-app.md) | Every top-level directory in `apps/` is an app | Accepted |
 | [24](0024-shared-tooling-works-by-convention.md) | Shared tooling works by convention, never by knowing a project | Accepted, amended by ADR 25 |
-| [25](0025-deploy-released-apps-through-deploy-pull-requests.md) | Deploy released apps through Deploy pull requests | Accepted, amended by ADR 35 |
+| [25](0025-deploy-released-apps-through-deploy-pull-requests.md) | Deploy released apps through Deploy pull requests | Accepted, amended by ADRs 35 and 36 |
 | [26](0026-run-the-scenarios-locally-not-in-ci.md) | Run the scenarios locally, not in CI | Accepted |
 | [27](0027-run-codeql-only-for-toolchains-whose-code-changed.md) | Run CodeQL only for toolchains whose code changed | Accepted, amended by ADR 33 |
 | [28](0028-scan-for-secrets-before-commit-push-and-in-ci.md) | Scan for secrets before a commit, before a push and in CI | Accepted |
@@ -87,5 +87,6 @@ Pull requests, issues and report sections behind the decision.
 | [31](0031-leave-python-syntax-checks-to-ruff.md) | Leave Python syntax checks to ruff | Accepted |
 | [32](0032-release-without-a-merge-queue-and-call-github-through-gh.md) | Release without a merge-queue path, and call GitHub through gh | Accepted |
 | [33](0033-choose-codeql-languages-by-file-extension.md) | Choose CodeQL languages by file extension | Accepted |
-| [34](0034-keep-one-cache-entry-per-key-prefix-on-main.md) | Keep one cache entry per key prefix on main | Accepted |
+| [34](0034-keep-one-cache-entry-per-key-prefix-on-main.md) | Keep one cache entry per key prefix on main | Accepted, amended by ADR 36 |
 | [35](0035-let-fnox-gh-git-and-mise-do-the-deploy-bots-plumbing.md) | Let fnox, gh, git and mise do the deploy bot's plumbing | Accepted |
+| [36](0036-cache-tasks-per-project-and-preview-only-changed-deployments.md) | Cache tasks per project, and preview only when a Deployment changes | Accepted |

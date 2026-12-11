@@ -1,10 +1,11 @@
 # Dependency, workflow and tool audits for GitHub code scanning, one SARIF
-# category per hk audit step. Its own workflow: code scanning keys analyses
-# by workflow and job, so a called job would double each category on main.
+# category per hk audit step, all in one job. Its own workflow: code
+# scanning keys analyses by workflow and job, so a called job would double
+# each category on main.
 #
-# Findings never fail a job, since advisories appear without code changes.
+# Findings never fail the job, since advisories appear without code changes.
 #
-# Pull requests restore main's report when the scanned files are unchanged,
+# Pull requests restore main's reports when the scanned files are unchanged,
 # but still upload every category so none looks missing. On main,
 # prune-caches then deletes the caches this run superseded.
 name: Audit
@@ -24,68 +25,76 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  # renovate: datasource=github-releases depName=jdx/mise extractVersion=^v(?<version>.+)$
-  MISE_VERSION: "2026.12.3"
   SAVE_CACHE: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
   # In the workspace: actions/cache rejects `..`.
   MISE_TASK_CACHE_DIR: ${{ github.workspace }}/.cache/mise-tasks
+  # A fork's pull request gets a read-only token, which cannot upload.
+  UPLOAD: >-
+    ${{ github.event.pull_request.head.repo.full_name == github.repository
+    || github.event_name != 'pull_request' }}
 
 jobs:
   audit:
-    name: audit (${{ matrix.audit }})
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       contents: read
-      security-events: write # upload the SARIF report
-    strategy:
-      fail-fast: false
-      matrix:
-        audit: [dependencies, actions, tools]
+      security-events: write # upload the SARIF reports
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      # CI's lint job restores it too, and doesn't save it.
+      - uses: ./.github/actions/setup-mise
         with:
-          version: ${{ env.MISE_VERSION }}
-          monorepo: false # `mise run` installs the task's tools
-          # CI's lint job restores it too, and doesn't save it.
-          cache_key_prefix: mise-v6-lint/
-          cache_save: ${{ env.SAVE_CACHE }}
-          cache_save_post: true
-      # Every linter, so the cache this job saves serves the lint job, and
-      # all three audit jobs save the same tools whichever saves first.
+          cache-key-prefix: mise-v6-lint/
+          save: ${{ env.SAVE_CACHE }}
+      # Every linter, so the cache this job saves serves the lint job.
       - name: Install the linters
         run: mise install --include-lazy
-      - name: Restore main's report
+      - name: Restore main's reports
         if: github.event_name == 'pull_request'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.MISE_TASK_CACHE_DIR }}
-          key: mise-audit-${{ matrix.audit }}/${{ github.sha }}
-          restore-keys: mise-audit-${{ matrix.audit }}/
+          key: mise-audit/${{ github.sha }}
+          restore-keys: mise-audit/
+      # In turn, each to its own SARIF file, and on past a scanner that fails.
       # Main always scans: advisories change without code changes.
       - name: Audit
         env:
-          AUDIT: ${{ matrix.audit }}
           TASK_CACHE: ${{ github.event_name == 'pull_request' && 'read-only' || 'write-only' }}
           GITHUB_TOKEN: ${{ github.token }} # jactionlint's online checks
-        run: mise run --task-cache "$TASK_CACHE" --task-cache-stats "//scripts:audit-$AUDIT"
-      # Holds only this run's report: main never restores.
-      - name: Save the report for pull requests
-        if: env.SAVE_CACHE == 'true'
+        run: >-
+          mise run --jobs 1 --continue-on-error --task-cache "$TASK_CACHE" --task-cache-stats
+          //scripts:audit-dependencies ::: //scripts:audit-actions ::: //scripts:audit-tools
+      # Holds only this run's reports: main never restores. After a failed
+      # audit too, so the other reports still serve pull requests.
+      - name: Save the reports for pull requests
+        if: ${{ !cancelled() && env.SAVE_CACHE == 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.MISE_TASK_CACHE_DIR }}
-          key: mise-audit-${{ matrix.audit }}/${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
-      # A fork's pull request gets a read-only token, which cannot upload.
-      - name: Upload to code scanning
-        if: github.event.pull_request.head.repo.full_name == github.repository || github.event_name != 'pull_request'
+          key: mise-audit/${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+      # After a failed audit too, so the others still report.
+      - name: Upload the dependencies report
+        if: ${{ !cancelled() && env.UPLOAD == 'true' }}
         uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
-          sarif_file: reports/audit/${{ matrix.audit }}.sarif
-          category: ${{ matrix.audit }}
+          sarif_file: reports/audit/dependencies.sarif
+          category: dependencies
+      - name: Upload the actions report
+        if: ${{ !cancelled() && env.UPLOAD == 'true' }}
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: reports/audit/actions.sarif
+          category: actions
+      - name: Upload the tools report
+        if: ${{ !cancelled() && env.UPLOAD == 'true' }}
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: reports/audit/tools.sarif
+          category: tools
 
   prune-caches:
     # As in ci.yaml: keep only main's newest entry of each key prefix.

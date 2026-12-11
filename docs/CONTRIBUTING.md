@@ -269,8 +269,8 @@ A release of a deployable app is deployed through Deploy pull requests, one
 environment at a time
 ([ADR 25](adr/0025-deploy-released-apps-through-deploy-pull-requests.md)).
 `deploy/deploy.py` (the deploy bot), `deploy/setup.py` and
-`.github/workflows/preview.yaml`, `deploy.yaml`, `deploy-one.yaml` and
-`drift-one.yaml` do the work; they know only the conventions below. Each
+`.github/workflows/preview.yaml`, `deploy.yaml` and `deployment.yaml` do
+the work; they know only the conventions below. Each
 command's arguments are in its `//deploy:*` task's `usage`
 (`mise run //deploy:<command> --help`).
 

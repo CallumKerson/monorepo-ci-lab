@@ -26,6 +26,12 @@ GO_CLI_TEST = task(
 )
 
 
+def test_a_projects_cache_key_never_prefixes_a_nested_projects() -> None:
+    shop, web = ci_plan.cache_segment("apps/shop"), ci_plan.cache_segment("apps/shop/web")
+    assert (shop, web) == ("apps:shop", "apps:shop:web")
+    assert not f"mise-tasks-{web}/".startswith(f"mise-tasks-{shop}/")
+
+
 def test_ecosystems_come_from_every_project_the_job_runs_tasks_in() -> None:
     assert ci_plan.ecosystems_of(SHOP_TEST) == "cargo-custom-node"
 
@@ -35,11 +41,13 @@ def test_one_job_per_project_with_its_ecosystems() -> None:
         "include": [
             {
                 "project": "apps/go-cli",
+                "project-key": "apps:go-cli",
                 "task": "//apps/go-cli:test",
                 "ecosystems": "go",
             },
             {
                 "project": "apps/shop",
+                "project-key": "apps:shop",
                 "task": "//apps/shop:test",
                 "ecosystems": "cargo-custom-node",
             },
@@ -193,6 +201,13 @@ def test_codeql_scans_actions_when_a_workflow_or_action_changes() -> None:
     assert languages([".github/workflows/ci.yaml", "apps/go-cli/main.go"]) == ["actions", "go"]
 
 
+def test_a_deployment_changes_only_through_its_deployment_toml() -> None:
+    assert ci_plan.changes_deployment(["docs/x.md", "environments/staging/shop/deployment.toml"])
+    assert not ci_plan.changes_deployment(["environments/staging/shop/fnox.toml"])
+    assert not ci_plan.changes_deployment(["environments/environments.toml"])
+    assert not ci_plan.changes_deployment(["x/environments/staging/shop/deployment.toml"])
+
+
 def test_only_go_builds() -> None:
     include = ci_plan.codeql_languages(["x/main.go", "x/main.py"])["include"]
     assert include == [
@@ -236,8 +251,11 @@ def test_test_jobs_leave_out_the_lint_only_tools(tmp_path) -> None:
     assert ci_plan.lint_tools(str(lint)) == "ruff,aqua:owenlamont/ryl"
 
 
-def plan_outputs(tmp_path, monkeypatch, **env: str) -> dict[str, str]:
-    """`main`'s `GITHUB_OUTPUT` lines for a fixed selection, with `env` set."""
+def plan_outputs(
+    tmp_path, monkeypatch, files: tuple[str, ...] = ("apps/go-cli/main.go",), **env: str
+) -> dict[str, str]:
+    """`main`'s `GITHUB_OUTPUT` lines for a fixed selection and changed `files`,
+    with `env` set."""
     for name in ("GITHUB_EVENT_NAME", "FULL", "SAVE_CACHE", "TASK_CACHE"):
         monkeypatch.delenv(name, raising=False)
     for name, value in env.items():
@@ -249,7 +267,8 @@ def plan_outputs(tmp_path, monkeypatch, **env: str) -> dict[str, str]:
     monkeypatch.setattr(ci_plan, "mise", graph_or_tasks)
     selected = {"projects": [], "tasks": [SHOP_TEST, GO_CLI_TEST]}
     monkeypatch.setattr(ci_plan, "affected", lambda base, head: selected)
-    monkeypatch.setattr(ci_plan, "changed_files", lambda base, head: ["apps/go-cli/main.go"])
+    monkeypatch.setattr(ci_plan, "changed_files", lambda base, head: list(files))
+    monkeypatch.setattr(ci_plan, "ci_revisions", lambda env: ("", ""))
     assert ci_plan.main(["--base", "abc", "--head", "def"]) == 0
     return dict(line.split("=", 1) for line in out.read_text().splitlines())
 
@@ -265,3 +284,14 @@ def test_main_writes_each_jobs_task_cache_mode_and_the_tools_to_leave_out(
 
     outputs = plan_outputs(tmp_path, monkeypatch, SAVE_CACHE="true", TASK_CACHE="off")
     assert {j["task-cache"] for j in json.loads(outputs["matrix"])["include"]} == {"off"}
+
+
+def test_main_previews_a_pull_request_that_changes_a_deployment(tmp_path, monkeypatch) -> None:
+    def preview(event: str, *files: str) -> str:
+        return plan_outputs(tmp_path, monkeypatch, files, GITHUB_EVENT_NAME=event)["preview"]
+
+    pin = "environments/staging/shop/deployment.toml"
+    assert preview("pull_request", pin) == "true"
+    assert preview("pull_request", "apps/go-cli/main.go") == "false"
+    # Deploy pull requests preview; a push to main deploys instead.
+    assert preview("push", pin) == "false"

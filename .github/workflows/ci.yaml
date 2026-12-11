@@ -4,12 +4,15 @@
 # - lint: hk's file-local checks on changed files.
 # - test: one job per affected project, running its `test` task.
 # - codeql: one job per language whose code changed. Not in ci-ok.
-# - preview: previews each changed Deployment (preview.yaml).
+# - preview: previews each changed Deployment (preview.yaml), when the plan
+#   finds a changed `deployment.toml` on a pull request.
 # - ci-ok: the single required check, failing closed.
 # - prune-caches: on main, deletes the caches newer saves superseded.
 #
 # Only pushes to main and the weekly refresh save caches; the refresh keeps
-# live task cache entries from ageing out.
+# live task cache entries from ageing out. Cache key prefixes end in `/`:
+# main keeps the newest entry of each (prune-caches, ADR 34,
+# docs/REPORT.md#cache-budget).
 name: CI
 
 on:
@@ -47,8 +50,6 @@ env:
   SAVE_CACHE: >-
     ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push'
     || github.event_name == 'schedule' || inputs.refresh == true) }}
-  # renovate: datasource=github-releases depName=jdx/mise extractVersion=^v(?<version>.+)$
-  MISE_VERSION: "2026.12.3"
   # In the workspace: actions/cache silently skips paths with `..`.
   MISE_TASK_CACHE_DIR: ${{ github.workspace }}/.cache/mise-tasks
   CLICOLOR_FORCE: "1"
@@ -56,11 +57,6 @@ env:
   MISE_RUSTUP_HOME: ~/.local/share/mise/rustup
   # A tool change without a refreshed lock fails (ADR 30).
   MISE_LOCKED: "1"
-
-# `mise run` installs each job's tools, so mise-action uses `monorepo: false`.
-# Keep its install step: `cache_save_post` saves the tools afterwards.
-# Cache key prefixes end in `/`: main keeps the newest entry of each
-# (prune-caches, ADR 34, docs/REPORT.md#cache-budget).
 
 jobs:
   plan:
@@ -73,18 +69,14 @@ jobs:
       codeql: ${{ steps.plan.outputs.codeql }}
       codeql_any: ${{ steps.plan.outputs.codeql_any }}
       disable_tools: ${{ steps.plan.outputs.disable_tools }}
+      preview: ${{ steps.plan.outputs.preview }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # the merge base must be in the clone
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
-        with:
-          version: ${{ env.MISE_VERSION }}
-          monorepo: false # the plan task installs Python and uv
-          # Shared with the custom: test jobs, which save it: they install
-          # more tools, and mise-action saves only on a miss.
-          cache_key_prefix: mise-v6-custom/
-          cache_save: false
+      # The custom: test jobs save its tools: they install more, and
+      # mise-action saves only on a miss.
+      - uses: ./.github/actions/setup-mise
       # .github/scripts belongs to no project, so its tests run here.
       - name: Test .github/scripts
         run: mise run //scripts:test-planner
@@ -107,13 +99,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      # Audit saves it, with every linter and the audit tasks' tools.
+      - uses: ./.github/actions/setup-mise
         with:
-          version: ${{ env.MISE_VERSION }}
-          monorepo: false
-          # Audit's jobs save it, with every linter and the audit tasks' tools.
-          cache_key_prefix: mise-v6-lint/
-          cache_save: false
+          cache-key-prefix: mise-v6-lint/
       # Up front: parallel hk steps race installing a shared lazy tool.
       - name: Install the linters
         run: mise install --include-lazy
@@ -141,17 +130,15 @@ jobs:
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      - uses: ./.github/actions/setup-mise
         with:
-          version: ${{ env.MISE_VERSION }}
-          monorepo: false # `mise run` installs the project's tools
-          cache_key_prefix: mise-v6-${{ matrix.ecosystems }}/
-          cache_save: ${{ env.SAVE_CACHE }}
-          cache_save_post: true
+          cache-key-prefix: mise-v6-${{ matrix.ecosystems }}/
+          save: ${{ env.SAVE_CACHE }}
       - name: Restore caches
         uses: ./.github/actions/restore-caches
         with:
           project: ${{ matrix.project }}
+          project-key: ${{ matrix.project-key }}
           ecosystems: ${{ matrix.ecosystems }}
           save: ${{ env.SAVE_CACHE }}
       - name: ${{ matrix.task }}
@@ -170,6 +157,7 @@ jobs:
         uses: ./.github/actions/save-caches
         with:
           project: ${{ matrix.project }}
+          project-key: ${{ matrix.project-key }}
           ecosystems: ${{ matrix.ecosystems }}
           save: ${{ env.SAVE_CACHE }}
 
@@ -195,17 +183,13 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - if: matrix.build-mode != 'none'
-        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
-        env:
-          TOOLSET_HASH: ${{ hashFiles(format('toolsets/{0}.toml', matrix.language)) }}
+        uses: ./.github/actions/setup-mise
         with:
-          version: ${{ env.MISE_VERSION }}
-          monorepo: false
-          # Only the compiler, not the toolset's other tools.
-          install_args: ${{ matrix.language }}
-          cache_key_prefix: mise-v6-codeql-${{ matrix.language }}/${{ env.TOOLSET_HASH }}
-          cache_save: ${{ env.SAVE_CACHE }}
-          cache_save_post: true
+          install-args: ${{ matrix.language }} # the compiler, not the whole toolset
+          cache-key-prefix: >-
+            mise-v6-codeql-${{ matrix.language }}/${{
+            hashFiles(format('toolsets/{0}.toml', matrix.language)) }}
+          save: ${{ env.SAVE_CACHE }}
       - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           languages: ${{ matrix.language }}
@@ -215,11 +199,16 @@ jobs:
           category: /language:${{ matrix.language }}
 
   preview:
-    if: github.event_name == 'pull_request'
+    needs: plan
+    if: needs.plan.outputs.preview == 'true'
+    # Every permission a job in deployment.yaml declares, as GitHub checks
+    # skipped jobs too; each job takes only its own.
     permissions:
       contents: read
-      id-token: write # the app's tasks may log in with the job's OIDC token
-      pull-requests: write # comment the preview
+      id-token: write
+      pages: write
+      pull-requests: write
+      issues: write
     # Needed for environment secrets. There are no repository secrets, so
     # each job gets only its environment's FNOX_AGE_KEY.
     # jactionlint ignore=secrets-inherit
@@ -233,39 +222,18 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          sparse-checkout: .github/actions
-      # Before the check, so passing projects' results save even if one failed.
-      - name: Save the task cache
-        uses: ./.github/actions/save-task-cache
-        with:
-          save: ${{ env.SAVE_CACHE == 'true' && needs.test.result != 'skipped' }}
-      # Fail closed: tests may skip only when the plan selected nothing.
+      # Fail closed: tests may skip only when the plan selected nothing, and
+      # the preview only when it found no changed deployment.toml.
       - name: Check that every needed job passed
         env:
-          PLAN: ${{ needs.plan.result }}
-          LINT: ${{ needs.lint.result }}
-          TEST: ${{ needs.test.result }}
-          PREVIEW: ${{ needs.preview.result }}
-          DEPLOYMENTS: ${{ needs.preview.outputs.any }}
-          PREVIEWED: ${{ needs.preview.outputs.previewed }}
-          EVENT: ${{ github.event_name }}
-          SELECTED: ${{ needs.plan.outputs.any }}
-        run: |
-          echo "plan: $PLAN, lint: $LINT, test: $TEST, preview: $PREVIEW"
-          echo "Projects selected: ${SELECTED:-unknown}; Deployments changed: ${DEPLOYMENTS:-unknown}"
-          [ "$PLAN" = success ] || { echo "The plan job did not pass"; exit 1; }
-          [ "$LINT" = success ] || { echo "The lint job did not pass"; exit 1; }
-          case "$SELECTED/$TEST" in
-            true/success | false/skipped) ;;
-            *) echo "The test jobs ended with '$TEST', but the plan selected projects: '$SELECTED'"; exit 1 ;;
-          esac
-          case "$EVENT/$PREVIEW/$DEPLOYMENTS/$PREVIEWED" in
-            pull_request/success/false/ | pull_request/success/true/true | */skipped//) ;;
-            pull_request/*) echo "The preview ended with '$PREVIEW' (previewed: '$PREVIEWED')"; exit 1 ;;
-            *) echo "The preview ran on a $EVENT event, ending with '$PREVIEW'"; exit 1 ;;
-          esac
+          GOT: >-
+            plan ${{ needs.plan.result }}, lint ${{ needs.lint.result }},
+            test ${{ needs.test.result }}, preview ${{ needs.preview.result }}
+          WANT: >-
+            plan success, lint success,
+            test ${{ needs.plan.outputs.any == 'true' && 'success' || 'skipped' }},
+            preview ${{ needs.plan.outputs.preview == 'true' && 'success' || 'skipped' }}
+        run: test "$GOT" = "$WANT"
 
   prune-caches:
     # After every job that saves, so each key prefix keeps only main's newest.

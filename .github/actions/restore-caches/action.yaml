@@ -1,11 +1,14 @@
 name: Restore caches
 description: >-
-  Restore the caches a project's job uses: the shared mise task cache, and the
+  Restore the caches a project's job uses: its own mise task cache, and the
   package and build caches of every ecosystem in the task's closure. Saving
   happens in save-caches, on main only.
 inputs:
   project:
     description: The project's directory, such as apps/py-cli
+    required: true
+  project-key:
+    description: The project as one cache key segment, such as apps:py-cli (from ci_plan.py)
     required: true
   ecosystems:
     description: Ecosystems in the task's closure, joined by "-" (from ci_plan.py)
@@ -16,21 +19,13 @@ inputs:
 runs:
   using: composite
   steps:
-    # One task cache for the whole repository, merged on main by ci-ok.
+    # The project's own task cache: the newest its jobs on main saved.
     - name: mise task cache
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ env.MISE_TASK_CACHE_DIR }}
-        key: mise-tasks-${{ github.sha }}
-        # The newest save for this commit, else the newest at all.
-        restore-keys: |
-          mise-tasks-${{ github.sha }}-
-          mise-tasks-
-    # save-caches uploads only the entries written after this, so each
-    # project's artifact holds its own results, not a copy of the cache.
-    - name: Mark the restored task cache
-      shell: bash
-      run: touch "$RUNNER_TEMP/mise-tasks-restored"
+        key: mise-tasks-${{ inputs.project-key }}/${{ github.sha }}
+        restore-keys: mise-tasks-${{ inputs.project-key }}/
     # Package stores are complete whichever project saved them: key on the lockfile.
     - name: uv cache
       if: contains(format('-{0}-', inputs.ecosystems), '-uv-')

@@ -6,6 +6,7 @@ Date: 2026-12-10
 
 Accepted. Amends [ADR 8](0008-cache-rust-builds-with-rust-cache.md) and
 [ADR 19](0019-audit-through-hk-and-report-to-code-scanning.md).
+Amended by [ADR 36](0036-cache-tasks-per-project-and-preview-only-changed-deployments.md).
 
 ## Context
 

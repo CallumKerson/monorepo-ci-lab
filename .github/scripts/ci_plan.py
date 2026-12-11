@@ -14,9 +14,12 @@ plus Actions when a workflow or action changed. A full run with
 `--changes-base` (a push's `before`, in Actions) picks languages from the
 push's changes.
 
-Each test job restores its `ecosystems`' caches and runs with its
-`task-cache` mode, from `SAVE_CACHE` and `TASK_CACHE`. Outputs go to
-$GITHUB_OUTPUT when it is set.
+`preview` is "true" on a pull request that changes a Deployment's
+`deployment.toml`, so CI previews it.
+
+Each test job restores its `ecosystems`' caches and its own task cache,
+keyed by `project-key`, and runs with its `task-cache` mode, from
+`SAVE_CACHE` and `TASK_CACHE`. Outputs go to $GITHUB_OUTPUT when it is set.
 
 Usage: mise run //scripts:plan -- [--base REV [--head REV]] [--changes-base REV]
 
@@ -31,6 +34,7 @@ import subprocess
 import sys
 import tomllib
 from collections.abc import Iterable, Mapping
+from pathlib import PurePosixPath
 
 # `git hash-object -t tree /dev/null`: the same in every repository.
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
@@ -40,6 +44,13 @@ LINT_TOOLS = os.path.join(os.path.dirname(__file__), "../../.config/mise/conf.d/
 def task_dir(task: str) -> str:
     """`//apps/web-ui:test` -> `apps/web-ui`."""
     return task.removeprefix("//").rsplit(":", 1)[0]
+
+
+def cache_segment(project: str) -> str:
+    """`apps/shop/web` -> `apps:shop:web`: one cache key segment, so no
+    project's key prefix starts another's. A project's path has no `:`, which
+    ends it in a task name."""
+    return project.replace("/", ":")
 
 
 def ecosystems_of(task: Mapping) -> str:
@@ -67,7 +78,12 @@ def plan(tasks: Iterable[Mapping]) -> dict:
     run_by_others = {dep["name"] for task in tasks for dep in task["dependencies"]}
     return {
         "include": [
-            {"project": task_dir(t["name"]), "task": t["name"], "ecosystems": ecosystems_of(t)}
+            {
+                "project": task_dir(t["name"]),
+                "project-key": cache_segment(task_dir(t["name"])),
+                "task": t["name"],
+                "ecosystems": ecosystems_of(t),
+            }
             for t in sorted(tasks, key=lambda t: t["name"])
             if t["name"] not in run_by_others
         ]
@@ -107,6 +123,14 @@ def codeql_languages(files: Iterable[str]) -> dict:
             for language in sorted(languages)
         ]
     }
+
+
+DEPLOYMENTS = "environments/*/*/deployment.toml"
+
+
+def changes_deployment(files: Iterable[str]) -> bool:
+    """Whether a Deployment's `deployment.toml` is among the changed files."""
+    return any(PurePosixPath(f).full_match(DEPLOYMENTS) for f in files)
 
 
 def untested_projects(graph: Mapping, tasks: Iterable[str]) -> list[str]:
@@ -255,8 +279,10 @@ def main(argv: list[str]) -> int:
             for job in plan(selected["tasks"])["include"]
         ]
     }
+    files = changed_files(*revisions)
     changes = codeql_revisions(revisions, args.head, args.changes_base if full else "")
-    codeql = codeql_languages(changed_files(*changes))
+    codeql = codeql_languages(files if changes == revisions else changed_files(*changes))
+    preview = os.environ.get("GITHUB_EVENT_NAME") == "pull_request" and changes_deployment(files)
 
     print(json.dumps({"matrix": matrix, "codeql": codeql}, indent=2))
     if out := os.environ.get("GITHUB_OUTPUT"):
@@ -267,6 +293,7 @@ def main(argv: list[str]) -> int:
             f.write(f"codeql={json.dumps(codeql)}\n")
             f.write(f"codeql_any={'true' if codeql['include'] else 'false'}\n")
             f.write(f"disable_tools={lint_tools()}\n")
+            f.write(f"preview={'true' if preview else 'false'}\n")
     return 0
 
 

@@ -26,8 +26,6 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # renovate: datasource=github-releases depName=jdx/mise extractVersion=^v(?<version>.+)$
-  MISE_VERSION: "2026.12.3"
   CLICOLOR_FORCE: "1"
 
 jobs:
@@ -49,10 +47,8 @@ jobs:
         with:
           ref: ${{ github.event.repository.default_branch }}
           fetch-depth: 0 # git-cliff reads the whole history and every tag
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      - uses: ./.github/actions/setup-mise
         with:
-          version: ${{ env.MISE_VERSION }}
-          monorepo: false # `mise run //release:...` installs git-cliff and Python
           cache: false # publishes releases, so trust no cache
       - name: Get a token for the release app
         id: app
@@ -93,12 +89,7 @@ jobs:
           ref: ${{ github.event.repository.default_branch }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
-        with:
-          version: ${{ env.MISE_VERSION }}
-          monorepo: false
-          cache_key_prefix: mise-v6-custom/ # saved only by CI, on main
-          cache_save: false
+      - uses: ./.github/actions/setup-mise
       - name: Get a token for the release app
         id: app
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
@@ -135,21 +126,29 @@ jobs:
         include: ${{ fromJSON(needs.plan.outputs.assets) }}
     name: assets ${{ matrix.tag }}
     steps:
+      # setup-mise from this workflow's commit, as the tag's may predate it,
+      # and the tag apart in tag/, so its tree stays clean for the build.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/actions
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: refs/tags/${{ matrix.tag }}
+          path: tag
           persist-credentials: false
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      - uses: ./.github/actions/setup-mise
         with:
-          version: ${{ env.MISE_VERSION }}
-          monorepo: false
           cache: false # published artefacts
       - name: Build
+        working-directory: tag
         env:
           ROOT: ${{ matrix.root }}
           TASK: ${{ matrix.task }}
         run: mise run -q "//$ROOT:$TASK"
       - name: Attach the artefacts to the release
+        working-directory: tag
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -181,12 +180,7 @@ jobs:
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false # deploy.py pushes as the app
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
-        with:
-          version: ${{ env.MISE_VERSION }}
-          monorepo: false # `mise run //deploy:open` installs Python and uv
-          cache_key_prefix: mise-v6-custom/ # saved only by CI, on main
-          cache_save: false
+      - uses: ./.github/actions/setup-mise
       - name: Get a token for the release app
         id: app
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
