@@ -3,8 +3,8 @@
 ## Checks
 
 - `mise run '//...:test'` runs every project's type checks, lint and tests.
-- `mise run --affected test` runs them only for the projects your branch
-  changes, plus every project that depends on them.
+- `mise run test:affected` runs them only for the projects your branch
+  changes since `main`, plus every project that depends on them.
 - `mise run '//apps/shop:test'` runs a whole app group (see
   [App groups](#app-groups)).
 - To run several tasks at once, separate them with `:::`:
