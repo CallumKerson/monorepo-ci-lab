@@ -250,8 +250,9 @@ def test_a_release_without_deploy_tasks_fails(
     deployment("production", "site", "0.9.0", stack=False)
 
     assert check(monkeypatch, capsys) == [
-        f"environments/{where}: {app} 0.9.0's release has no deploy tasks (preview and"
-        " deploy, or pages): pin a newer release, or leave version out until one exists"
+        f"environments/{where}: {app} 0.9.0's release isn't deployable (it needs"
+        " `preview` and `deploy` tasks, or a `pages` task): pin a newer release, or leave"
+        " version out until one exists"
         for where, app in (("production/site", "site"), ("staging/shop", "shop"))
     ]
 
@@ -308,8 +309,9 @@ def test_a_release_s_file_that_mise_skips_doesn_t_count(
     deployment("staging", "shop", "1.2.0")
 
     assert check(monkeypatch, capsys) == [
-        "environments/staging/shop: shop 1.2.0's release has no deploy tasks (preview and"
-        " deploy, or pages): pin a newer release, or leave version out until one exists"
+        "environments/staging/shop: shop 1.2.0's release isn't deployable (it needs"
+        " `preview` and `deploy` tasks, or a `pages` task): pin a newer release, or leave"
+        " version out until one exists"
     ]
 
 
@@ -336,8 +338,9 @@ def test_a_release_without_deploy_tasks_fails_in_a_shallow_clone_without_tags(
     calls = Calls(monkeypatch)
 
     assert check(monkeypatch, capsys) == [
-        "environments/staging/shop: shop 0.9.0's release has no deploy tasks (preview and"
-        " deploy, or pages): pin a newer release, or leave version out until one exists"
+        "environments/staging/shop: shop 0.9.0's release isn't deployable (it needs"
+        " `preview` and `deploy` tasks, or a `pages` task): pin a newer release, or leave"
+        " version out until one exists"
     ]
     # Every pin's tag in one fetch, one commit deep, so the clone stays shallow.
     [fetch] = calls.git("fetch")
@@ -523,7 +526,6 @@ def test_a_deployment_describes_how_it_deploys(repo: Path) -> None:
         "environment": "production",
         "version": "1.0.0",
         "tag": "shop-v1.0.0",
-        "kind": "pulumi",
         "root": "apps/shop",
         **deploy.stage_plan(apps["shop"], "production", "drift"),
     }
@@ -532,7 +534,6 @@ def test_a_deployment_describes_how_it_deploys(repo: Path) -> None:
         "environment": "staging",
         "version": "2.0.0",
         "tag": "site-v2.0.0",
-        "kind": "pages",
         "root": "apps/site",
         **deploy.stage_plan(apps["site"], "staging", "deploy"),
     }
@@ -814,7 +815,6 @@ def entry(
         "environment": environment,
         "version": version,
         "tag": tag,
-        "kind": found.kind,
         "root": found.root,
         **deploy.stage_plan(found, environment, stage),
     }
@@ -1573,9 +1573,8 @@ def test_issue_comments_on_the_open_one(
 
     cli(monkeypatch, "issue", "drift", "shop", "production", "1.0.0")
 
-    [listed] = [c["args"] for c in issues.calls if c["args"][:2] == ["issue", "list"]]
-    search = listed[listed.index("--search") + 1]
-    assert search == '"Drift check failed: shop in production" in:title'
+    # Listed, not searched: search lags behind a just-opened issue.
+    assert all("--search" not in c["args"] for c in issues.calls)
     [(args, stdin)] = writes(issues)
     assert args[:3] == ["issue", "comment", "4"]
     assert "differs from its stack" in stdin

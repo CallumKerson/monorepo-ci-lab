@@ -241,7 +241,9 @@ cache = { enabled = true }
 # --- Release builds -----------------------------------------------------------
 # The release workflow uploads whatever `build` or `binary` leaves in dist/.
 # `binary` cross-compiles for linux-x64 and darwin-arm64; Rust uses zig for
-# the macOS stubs, so needs no Apple SDK.
+# the macOS stubs, so needs no Apple SDK. Each binary is named
+# `<app>-<platform>`, after the app's directory: the release workflow signs
+# the files matching `<app>-*`.
 [task_templates."go:binary"]
 env = { CGO_ENABLED = "0" }
 run = """
@@ -261,7 +263,7 @@ rm -rf dist && mkdir dist
 for target in x86_64-unknown-linux-gnu aarch64-apple-darwin; do
   rustup target add "$target"
   cargo zigbuild --release --locked --target "$target"
-  cp "$CARGO_TARGET_DIR/$target/release/$crate" "dist/$crate-$target"
+  cp "$CARGO_TARGET_DIR/$target/release/$crate" "dist/$(basename "$PWD")-$target"
 done
 """
 
@@ -274,8 +276,9 @@ run = "rm -rf dist && vite build"
 
 # --- Deploying ----------------------------------------------------------------
 # An app with `preview` and `deploy` tasks (or `pages`) is deployable. The
-# deploy tooling sets DEPLOY_ENVIRONMENT, DEPLOY_GITHUB_ENVIRONMENT and
-# DEPLOY_PREVIEW_GITHUB_ENVIRONMENT. Tasks:
+# deploy tooling sets DEPLOY_ENVIRONMENT, DEPLOY_GITHUB_ENVIRONMENT,
+# DEPLOY_PREVIEW_GITHUB_ENVIRONMENT and DEPLOY_DEPLOYMENT_DIR (the
+# Deployment's directory in environments/). Tasks:
 #
 # - `preview`, `drift` (optional): read-only.
 # - `deploy`; `smoke` (optional) must pass before promotion.

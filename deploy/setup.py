@@ -194,9 +194,7 @@ def setup(environment: str, app: str, new_keys: str = "false") -> None:
         sys.exit(f"{app} isn't an app")
     found = apps[app]
     if not found.deployable:
-        sys.exit(
-            f"{app} isn't deployable (it needs `preview` and `deploy` tasks, or a `pages` task)"
-        )
+        sys.exit(f"{app} isn't deployable (it needs {deploy.DEPLOY_TASKS})")
     if "GH_TOKEN" not in os.environ:
         os.environ["GH_TOKEN"] = conventions.run("gh", "auth", "token").strip()
     branches = config.get(environment, {}).get("branches")

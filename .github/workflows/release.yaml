@@ -200,7 +200,8 @@ jobs:
     # Signs keylessly in a job that can't change the release, as packslip
     # recommends; packslip-upload attaches the bundle.
     needs: [plan, assets]
-    if: ${{ !cancelled() && needs.plan.outputs.binaries != '[]' }}
+    # Only binaries that were attached: a failed assets job left some out.
+    if: ${{ !cancelled() && needs.plan.outputs.binaries != '[]' && needs.assets.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -231,7 +232,8 @@ jobs:
 
   packslip-upload:
     needs: [plan, packslip]
-    if: ${{ !cancelled() && needs.plan.outputs.binaries != '[]' }}
+    # Each bundle packslip made, even if another failed.
+    if: ${{ !cancelled() && needs.packslip.result != 'skipped' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

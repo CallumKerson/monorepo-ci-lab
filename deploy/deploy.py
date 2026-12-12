@@ -21,6 +21,8 @@ from typing import Any
 import release_conventions as conventions
 
 ENVIRONMENTS = Path("environments")
+# What makes an app deployable (App.kind), as messages say it.
+DEPLOY_TASKS = "`preview` and `deploy` tasks, or a `pages` task"
 ORDER_FILE = ENVIRONMENTS / "environments.toml"
 SECRETS_FILE = "fnox.toml"
 # One per GitHub environment of a Deployment.
@@ -280,10 +282,7 @@ def problems(apps: Mapping[str, conventions.App]) -> list[str]:
             continue
         app = apps[d.app]
         if app.kind is None:
-            lines.append(
-                f"{where}{d.app} isn't deployable"
-                " (it needs `preview` and `deploy` tasks, or a `pages` task)"
-            )
+            lines.append(f"{where}{d.app} isn't deployable (it needs {DEPLOY_TASKS})")
             continue
         stack = f"Pulumi.{d.environment}.yaml"
         if app.kind == "pulumi" and not (d.path / stack).exists():
@@ -305,8 +304,8 @@ def problems(apps: Mapping[str, conventions.App]) -> list[str]:
             lines.append(where + released)
         elif not app.with_tasks(released).deployable:
             lines.append(
-                f"{where}{d.app} {d.version}'s release has no deploy tasks (preview and deploy,"
-                " or pages): pin a newer release, or leave version out until one exists"
+                f"{where}{d.app} {d.version}'s release isn't deployable (it needs {DEPLOY_TASKS}):"
+                " pin a newer release, or leave version out until one exists"
             )
     deployed = {d.app for d in found}
     needs = {"pulumi": "`preview` and `deploy` tasks", "pages": "a `pages` task"}
@@ -372,7 +371,6 @@ def describe(
         "environment": deployment.environment,
         "version": deployment.version,
         "tag": release_tag(deployment, tags),
-        "kind": app.kind,
         "root": app.root,
         **stage_plan(app, deployment.environment, name),
     }
@@ -706,14 +704,20 @@ ISSUES = {
 }
 
 
+def open_issues() -> list[dict[str, Any]]:
+    """Every open issue's number, title and URL. Listed rather than searched:
+    search is indexed with a lag, so a second failure soon after the first
+    would miss its issue and open another."""
+    fields = ("--state", "open", "--limit", "1000", "--json", "number,title,url")
+    return json.loads(conventions.gh("issue", "list", *fields))
+
+
 def issue(stage: str, app: str, environment: str, version: str) -> None:
     """Open an issue about the Deployment's failed `stage`, or comment on it; emit it."""
     run = f"see [the run]({run_url()})"
     values = {"app": app, "environment": environment, "version": version, "run": run}
     title, text = (template.format(**values) for template in ISSUES[stage])
-    search = ("--search", f'"{title}" in:title', "--json", "number,title,url")
-    listed = conventions.gh("issue", "list", "--state", "open", *search)
-    same = next((i for i in json.loads(listed) if i["title"] == title), None)
+    same = next((i for i in open_issues() if i["title"] == title), None)
     if same is None:
         url = conventions.gh("issue", "create", "--title", title, "--body-file", "-", input=text)
         same = {"number": int(url.strip().rsplit("/", 1)[1]), "url": url.strip()}
@@ -738,12 +742,7 @@ def resolve(stage: str, app: str, environment: str) -> None:
     """Close the Deployment's open failure issues that `stage` passing fixes,
     each with a comment linking this run; emit their numbers."""
     titles = [failure_title(failed, app, environment) for failed in RESOLVES[stage]]
-    fields = ("--state", "open", "--limit", "1000", "--json", "number,title,url")
-    found = [
-        i
-        for i in json.loads(conventions.gh("issue", "list", *fields))
-        if any(title.fullmatch(i["title"]) for title in titles)
-    ]
+    found = [i for i in open_issues() if any(title.fullmatch(i["title"]) for title in titles)]
     what = {"deploy": "deploy to", "drift": "drift check in"}[stage]
     text = f"{app}'s {what} {environment} passed: see [the run]({run_url()})."
     for i in found:
