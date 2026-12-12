@@ -93,8 +93,16 @@ dependencies = [
     { name = "release-conventions" },
 ]
 
+[package.dev-dependencies]
+dev = [
+    { name = "pytest" },
+]
+
 [package.metadata]
 requires-dist = [{ name = "release-conventions", editable = "libs/release-conventions" }]
+
+[package.metadata.requires-dev]
+dev = [{ name = "pytest", specifier = "==9.2.0" }]
 
 [[package]]
 name = "dill"
@@ -476,8 +484,16 @@ dependencies = [
     { name = "release-conventions" },
 ]
 
+[package.dev-dependencies]
+dev = [
+    { name = "pytest" },
+]
+
 [package.metadata]
 requires-dist = [{ name = "release-conventions", editable = "libs/release-conventions" }]
+
+[package.metadata.requires-dev]
+dev = [{ name = "pytest", specifier = "==9.2.0" }]
 
 [[package]]
 name = "release-conventions"

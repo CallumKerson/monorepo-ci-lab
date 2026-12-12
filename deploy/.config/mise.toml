@@ -133,13 +133,20 @@ flag "--new-keys" help="Replace every FNOX_AGE_KEY, even ones the file and GitHu
 '''
 run = 'uv run --frozen setup.py "${usage_environment?}" "${usage_app?}" "${usage_new_keys:-false}"'
 
+[tasks.typecheck]
+description = "Type-check deploy.py, setup.py and the tests"
+run = "uv run --frozen ty check *.py tests"
+# The libraries' type checks put their code in this and the tests' cache keys (ADR 4).
+depends = ["^typecheck"]
+sources = ["*.py", "tests/**/*.py", "pyproject.toml", "@group:py"]
+outputs = []
+cache = { enabled = true }
+
 [tasks.test]
 description = "Tests for deploy.py and setup.py, against throwaway repositories"
 tools = { fnox = "1.52.0", age = "1.4.0" }
-run = "uv run --frozen --with pytest==9.2.0 pytest -q --junit-xml=reports/pytest.junit.xml tests"
-# The libraries' type checks put their code in this task's cache key (ADR 4).
-depends = ["^typecheck"]
-env = { PYTHONPATH = "." }
+run = "uv run --frozen pytest --junit-xml=reports/pytest.junit.xml tests"
+depends = [":typecheck"]
 sources = ["*.py", "tests/**/*.py", "pyproject.toml", ".config/mise.toml", "../toolsets/python.toml", "@group:py"]
 outputs = ["reports/pytest.junit.xml"]
 cache = { enabled = true }

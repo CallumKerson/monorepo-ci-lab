@@ -35,11 +35,17 @@ dependency without a declared edge, and the task cache follows it through
   title, the changelog heading (`changelog_heading`, `heads_release`,
   `changelog_sections`), and the helpers `run`, `gh` and `emit`. Its fake
   `gh` for tests is `release_conventions.fake_gh`.
+- **A convention lives there whichever tool reads it.** Some, such as the
+  release title, only `release.py` reads today. Keeping every naming rule
+  together means one place says how a release is named, and a second
+  reader needs no move.
 - **`release/` and `deploy/` are uv workspace members** whose
   `pyproject.toml` depends on it. That manifest edge replaces the declared
-  edge, the `PYTHONPATH` entry and the cross-project `sources`. Their test
-  tasks depend on `^typecheck`, so the library's code is in their cache
-  keys ([ADR 4](0004-declare-edges-mise-cannot-infer.md)).
+  edge, the `PYTHONPATH` entry and the cross-project `sources`. Each gets
+  a `typecheck` task that depends on `^typecheck`, and its tests depend on
+  that, so the library's code is in their cache keys
+  ([ADR 4](0004-declare-edges-mise-cannot-infer.md)). Their tests take
+  pytest from their own locked dev group.
 - **Amends ADR 21:** shared tooling may depend on libraries too. Apps
   still may not be depended on.
 - **Amends ADR 32:** the one `gh()` helper lives in the library, not in
@@ -58,7 +64,16 @@ dependency without a declared edge, and the task cache follows it through
   selects `release/`, `deploy/` and `environments/`, which scenario 33
   proves.
 - The release and deploy tasks run in the uv workspace's environment, with
-  `uv run --frozen`, instead of `--no-project`.
+  `uv run --frozen`, instead of `--no-project`. So jobs that hold the
+  release app's token or `FNOX_AGE_KEY` now install packages, all hash
+  locked in `uv.lock`, and build the library. uv builds it with its bundled
+  backend only while uv's version matches the `uv_build` pin; otherwise it
+  would fetch `uv_build` from PyPI, unhashed, in those jobs. Renovate
+  updates uv and `uv_build` in one pull request so the two stay matched.
+- `fake_gh` ships in the library's runtime package, so the bots import a
+  package holding a test double. It is 79 lines that only run when a test
+  puts it on `PATH`; a separate test-only package for it was rejected as
+  more machinery than it saves.
 
 ## Links
 

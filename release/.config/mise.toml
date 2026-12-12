@@ -20,12 +20,19 @@ description = "Create a GitHub release for each merged release that has none, an
 tools = { gh = "2.106.1" }
 run = "uv run --frozen release.py publish"
 
+[tasks.typecheck]
+description = "Type-check release.py and the tests"
+run = "uv run --frozen ty check *.py tests"
+# The libraries' type checks put their code in this and the tests' cache keys (ADR 4).
+depends = ["^typecheck"]
+sources = ["*.py", "tests/**/*.py", "pyproject.toml", "@group:py"]
+outputs = []
+cache = { enabled = true }
+
 [tasks.test]
 description = "Tests for release.py, against git-cliff in throwaway repositories"
-run = "uv run --frozen --with pytest==9.2.0 pytest -q --junit-xml=reports/pytest.junit.xml tests"
-# The libraries' type checks put their code in this task's cache key (ADR 4).
-depends = ["^typecheck"]
-env = { PYTHONPATH = "." }
+run = "uv run --frozen pytest --junit-xml=reports/pytest.junit.xml tests"
+depends = [":typecheck"]
 sources = ["*.py", "tests/**/*.py", "cliff.toml", "pyproject.toml", ".config/mise.toml", "../toolsets/python.toml", "@group:py"]
 outputs = ["reports/pytest.junit.xml"]
 cache = { enabled = true }

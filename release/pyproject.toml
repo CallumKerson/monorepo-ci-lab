@@ -4,6 +4,14 @@ version = "0.1.0"
 requires-python = ">=3.14"
 dependencies = ["release-conventions"]
 
+[dependency-groups]
+dev = ["pytest==9.2.0"]
+
+[tool.pytest.ini_options]
+addopts = "-q"
+# The tests import the scripts as modules.
+pythonpath = ["."]
+
 [tool.uv]
 package = false  # scripts run in place, not an installed package
 

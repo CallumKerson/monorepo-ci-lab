@@ -141,7 +141,12 @@ def release_title(name: str, version: str) -> str:
 
 def changelog_heading(name: str, version: str) -> str:
     """The heading of `version`'s section in the app's changelog."""
-    return f"{name} [v{version}]({release_url(name, version)})"
+    return f"{_heading_start(name, version)}({release_url(name, version)})"
+
+
+def _heading_start(name: str, version: str) -> str:
+    # The heading without its link, which changes if the repository moves.
+    return f"{name} [v{version}]"
 
 
 def changelog_sections(changelog: str) -> list[tuple[str, str]]:
@@ -152,4 +157,4 @@ def changelog_sections(changelog: str) -> list[tuple[str, str]]:
 
 def heads_release(heading: str, name: str, version: str) -> bool:
     """Whether a changelog section with this heading is `version`'s."""
-    return heading.startswith(f"{name} [v{version}]")
+    return heading.startswith(_heading_start(name, version))

@@ -11,7 +11,7 @@ import subprocess
 import sys
 import tempfile
 import tomllib
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Generator, Iterable, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -107,7 +107,7 @@ def first_line(text: str | None) -> str:
 
 
 @contextmanager
-def worktree(ref: str) -> Iterator[Path]:
+def worktree(ref: str) -> Generator[Path]:
     """A temporary detached worktree of `ref`, removed afterwards."""
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp).resolve() / "tree"
@@ -570,7 +570,8 @@ def write_log(log: Path, output: str, code: int) -> None:
     (log / "outcome").write_text(("success" if code == 0 else "failure") + "\n")
 
 
-# Not the key, deploy's own Python path, or mise's arguments for `run`.
+# Not the key, a Python path set for the tooling (or by the caller), or
+# mise's arguments for `run`.
 NOT_FOR_TASKS = re.compile(r"FNOX_AGE_KEY$|PYTHONPATH$|usage_")
 
 
