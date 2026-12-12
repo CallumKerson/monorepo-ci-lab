@@ -38,7 +38,8 @@ on:
         options: ["on", "off"]
         default: "on"
 
-# Deploy pull requests queue: cancelling a Pulumi preview can lock the stack.
+# Deploy pull requests queue: cancelling a preview can leave an app's
+# deploy state locked (a Pulumi stack, for one).
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' && !startsWith(github.head_ref, 'deploy/') }}
