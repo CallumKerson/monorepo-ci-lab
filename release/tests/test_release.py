@@ -1,3 +1,4 @@
+import json
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -75,23 +76,25 @@ def prepare_on_branch(repo: dict[str, list[str]], name: str) -> str:
 
 
 def prepare_package_on_branch(name: str, roots: list[str], root: str) -> str:
-    git("switch", "-q", "-c", f"release/{name}", "main")
+    git("switch", "-q", "-c", conventions.release_branch(name), "main")
     notes = release.prepare(name, roots, root)
     version = release.recorded_version(root)
+    assert version is not None
     git("add", "-A")
     # The title the release workflow gives the pull request and its commit.
-    git("commit", "-q", "-m", f"chore(release): {name} v{version}")
+    git("commit", "-q", "-m", conventions.release_title(name, version))
     git("switch", "-q", "main")
     return notes
 
 
 def squash_merge(name: str) -> None:
     """Merge a release branch as GitHub does: one new commit on main."""
-    title = git("log", "-1", "--format=%s", f"release/{name}").strip()
-    git("merge", "-q", "--squash", f"release/{name}")
+    branch = conventions.release_branch(name)
+    title = git("log", "-1", "--format=%s", branch).strip()
+    git("merge", "-q", "--squash", branch)
     # GitHub adds the pull request number to the title.
     git("commit", "-q", "-m", f"{title} (#1)")
-    git("branch", "-q", "-D", f"release/{name}")  # as GitHub does on merge
+    git("branch", "-q", "-D", branch)  # as GitHub does on merge
 
 
 def tag_releases(packages: dict[str, str] = PACKAGES) -> list[str]:
@@ -493,7 +496,31 @@ def test_plan_writes_its_github_output(
 
     release.main()
 
-    assert out.read_text() == 'releases=[{"package": "app", "version": "0.1.0"}]\n'
+    pull_request = {
+        "package": "app",
+        "version": "0.1.0",
+        "tag": "app-v0.1.0",
+        "branch": "release/app",
+        "title": "chore(release): app v0.1.0",
+    }
+    assert out.read_text() == f"releases={json.dumps([pull_request])}\n"
+
+
+def test_a_merged_release_pull_request_is_found_by_the_title_plan_gave_it(
+    repo: dict[str, list[str]],
+) -> None:
+    commit("apps/app/file", "feat: first feature")
+    planned = release.release_pull_request("app", release.plan(repo)["app"])
+    git("switch", "-q", "-c", planned["branch"], "main")
+    release.prepare("app", repo["app"], PACKAGES["app"])
+    git("add", "-A")
+    git("commit", "-q", "-m", planned["title"])
+    git("switch", "-q", "main")
+    git("merge", "-q", "--squash", planned["branch"])
+    git("commit", "-q", "-m", f"{planned['title']} (#7)")
+
+    assert release.release_commit("app", planned["version"]) == head()
+    assert [r["tag"] for r in release.releases(PACKAGES)] == [planned["tag"]]
 
 
 def test_the_package_s_own_scope_is_left_out_of_its_changelog(

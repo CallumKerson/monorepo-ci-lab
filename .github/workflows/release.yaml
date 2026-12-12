@@ -82,7 +82,7 @@ jobs:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.releases) }}
-    name: ${{ matrix.package }} ${{ matrix.version }}
+    name: ${{ matrix.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -106,9 +106,9 @@ jobs:
         with:
           token: ${{ steps.app.outputs.token }}
           sign-commits: true # as the app, for "require signed commits" rules
-          branch: release/${{ matrix.package }}
-          title: "chore(release): ${{ matrix.package }} v${{ matrix.version }}"
-          commit-message: "chore(release): ${{ matrix.package }} v${{ matrix.version }}"
+          branch: ${{ matrix.branch }}
+          title: ${{ matrix.title }}
+          commit-message: ${{ matrix.title }}
           body-path: ${{ runner.temp }}/release-notes.md
           delete-branch: true
 

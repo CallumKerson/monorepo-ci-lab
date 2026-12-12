@@ -32,6 +32,7 @@ from release_conventions import (
     find_apps,
     gh,
     heads_release,
+    release_branch,
     release_title,
     run,
     tag,
@@ -269,9 +270,21 @@ def published(
     return {"assets": assets, "binary": binary, "deployable": having(lambda app: app.deployable)}
 
 
+def release_pull_request(name: str, version: str) -> dict[str, str]:
+    """What the release workflow needs to open `version`'s release pull request:
+    its branch, its title (and its commit's), and the tag the release gets."""
+    return {
+        "package": name,
+        "version": version,
+        "tag": tag(name, version),
+        "branch": release_branch(name),
+        "title": release_title(name, version),
+    }
+
+
 def plan_command(packages: Mapping[str, str]) -> None:
     pending = plan(package_roots(project_graph(), packages))
-    emit("releases", [{"package": n, "version": v} for n, v in pending.items()])
+    emit("releases", [release_pull_request(n, v) for n, v in pending.items()])
 
 
 def prepare_command(packages: Mapping[str, str], name: str) -> None:

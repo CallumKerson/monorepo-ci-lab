@@ -134,6 +134,11 @@ def release_url(name: str, version: str) -> str:
     return f"https://github.com/{repository()}/releases/tag/{tag(name, version)}"
 
 
+def release_branch(name: str) -> str:
+    """The branch of the app's release pull request."""
+    return f"release/{name}"
+
+
 def release_title(name: str, version: str) -> str:
     """The title of the release pull request for `version`, and of its commit."""
     return f"chore(release): {name} v{version}"

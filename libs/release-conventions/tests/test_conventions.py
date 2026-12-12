@@ -158,5 +158,6 @@ def test_changelog_sections_are_each_heading_and_body() -> None:
     ]
 
 
-def test_a_release_title_names_the_app_and_version() -> None:
+def test_a_release_pull_request_names_the_app_and_version() -> None:
+    assert conventions.release_branch("app") == "release/app"
     assert conventions.release_title("app", "1.2.0") == "chore(release): app v1.2.0"
