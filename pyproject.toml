@@ -23,8 +23,11 @@ package = false
 members = [
   "libs/py-common",
   "libs/cloudflare-worker",
+  "libs/release-conventions",
   "apps/py-cli",
   "apps/py-lambda",
   "apps/py-agent",
   "apps/shop/infra",
+  "release",
+  "deploy",
 ]

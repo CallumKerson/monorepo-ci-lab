@@ -70,18 +70,10 @@ depends_add = ["custom:pulumi-task"]
 [monorepo.projects."custom:scripts"]
 root = "scripts"
 
-[monorepo.projects."custom:release"]
-root = "release"
-
-# deploy.py imports release.py.
-[monorepo.projects."custom:deploy"]
-root = "deploy"
-depends_add = ["custom:release"]
-
 # No edge to any app: a Deployment changes with its pin, not the app's code.
 [monorepo.projects."custom:environments"]
 root = "environments"
-depends_add = ["custom:deploy"]
+depends_add = ["uv:deploy"]
 
 # Root tools are in every task's cache key, so toolchains live in toolsets/.
 # oxlint is here because both hk and the TS lint tasks run it.

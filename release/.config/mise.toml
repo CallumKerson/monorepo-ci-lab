@@ -8,22 +8,24 @@ git-cliff = "2.14.2"
 
 [tasks.plan]
 description = "Print the packages with changes to release and their next versions, as JSON"
-run = "uv run --no-project release.py plan"
+run = "uv run --frozen release.py plan"
 
 [tasks.prepare]
 description = "Write a package's next changelog section and version, and print its release notes"
 usage = 'arg "<package>" help="The package to release: a directory in apps/"'
-run = 'uv run --no-project release.py prepare "${usage_package?}"'
+run = 'uv run --frozen release.py prepare "${usage_package?}"'
 
 [tasks.publish]
 description = "Create a GitHub release for each merged release that has none, and print the new ones to build or deploy, as JSON (needs GH_TOKEN)"
 tools = { gh = "2.106.1" }
-run = "uv run --no-project release.py publish"
+run = "uv run --frozen release.py publish"
 
 [tasks.test]
 description = "Tests for release.py, against git-cliff in throwaway repositories"
-run = "uv run --no-project --with pytest==9.2.0 pytest -q --junit-xml=reports/pytest.junit.xml tests"
+run = "uv run --frozen --with pytest==9.2.0 pytest -q --junit-xml=reports/pytest.junit.xml tests"
+# The libraries' type checks put their code in this task's cache key (ADR 4).
+depends = ["^typecheck"]
 env = { PYTHONPATH = "." }
-sources = ["*.py", "tests/**/*.py", "cliff.toml", ".config/mise.toml", "../toolsets/python.toml"]
+sources = ["*.py", "tests/**/*.py", "cliff.toml", "pyproject.toml", ".config/mise.toml", "../toolsets/python.toml", "@group:py"]
 outputs = ["reports/pytest.junit.xml"]
 cache = { enabled = true }

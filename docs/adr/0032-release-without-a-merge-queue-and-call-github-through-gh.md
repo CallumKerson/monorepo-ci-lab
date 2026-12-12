@@ -7,7 +7,8 @@ Date: 2026-12-10
 Accepted. Amends [ADR 14](0014-release-each-app-through-its-own-release-pull-request.md),
 [ADR 16](0016-a-github-app-makes-releases.md),
 [ADR 18](0018-versions-live-in-manifests-and-releases-make-tags.md) and
-[ADR 20](0020-run-codeql-for-affected-languages.md).
+[ADR 20](0020-run-codeql-for-affected-languages.md). Amended by
+[ADR 39](0039-the-release-and-deploy-tooling-share-a-conventions-library.md).
 
 ## Context
 

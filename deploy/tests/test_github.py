@@ -1,11 +1,11 @@
-"""`setup.api`, setup's GitHub calls, against the fake `gh` in release/fake_gh.py."""
+"""`setup.api`, setup's GitHub calls, against the fake `gh` in release_conventions.fake_gh."""
 
 import subprocess
 from pathlib import Path
 
-import fake_gh
 import pytest
 import setup
+from release_conventions import fake_gh
 
 NOT_FOUND = "gh: Not Found (HTTP 404)"
 

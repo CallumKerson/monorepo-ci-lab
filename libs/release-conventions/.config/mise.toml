@@ -1,0 +1,14 @@
+include = ["../../../toolsets/python.toml"]
+
+[tasks.typecheck]
+extends = "py:typecheck"
+
+[tasks.test]
+extends = "py:test"
+
+# Per project, so only Python runs install it.
+[deps.uv]
+auto = true
+dir = "../.."
+# The root has no Python, so pass the pinned one, not a global one.
+run = "uv sync --all-packages --frozen --python \"$(mise -C '{{ config_root }}' which python)\""

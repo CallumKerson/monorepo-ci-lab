@@ -1,0 +1,11 @@
+[project]
+name = "release"
+version = "0.1.0"
+requires-python = ">=3.14"
+dependencies = ["release-conventions"]
+
+[tool.uv]
+package = false  # scripts run in place, not an installed package
+
+[tool.uv.sources]
+release-conventions = { workspace = true }
