@@ -32,7 +32,7 @@ dependency without a declared edge, and the task cache follows it through
 - **`libs/release-conventions`** (package `release_conventions`) owns the
   repository's conventions: what an app is (`App`, `apps()`), the tag
   format (`tag`, `tag_pattern`, `tag_version`), the release pull request's
-  title, the changelog heading (`changelog_heading`, `heads_release`,
+  branch and title (`release_branch`, `release_title`), the changelog heading (`changelog_heading`, `heads_release`,
   `changelog_sections`), and the helpers `run`, `gh` and `emit`. Its fake
   `gh` for tests is `release_conventions.fake_gh`.
 - **A convention lives there whichever tool reads it.** Some, such as the
