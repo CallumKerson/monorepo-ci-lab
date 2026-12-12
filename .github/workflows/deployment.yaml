@@ -15,6 +15,7 @@
 # - promote (deploy): opens the Deploy pull request for the next
 #   environment, as the release app.
 # - report (deploy, drift): opens or comments on an issue on failure.
+# - resolve (deploy, drift): on success, closes the issues it fixes.
 #
 # Each follow-up is a job of its own so the app's tasks never meet its
 # permissions or the release app's key. A called workflow's permissions are
@@ -245,3 +246,26 @@ jobs:
           VERSION: ${{ fromJSON(inputs.deployment).version }}
           GH_TOKEN: ${{ github.token }}
         run: mise run -q //deploy:issue "$STAGE" "$APP" "$ENVIRONMENT" "$VERSION"
+
+  resolve:
+    # A pass closes the failure issues it fixes, for any version.
+    needs: [run, pages, promote]
+    # pages and promote are skipped for some apps and stages.
+    if: ${{ !failure() && !cancelled() && fromJSON(inputs.deployment).resolve }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-mise
+      - name: Close the issues this pass fixes
+        env:
+          STAGE: ${{ fromJSON(inputs.deployment).stage }}
+          APP: ${{ fromJSON(inputs.deployment).app }}
+          ENVIRONMENT: ${{ fromJSON(inputs.deployment).environment }}
+          GH_TOKEN: ${{ github.token }}
+        run: mise run -q //deploy:resolve "$STAGE" "$APP" "$ENVIRONMENT"

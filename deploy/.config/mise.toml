@@ -111,6 +111,18 @@ uv run --no-project deploy.py issue "${usage_stage?}" "${usage_app?}" "${usage_e
   "${usage_version?}"
 '''
 
+[tasks.resolve]
+description = "Close the issues a passing deploy or drift check fixes, for any version (needs GH_TOKEN)"
+tools = { gh = "2.106.1" }
+usage = '''
+arg "<stage>" {
+  choices "deploy" "drift"
+}
+arg "<app>"
+arg "<environment>"
+'''
+run = 'uv run --no-project deploy.py resolve "${usage_stage?}" "${usage_app?}" "${usage_environment?}"'
+
 # Local only: `DEPLOY_OP_VAULT=<vault> mise run //deploy:setup -- <env> <app>
 # [--new-keys]`. Uses your own `op`: another binary needs 1Password's
 # approval again.
