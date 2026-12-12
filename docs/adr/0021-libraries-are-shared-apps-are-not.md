@@ -4,7 +4,7 @@ Date: 2026-12-03
 
 ## Status
 
-Accepted. `infra/pulumi-py`, which it describes, was removed in
+Accepted, amended by [ADR 39](0039-the-release-and-deploy-tooling-share-a-conventions-library.md). `infra/pulumi-py`, which it describes, was removed in
 [#230](https://github.com/CallumKerson/monorepo-ci-lab/issues/230).
 
 ## Context

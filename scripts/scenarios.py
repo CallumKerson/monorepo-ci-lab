@@ -93,6 +93,7 @@ PAGES_SECRETS = "environments/production/pages-site/fnox.toml"
 # A new file: commits take only tracked files, so stage it first.
 STAGE_PAGES_SECRETS = cmd("environments", "git", "add", "production/pages-site/fnox.toml")
 CLOUDFLARE_WORKER = "libs/cloudflare-worker/src/cloudflare_worker/__init__.py"
+RELEASE_CONVENTIONS = "libs/release-conventions/src/release_conventions/__init__.py"
 SHOP_TS = frozenset({"node:@mono/shop-client", "node:@mono/shop-web", "custom:shop"})
 SHOP_ALL = frozenset(
     {"custom:shop", "cargo:shop-api", "node:@mono/shop-client", "node:@mono/shop-web"}
@@ -105,7 +106,17 @@ TS_ALL = frozenset(
 # Every uv workspace member, and the shop, whose infra component is one.
 PY_ALL = frozenset(
     f"uv:{p}"
-    for p in ("py-common", "py-cli", "py-lambda", "py-agent", "cloudflare-worker", "shop-infra")
+    for p in (
+        "py-common",
+        "py-cli",
+        "py-lambda",
+        "py-agent",
+        "cloudflare-worker",
+        "shop-infra",
+        "release-conventions",
+        "release",
+        "deploy",
+    )
 ) | {"custom:shop"}
 
 SCENARIOS = (
@@ -396,7 +407,7 @@ SCENARIOS = (
         "19",
         "Python toolset bump (uv)",
         # The projects whose config includes toolsets/python.toml.
-        PY_ALL | {"custom:scripts", "custom:release", "custom:deploy", "custom:environments"},
+        PY_ALL | {"custom:scripts", "custom:environments"},
         harmless=(pin("toolsets/python.toml", "uv", "0.13.8"),),
     ),
     Scenario(
@@ -433,8 +444,9 @@ SCENARIOS = (
     Scenario(
         "25",
         "dev dependency bump (pytest), as Renovate makes it",
-        # Not scripts or release: they pin their own pytest.
-        PY_ALL,
+        # Every uv workspace member, and environments through deploy; not
+        # scripts, which isn't a member.
+        PY_ALL | {"custom:environments"},
         harmless=(
             replace("pyproject.toml", '"pytest==9.2.0"', '"pytest==9.1.0"'),
             cmd("libs/py-common", "uv", "lock"),
@@ -509,6 +521,32 @@ SCENARIOS = (
         # Its own project, so it selects only the Pulumi apps, not everything.
         frozenset({"custom:pulumi-task", "uv:shop-infra", "custom:shop"}),
         harmless=(append(".config/pulumi-task.sh", "\n# Run by every Pulumi app's tasks.\n"),),
+    ),
+    Scenario(
+        "33",
+        "release-conventions function (a library only the tooling uses)",
+        # No app depends on it, so it releases nothing.
+        frozenset({"uv:release-conventions", "uv:release", "uv:deploy", "custom:environments"}),
+        harmless=(
+            append(
+                RELEASE_CONVENTIONS,
+                '\n\ndef release_name(name: str, version: str) -> str:\n    return f"{name} v{version}"\n',
+            ),
+        ),
+        # The title changes; the library's own test is updated, so only the
+        # release tool's tests can catch release commits it no longer finds.
+        breaking=(
+            replace(
+                RELEASE_CONVENTIONS,
+                'return f"chore(release): {name} v{version}"',
+                'return f"chore(release): {name} {version}"',
+            ),
+            replace(
+                "libs/release-conventions/tests/test_conventions.py",
+                '== "chore(release): app v1.2.0"',
+                '== "chore(release): app 1.2.0"',
+            ),
+        ),
     ),
 )
 

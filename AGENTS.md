@@ -23,6 +23,11 @@ changing it.
 - `.github/scripts/ci_plan.py` is the CI planner, treated as workflow
   code. `scripts/` (scenario harness, benchmarks, audits), `release/` and
   `deploy/` (the deploy bot) are projects with their own tests.
+  `release/` and `deploy/` are uv workspace members that depend on
+  `libs/release-conventions` (ADR 39). It owns what an app is and how
+  releases are named (tags, release pull requests, changelog headings),
+  whichever tool reads them, plus the `run`, `gh` and `emit` helpers.
+  Put such a convention there, not in `release.py` or `deploy.py`.
 - `environments/` holds one directory per Deployment
   (`environments/<environment>/<app>/`), and is one project whose `test`
   validates them all. Pins change only through Deploy pull requests

@@ -11,11 +11,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import release_conventions as conventions
 import setup as setup_script
 from test_deploy import TASKS, repo, write  # noqa: F401 (repo is a fixture)
 
 import deploy
-import release
 
 REPOSITORY = "owner/lab"
 PREFIX = f"/repos/{REPOSITORY}/environments/"
@@ -218,7 +218,7 @@ def test_branch_rules_come_from_environments_toml(
 def test_the_app_s_setup_task_runs_with_the_deployment_s_variables(
     github: FakeGitHub, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(release, "task_names", lambda: TASKS | {"//apps/shop:setup"})
+    monkeypatch.setattr(conventions, "task_names", lambda: TASKS | {"//apps/shop:setup"})
 
     with pytest.raises(SystemExit) as exit:
         setup(monkeypatch, "staging", "shop")
@@ -318,7 +318,7 @@ def recipients() -> dict[str, list[str]]:
 
 def setup_shop(monkeypatch: pytest.MonkeyPatch, *args: str) -> None:
     """Set up the shop in staging, with a `setup` task of its own."""
-    monkeypatch.setattr(release, "task_names", lambda: TASKS | {"//apps/shop:setup"})
+    monkeypatch.setattr(conventions, "task_names", lambda: TASKS | {"//apps/shop:setup"})
     with pytest.raises(SystemExit) as exit:
         setup(monkeypatch, "staging", "shop", *args)
     assert exit.value.code == 0
@@ -427,7 +427,7 @@ def test_setup_needs_a_vault_before_it_makes_a_key(
     github: FakeGitHub, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.delenv("DEPLOY_OP_VAULT")
-    monkeypatch.setattr(release, "task_names", lambda: TASKS | {"//apps/shop:setup"})
+    monkeypatch.setattr(conventions, "task_names", lambda: TASKS | {"//apps/shop:setup"})
 
     with pytest.raises(SystemExit) as exit:
         setup(monkeypatch, "staging", "shop")
@@ -444,7 +444,7 @@ def test_setup_fails_clearly_when_1password_does(
     github: FakeGitHub, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     recorder(tmp_path / "bin" / "op", tmp_path / "op.log", "sys.exit(1)")
-    monkeypatch.setattr(release, "task_names", lambda: TASKS | {"//apps/shop:setup"})
+    monkeypatch.setattr(conventions, "task_names", lambda: TASKS | {"//apps/shop:setup"})
 
     with pytest.raises(SystemExit) as exit:
         setup(monkeypatch, "staging", "shop")
@@ -523,7 +523,7 @@ def test_new_keys_needs_a_secrets_file_of_profile_tables(
     github: FakeGitHub, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     write(str(SECRETS_FILE), '[profiles]\ndeploy = "x"\n')
-    monkeypatch.setattr(release, "task_names", lambda: TASKS | {"//apps/shop:setup"})
+    monkeypatch.setattr(conventions, "task_names", lambda: TASKS | {"//apps/shop:setup"})
 
     with pytest.raises(SystemExit) as exit:
         setup(monkeypatch, "staging", "shop", "--new-keys")
@@ -572,7 +572,7 @@ def test_setup_fails_clearly_on_a_secrets_file_of_the_wrong_shape(
     github: FakeGitHub, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str
 ) -> None:
     write(str(SECRETS_FILE), text)
-    monkeypatch.setattr(release, "task_names", lambda: TASKS | {"//apps/shop:setup"})
+    monkeypatch.setattr(conventions, "task_names", lambda: TASKS | {"//apps/shop:setup"})
 
     with pytest.raises(SystemExit) as exit:
         setup(monkeypatch, "staging", "shop")

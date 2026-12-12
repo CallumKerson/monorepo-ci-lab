@@ -4,14 +4,11 @@ include = ["../../toolsets/python.toml"]
 # arguments once, in `usage`, and hands them to the script in order; an
 # optional one left out is an empty string.
 
-[env]
-PYTHONPATH = "{{ config_root }}:{{ config_root }}/../release"
-
 [tasks.check]
 description = "Fail, naming each problem, if environments/ isn't valid"
 # gh is git's credential helper, to fetch the tags of pinned releases.
 tools = { gh = "2.106.1" }
-run = "uv run --no-project deploy.py check"
+run = "uv run --frozen deploy.py check"
 
 [tasks.open]
 description = "Open a Deploy pull request for an app's release, to its first environment (needs GH_TOKEN)"
@@ -20,7 +17,7 @@ usage = '''
 arg "<app>"
 arg "<version>" help="The release's version"
 '''
-run = 'uv run --no-project deploy.py open "${usage_app?}" "${usage_version?}"'
+run = 'uv run --frozen deploy.py open "${usage_app?}" "${usage_version?}"'
 
 [tasks.promote]
 description = "Open a Deploy pull request for the next environment in an app's Chain, after a version deployed (needs GH_TOKEN)"
@@ -30,7 +27,7 @@ arg "<app>"
 arg "<environment>" help="The environment the version deployed to"
 arg "<version>" help="The version deployed and checked there"
 '''
-run = 'uv run --no-project deploy.py promote "${usage_app?}" "${usage_environment?}" "${usage_version?}"'
+run = 'uv run --frozen deploy.py promote "${usage_app?}" "${usage_environment?}" "${usage_version?}"'
 
 [tasks.changed]
 description = "List a stage of the Deployments whose pin changed between two commits, as JSON"
@@ -41,7 +38,7 @@ arg "<stage>" {
 arg "<before>"
 arg "<after>"
 '''
-run = 'uv run --no-project deploy.py changed "${usage_stage?}" "${usage_before?}" "${usage_after?}"'
+run = 'uv run --frozen deploy.py changed "${usage_stage?}" "${usage_before?}" "${usage_after?}"'
 
 [tasks.list]
 description = "List a stage of every Deployment, or those whose app has a task, as JSON"
@@ -51,7 +48,7 @@ arg "<stage>" {
 }
 flag "--task <task>" help="Only Deployments whose app has this task"
 '''
-run = 'uv run --no-project deploy.py list "${usage_stage?}" "${usage_task:-}"'
+run = 'uv run --frozen deploy.py list "${usage_stage?}" "${usage_task:-}"'
 
 [tasks.checkout]
 description = "Fetch a release's tag and add a worktree of it, for run --checkout"
@@ -60,7 +57,7 @@ usage = '''
 arg "<tag>"
 arg "<directory>"
 '''
-run = 'uv run --no-project deploy.py checkout "${usage_tag?}" "${usage_directory?}"'
+run = 'uv run --frozen deploy.py checkout "${usage_tag?}" "${usage_directory?}"'
 
 [tasks.run]
 description = "Run an app's task for an environment, with its Deployment's secrets when given --secrets deploy|preview"
@@ -77,7 +74,7 @@ flag "--log <directory>" help="Also write the task's output and outcome to this 
 flag "--if-present" help="Pass, running nothing, if the app has no such task"
 '''
 run = '''
-uv run --no-project deploy.py run "${usage_app?}" "${usage_environment?}" "${usage_task?}" \
+uv run --frozen deploy.py run "${usage_app?}" "${usage_environment?}" "${usage_task?}" \
   "${usage_checkout:-}" "${usage_secrets:-}" "${usage_log:-}" "${usage_if_present:-false}"
 '''
 
@@ -91,7 +88,7 @@ arg "<pull-request>" help="The pull request's number"
 arg "<log>" help="The preview's directory, from run --log"
 '''
 run = '''
-uv run --no-project deploy.py comment "${usage_app?}" "${usage_environment?}" \
+uv run --frozen deploy.py comment "${usage_app?}" "${usage_environment?}" \
   "${usage_pull_request?}" "${usage_log?}"
 '''
 
@@ -107,7 +104,7 @@ arg "<environment>"
 arg "<version>"
 '''
 run = '''
-uv run --no-project deploy.py issue "${usage_stage?}" "${usage_app?}" "${usage_environment?}" \
+uv run --frozen deploy.py issue "${usage_stage?}" "${usage_app?}" "${usage_environment?}" \
   "${usage_version?}"
 '''
 
@@ -121,7 +118,7 @@ arg "<stage>" {
 arg "<app>"
 arg "<environment>"
 '''
-run = 'uv run --no-project deploy.py resolve "${usage_stage?}" "${usage_app?}" "${usage_environment?}"'
+run = 'uv run --frozen deploy.py resolve "${usage_stage?}" "${usage_app?}" "${usage_environment?}"'
 
 # Local only: `DEPLOY_OP_VAULT=<vault> mise run //deploy:setup -- <env> <app>
 # [--new-keys]`. Uses your own `op`: another binary needs 1Password's
@@ -134,12 +131,22 @@ arg "<environment>"
 arg "<app>"
 flag "--new-keys" help="Replace every FNOX_AGE_KEY, even ones the file and GitHub both have (after a suspected leak, or a lost key)"
 '''
-run = 'uv run --no-project setup.py "${usage_environment?}" "${usage_app?}" "${usage_new_keys:-false}"'
+run = 'uv run --frozen setup.py "${usage_environment?}" "${usage_app?}" "${usage_new_keys:-false}"'
+
+[tasks.typecheck]
+description = "Type-check deploy.py, setup.py and the tests"
+run = "uv run --frozen ty check *.py tests"
+# The libraries' type checks put their code in this and the tests' cache keys (ADR 4).
+depends = ["^typecheck"]
+sources = ["*.py", "tests/**/*.py", "pyproject.toml", "@group:py"]
+outputs = []
+cache = { enabled = true }
 
 [tasks.test]
 description = "Tests for deploy.py and setup.py, against throwaway repositories"
 tools = { fnox = "1.52.0", age = "1.4.0" }
-run = "uv run --no-project --with pytest==9.2.0 pytest -q --junit-xml=reports/pytest.junit.xml tests"
-sources = ["*.py", "tests/**/*.py", "../release/release.py", "../release/fake_gh.py", ".config/mise.toml", "../toolsets/python.toml"]
+run = "uv run --frozen pytest --junit-xml=reports/pytest.junit.xml tests"
+depends = [":typecheck"]
+sources = ["*.py", "tests/**/*.py", "pyproject.toml", ".config/mise.toml", "../toolsets/python.toml", "@group:py"]
 outputs = ["reports/pytest.junit.xml"]
 cache = { enabled = true }

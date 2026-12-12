@@ -74,7 +74,7 @@ Pull requests, issues and report sections behind the decision.
 | [18](0018-versions-live-in-manifests-and-releases-make-tags.md) | Versions live in manifests, and GitHub releases make the tags | Accepted, amended by ADR 32 |
 | [19](0019-audit-through-hk-and-report-to-code-scanning.md) | Audit through hk, and report to code scanning without failing CI | Accepted, amended by ADR 34 |
 | [20](0020-run-codeql-for-affected-languages.md) | Run CodeQL only for the languages a change affects | Accepted, amended by ADRs 27 and 32 |
-| [21](0021-libraries-are-shared-apps-are-not.md) | Libraries are shared, apps are not | Accepted |
+| [21](0021-libraries-are-shared-apps-are-not.md) | Libraries are shared, apps are not | Accepted, amended by ADR 39 |
 | [22](0022-sign-cli-releases-with-packslip.md) | Sign CLI releases with packslip, so mise can install them | Accepted |
 | [23](0023-every-top-level-directory-in-apps-is-an-app.md) | Every top-level directory in `apps/` is an app | Accepted |
 | [24](0024-shared-tooling-works-by-convention.md) | Shared tooling works by convention, never by knowing a project | Accepted, amended by ADR 25 |
@@ -85,10 +85,11 @@ Pull requests, issues and report sections behind the decision.
 | [29](0029-lint-rust-with-the-google-rust-style-guide-kit.md) | Lint Rust with the Google Rust Style Guide kit | Accepted |
 | [30](0030-lock-every-tool-in-one-root-lock-file.md) | Lock every tool in one root lock file | Accepted |
 | [31](0031-leave-python-syntax-checks-to-ruff.md) | Leave Python syntax checks to ruff | Accepted |
-| [32](0032-release-without-a-merge-queue-and-call-github-through-gh.md) | Release without a merge-queue path, and call GitHub through gh | Accepted |
+| [32](0032-release-without-a-merge-queue-and-call-github-through-gh.md) | Release without a merge-queue path, and call GitHub through gh | Accepted, amended by ADR 39 |
 | [33](0033-choose-codeql-languages-by-file-extension.md) | Choose CodeQL languages by file extension | Accepted |
 | [34](0034-keep-one-cache-entry-per-key-prefix-on-main.md) | Keep one cache entry per key prefix on main | Accepted, amended by ADR 36 |
 | [35](0035-let-fnox-gh-git-and-mise-do-the-deploy-bots-plumbing.md) | Let fnox, gh, git and mise do the deploy bot's plumbing | Accepted |
 | [36](0036-cache-tasks-per-project-and-preview-only-changed-deployments.md) | Cache tasks per project, and preview only when a Deployment changes | Accepted, amended by ADR 37 |
 | [37](0037-the-deploy-bot-plans-each-deployment-stage.md) | The deploy bot plans each Deployment stage | Accepted |
 | [38](0038-a-passing-stage-closes-the-failure-issues-it-fixes.md) | A passing stage closes the failure issues it fixes | Accepted |
+| [39](0039-the-release-and-deploy-tooling-share-a-conventions-library.md) | The release and deploy tooling share a conventions library | Accepted |

@@ -4,7 +4,8 @@ The commands and their arguments are the `//release:*` tasks in mise.
 Every top-level directory in apps/ is an app (docs/adr/0023). Its release
 covers commits under its root and under every project it depends on in
 mise's project graph, so a library change releases the apps that use it.
-Tags are `<name>-v<version>`. `prepare` records the version in the
+Tags, release pull request titles and changelog headings follow
+libs/release-conventions. `prepare` records the version in the
 package's manifest (and lockfile), or `.release-version` where there is
 none. `publish` releases the commit the release pull request merged as, so
 the version is the one it showed.
@@ -20,96 +21,32 @@ import re
 import subprocess
 import sys
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any
+
+from release_conventions import (
+    App,
+    apps,
+    changelog_heading,
+    changelog_sections,
+    emit,
+    find_apps,
+    gh,
+    heads_release,
+    release_title,
+    run,
+    tag,
+    tag_commit,
+    tag_pattern,
+    tag_version,
+)
 
 HERE = Path(__file__).resolve().parent
 CLIFF_CONFIG = HERE / "cliff.toml"
-APPS = "apps"
 VERSION_FILE = ".release-version"
 # Manifests with a version field, in the order they're looked for, and the
 # lockfile at the repository root that records each package's version too.
 MANIFESTS = ("pyproject.toml", "Cargo.toml", "package.json")
 LOCKFILES = {"pyproject.toml": "uv.lock", "Cargo.toml": "Cargo.lock"}
-
-
-def run(*args: str, env: Mapping[str, str] | None = None, input: str | None = None) -> str:
-    full_env = {**os.environ, **(env or {})}
-    result = subprocess.run(
-        args, check=True, capture_output=True, text=True, input=input, env=full_env
-    )
-    return result.stdout
-
-
-def gh(*args: str, input: str = "") -> str:
-    # Without colour, even under CI's CLICOLOR_FORCE: escape codes broke parsing (#85).
-    try:
-        return run("gh", *args, env={"NO_COLOR": "1", "CLICOLOR_FORCE": "0"}, input=input)
-    except subprocess.CalledProcessError as error:
-        error.add_note(error.stderr.strip())
-        raise
-
-
-def emit(key: str, value: Any) -> None:
-    """Print `value` as JSON, and write it to $GITHUB_OUTPUT as `key` when set."""
-    text = json.dumps(value)
-    print(text)
-    if out := os.environ.get("GITHUB_OUTPUT"):
-        with open(out, "a") as f:
-            f.write(f"{key}={text}\n")
-
-
-def repository() -> str:
-    """`owner/name` on GitHub: GITHUB_REPOSITORY, or the `origin` remote's."""
-    return os.environ.get("GITHUB_REPOSITORY") or re.sub(
-        r"^.*github\.com[:/]|\.git$", "", run("git", "remote", "get-url", "origin").strip()
-    )
-
-
-def find_apps() -> dict[str, str]:
-    """App name to project root: each top-level directory in apps/ with tracked files."""
-    files = run("git", "ls-files", "--", APPS).splitlines()
-    names = sorted({f.split("/")[1] for f in files if f.count("/") > 1})
-    return {name: f"{APPS}/{name}" for name in names}
-
-
-@dataclass(frozen=True)
-class App:
-    """An app, and what its tasks say it can do (docs/adr/0024, 0025)."""
-
-    name: str
-    root: str
-    # mise's task names, such as //apps/shop:deploy; other projects' are ignored.
-    tasks: frozenset[str]
-
-    def has(self, task: str) -> bool:
-        return f"//{self.root}:{task}" in self.tasks
-
-    @property
-    def kind(self) -> str | None:
-        """How it deploys: "pages", "pulumi", or None when it isn't deployable."""
-        if self.has("pages"):
-            return "pages"
-        return "pulumi" if self.has("preview") and self.has("deploy") else None
-
-    @property
-    def deployable(self) -> bool:
-        return self.kind is not None
-
-    @property
-    def previews(self) -> bool:
-        return self.has("preview")
-
-    def with_tasks(self, tasks: Iterable[str]) -> App:
-        """The app with these tasks instead, such as its release's."""
-        return replace(self, tasks=frozenset(tasks))
-
-
-def apps() -> dict[str, App]:
-    """App name to App, with the tasks mise lists."""
-    tasks = frozenset(task_names())
-    return {name: App(name, root, tasks) for name, root in find_apps().items()}
 
 
 def version_path(root: str) -> Path:
@@ -190,10 +127,6 @@ def dependency_roots(graph: Mapping, root: str) -> list[str]:
     return sorted(projects[p]["root"] for p in seen)
 
 
-def tag(name: str, version: str) -> str:
-    return f"{name}-v{version}"
-
-
 def include_args(roots: Iterable[str]) -> list[str]:
     # A root is a directory or, for toolsets and the README, a single file.
     paths = [path for root in roots for path in (root, f"{root}/**")]
@@ -209,7 +142,7 @@ def cliff(name: str, roots: list[str], *args: str, heading: str = "") -> str:
         # Its own scope is left out of its changelog (see cliff.toml).
         "RELEASE_PACKAGE": name,
     }
-    pattern = f"^{re.escape(name)}-v[0-9]"
+    pattern = tag_pattern(name)
     options = ("--config", str(CLIFF_CONFIG), "--tag-pattern", pattern, *include_args(roots))
     return run("git-cliff", *options, *args, env=env)
 
@@ -221,7 +154,10 @@ def has_unreleased_commits(name: str, roots: list[str]) -> bool:
 
 def next_version(name: str, roots: list[str]) -> str:
     bumped = cliff(name, roots, "--bumped-version").strip().splitlines()[-1]
-    return bumped.removeprefix(f"{name}-v")
+    version = tag_version(name, bumped)
+    if version is None:
+        sys.exit(f"git-cliff bumped {name} to {bumped}, which isn't one of its tags")
+    return version
 
 
 def package_roots(graph: Mapping, packages: Mapping[str, str]) -> dict[str, list[str]]:
@@ -239,9 +175,8 @@ def prepare(name: str, roots: list[str], root: str) -> str:
     version = next_version(name, roots)
     changelog = Path(root) / "CHANGELOG.md"
     write = "--prepend" if changelog.exists() else "--output"
-    url = f"https://github.com/{repository()}/releases/tag/{tag(name, version)}"
     args = ("--unreleased", "--tag", tag(name, version), write, str(changelog))
-    cliff(name, roots, *args, heading=f"{name} [v{version}]({url})")
+    cliff(name, roots, *args, heading=changelog_heading(name, version))
     # git-cliff ends the file with a blank line, which hk's end-of-file check fails.
     changelog.write_text(changelog.read_text().rstrip("\n") + "\n")
     write_version(root, version)
@@ -249,9 +184,12 @@ def prepare(name: str, roots: list[str], root: str) -> str:
 
 
 def release_commit(name: str, version: str) -> str:
-    """The commit that released `version`, from its release pull request's title."""
-    title = rf"chore\(release\): {re.escape(name)} v{re.escape(version)}"
-    return run("git", "log", "-1", "--format=%H", "-E", f"--grep=^{title}( |$)").strip()
+    """The commit that released `version`, from its release pull request's title
+    (squash merges add ` (#<number>)`), or an empty string."""
+    title = release_title(name, version)
+    log = run("git", "log", "--format=%H %s", "--fixed-strings", f"--grep={title}")
+    commits = (line.partition(" ") for line in log.splitlines())
+    return next((c for c, _, s in commits if s == title or s.startswith(f"{title} ")), "")
 
 
 def awaiting_publish(name: str, root: str) -> bool:
@@ -274,14 +212,6 @@ def releases(packages: Mapping[str, str]) -> list[dict[str, str]]:
             entry = {"package": name, "version": version, "tag": tag(name, version)}
             found.append(entry | {"target": target, "title": f"{name} v{version}", "notes": notes})
     return found
-
-
-def tag_commit(name: str) -> str | None:
-    """The commit the tag `name` points at, if the tag exists."""
-    try:
-        return run("git", "rev-parse", "-q", "--verify", f"refs/tags/{name}^{{commit}}").strip()
-    except subprocess.CalledProcessError:
-        return None
 
 
 def has_release(tag_name: str) -> bool:
@@ -312,17 +242,6 @@ def publish(packages: Mapping[str, str]) -> list[dict[str, str]]:
     return [{k: r[k] for k in keys} | {"commit": r["target"]} for r in missing]
 
 
-def changelog_sections(changelog: str) -> list[tuple[str, str]]:
-    """Each `## ` section of a changelog, newest first: its heading and body."""
-    sections = re.split(r"^## ", changelog, flags=re.MULTILINE)[1:]
-    return [(heading, body) for heading, _, body in (s.partition("\n") for s in sections)]
-
-
-def heads_release(heading: str, name: str, version: str) -> bool:
-    """Whether a changelog section with this heading is `version`'s."""
-    return heading.startswith(f"{name} [v{version}]")
-
-
 def release_notes(root: str, name: str, version: str) -> str:
     """The body of `version`'s section in the package's changelog."""
     changelog = (Path(root) / "CHANGELOG.md").read_text()
@@ -330,10 +249,6 @@ def release_notes(root: str, name: str, version: str) -> str:
         if heads_release(heading, name, version):
             return body.strip() + "\n"
     sys.exit(f"{name} {version} has no section in {name}'s changelog")
-
-
-def task_names() -> set[str]:
-    return {task["name"] for task in json.loads(run("mise", "tasks", "ls", "--all", "--json"))}
 
 
 def published(

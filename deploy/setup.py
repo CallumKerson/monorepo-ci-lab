@@ -16,8 +16,9 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+import release_conventions as conventions
+
 import deploy
-import release
 
 AGE_KEY = "FNOX_AGE_KEY"
 BRANCHES_ONLY = {"protected_branches": False, "custom_branch_policies": True}
@@ -29,7 +30,7 @@ def api(path: str, body: Mapping[str, Any] | None = None, method: str | None = N
     method = method or ("GET" if body is None else "POST")
     data = "" if body is None else json.dumps(body)
     try:
-        text = release.gh(
+        text = conventions.gh(
             "api", "--method", method, path, *(["--input", "-"] if data else []), input=data
         )
     except subprocess.CalledProcessError as error:
@@ -77,9 +78,9 @@ def has_age_key(repo: str, github_environment: str) -> bool:
 def new_identity() -> tuple[str, str]:
     """A new post-quantum age identity, its secret key line only, and its
     public key. Only through pipes."""
-    lines = release.run("age-keygen").splitlines()
+    lines = conventions.run("age-keygen").splitlines()
     identity = next(line for line in lines if line.startswith("AGE-SECRET-KEY-"))
-    return identity, release.run("age-keygen", "-y", input=identity).strip()
+    return identity, conventions.run("age-keygen", "-y", input=identity).strip()
 
 
 def save_age_key(repo: str, github_environment: str, identity: str, public: str) -> None:
@@ -188,7 +189,7 @@ def setup(environment: str, app: str, new_keys: str = "false") -> None:
     config = deploy.environments()
     if environment not in config["order"]:
         sys.exit(f"environment {environment} isn't in environments.toml's order")
-    apps = release.apps()
+    apps = conventions.apps()
     if app not in apps:
         sys.exit(f"{app} isn't an app")
     found = apps[app]
@@ -197,14 +198,14 @@ def setup(environment: str, app: str, new_keys: str = "false") -> None:
             f"{app} isn't deployable (it needs `preview` and `deploy` tasks, or a `pages` task)"
         )
     if "GH_TOKEN" not in os.environ:
-        os.environ["GH_TOKEN"] = release.run("gh", "auth", "token").strip()
+        os.environ["GH_TOKEN"] = conventions.run("gh", "auth", "token").strip()
     branches = config.get(environment, {}).get("branches")
     if branches == []:
         sys.exit(
             f"{environment}'s `branches` in environments.toml is empty, so no branch could"
             " deploy: list at least one, or remove the key to let any branch deploy"
         )
-    repo = release.repository()
+    repo = conventions.repository()
     previews = found.previews
     has_setup = found.has("setup")
     names = {p: deploy.github_environment(app, environment, p) for p in deploy.PROFILES}
@@ -253,7 +254,7 @@ def main() -> None:
     args = sys.argv[1:]
     if len(args) != setup.__code__.co_argcount:
         sys.exit("usage: setup.py <environment> <app> <new keys: true|false>: see //deploy:setup")
-    os.chdir(release.run("git", "rev-parse", "--show-toplevel").strip())
+    os.chdir(conventions.run("git", "rev-parse", "--show-toplevel").strip())
     setup(*args)
 
 

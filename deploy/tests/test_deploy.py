@@ -10,11 +10,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import fake_gh
 import pytest
+import release_conventions as conventions
+from release_conventions import fake_gh
 
 import deploy
-import release
 
 # Stands in for `mise tasks`: `shop` uses Pulumi, `site` is a Pages app and
 # `tool` has no deploy tasks. CONFIGS holds the same tasks as mise configs,
@@ -75,7 +75,7 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     root = tmp_path / "repo"
     root.mkdir()
     monkeypatch.chdir(root)
-    monkeypatch.setattr(release, "task_names", lambda: TASKS)
+    monkeypatch.setattr(conventions, "task_names", lambda: TASKS)
     git("init", "-q", "-b", "main")
     git("config", "user.name", "test")
     git("config", "user.email", "test@example.com")
@@ -372,14 +372,14 @@ def test_a_release_tag_that_can_t_be_fetched_is_reported(
 ) -> None:
     commit_all("chore: add the site's Deployment")
     ci_clone(valid, tmp_path, monkeypatch, shallow=True)
-    real = release.run
+    real = conventions.run
 
-    def run(*args: str, **kwargs: object) -> str:
+    def run(*args: str, **kwargs: Any) -> str:
         if args[0] == "git" and "fetch" in args:
             raise subprocess.CalledProcessError(128, args, "", "fatal: the remote hung up\n")
-        return real(*args, **kwargs)  # type: ignore[arg-type]
+        return real(*args, **kwargs)
 
-    monkeypatch.setattr(release, "run", run)
+    monkeypatch.setattr(conventions, "run", run)
 
     assert check(monkeypatch, capsys) == [
         f"environments/{where}: couldn't fetch {tag} from origin: fatal: the remote hung up"
@@ -513,7 +513,7 @@ def test_a_deployment_can_override_auto_merge(repo: Path) -> None:
 
 
 def test_a_deployment_describes_how_it_deploys(repo: Path) -> None:
-    apps = release.apps()
+    apps = conventions.apps()
     tags = {"shop-v1.1.0", "shop-v1.0.0", "site-v2.0.0"}
     shop = deploy.Deployment("shop", "production", {"version": "1.0.0"})
     site = deploy.Deployment("site", "staging", {"version": "2.0.0"})
@@ -567,7 +567,7 @@ def test_a_stage_makes_every_choice_deployment_yaml_needs(
     if_present: bool,
     jobs: tuple[int, ...],
 ) -> None:
-    app = release.App("shop", "apps/shop", frozenset(f"//apps/shop:{t}" for t in tasks))
+    app = conventions.App("shop", "apps/shop", frozenset(f"//apps/shop:{t}" for t in tasks))
     names = ("is_deployment", "pages", "smoke", "comment", "promote", "report", "resolve")
 
     assert deploy.stage_plan(app, "staging", stage) == {
@@ -808,7 +808,7 @@ def entry(
     app: str, environment: str, version: str, tag: str | None, stage: str = "deploy"
 ) -> dict[str, Any]:
     """A matrix entry as `changed` and `list` emit it (see the stage table test)."""
-    found = release.App(app, f"apps/{app}", frozenset(TASKS))
+    found = conventions.App(app, f"apps/{app}", frozenset(TASKS))
     return {
         "app": app,
         "environment": environment,
@@ -902,7 +902,7 @@ def test_list_lists_every_deployment(
 def test_list_takes_only_apps_with_a_task(
     repo: Path, output: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(release, "task_names", lambda: TASKS | {"//apps/shop:drift"})
+    monkeypatch.setattr(conventions, "task_names", lambda: TASKS | {"//apps/shop:drift"})
     deployment("staging", "site", "2.0.0", stack=False)
 
     cli(monkeypatch, "list", "drift", "--task", "drift")
@@ -932,7 +932,7 @@ def unpin(environment: str, app: str) -> None:
 def test_list_skips_an_unpinned_deployment(
     repo: Path, output: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(release, "task_names", lambda: TASKS | {"//apps/shop:drift"})
+    monkeypatch.setattr(conventions, "task_names", lambda: TASKS | {"//apps/shop:drift"})
     unpin("production", "shop")
 
     cli(monkeypatch, "list", "deploy")
@@ -1349,7 +1349,7 @@ def checkout(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Pat
     git("-C", str(old), "commit", "-q", "-m", "chore: before the site")
     tasks = {"//apps/shop:preview", "//apps/tool:test"}
     monkeypatch.setattr(
-        release, "task_names", lambda: tasks if Path.cwd() == old.resolve() else TASKS
+        conventions, "task_names", lambda: tasks if Path.cwd() == old.resolve() else TASKS
     )
     return old
 
@@ -1697,13 +1697,13 @@ def open_pull(gh: fake_gh.FakeGh, auto_merge: object = None) -> None:
     gh.answer("pr", "list", stdout=json.dumps([PULL | {"autoMergeRequest": auto_merge}]))
 
 
-def gh_calls(gh: fake_gh.FakeGh, *prefix: str) -> list[dict[str, object]]:
+def gh_calls(gh: fake_gh.FakeGh, *prefix: str) -> list[dict[str, Any]]:
     return [c for c in gh.calls if c["args"][: len(prefix)] == list(prefix)]
 
 
 def merges(gh: fake_gh.FakeGh) -> list[list[str]]:
     """Each change to auto-merge: its `gh pr merge` arguments."""
-    return [c["args"] for c in gh_calls(gh, "pr", "merge")]  # type: ignore[misc]
+    return [c["args"] for c in gh_calls(gh, "pr", "merge")]
 
 
 def on_origin(*args: str) -> str:
@@ -1835,10 +1835,10 @@ def test_open_force_updates_the_branch_and_its_pull_request(
     assert pin(branch, "staging", "shop") == 'version = "1.3.0"\n'
     assert on_origin("rev-parse", f"{branch}~1") == on_origin("rev-parse", "main")
     [listed] = gh_calls(github, "pr", "list")
-    assert listed["args"][2:6] == ["--head", branch, "--base", "main"]  # type: ignore[index]
+    assert listed["args"][2:6] == ["--head", branch, "--base", "main"]
     assert gh_calls(github, "pr", "create") == []
     [update] = gh_calls(github, "pr", "edit")
-    assert update["args"][:5] == [  # type: ignore[index]
+    assert update["args"][:5] == [
         *("pr", "edit", "7", "--title", "chore(deploy): shop v1.3.0 to staging")
     ]
     assert "- Three" in str(update["stdin"])
@@ -2105,17 +2105,17 @@ def test_build_metadata_doesn_t_change_a_version() -> None:
 
 
 class Calls:
-    """Records the arguments of each command release.run starts."""
+    """Records the arguments of each command conventions.run starts."""
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
         self.calls: list[tuple[str, ...]] = []
-        real = release.run
+        real = conventions.run
 
-        def run(*args: str, **kwargs: object) -> str:
+        def run(*args: str, **kwargs: Any) -> str:
             self.calls.append(args)
-            return real(*args, **kwargs)  # type: ignore[arg-type]
+            return real(*args, **kwargs)
 
-        monkeypatch.setattr(release, "run", run)
+        monkeypatch.setattr(conventions, "run", run)
 
     def git(self, command: str) -> list[tuple[str, ...]]:
         """Each `git <command>`, whatever options come before it."""

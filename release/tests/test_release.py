@@ -2,8 +2,9 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-import fake_gh
 import pytest
+import release_conventions as conventions
+from release_conventions import fake_gh
 
 import release
 
@@ -66,19 +67,6 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, list[str]
         path = project["root"] if project["root"].endswith(".toml") else f"{project['root']}/file"
         commit(path, f"chore: add {project['id']}")
     return release.package_roots(GRAPH, PACKAGES)
-
-
-@pytest.mark.parametrize(
-    "url", ["git@github.com:owner/lab.git", "https://github.com/owner/lab.git"]
-)
-def test_the_repository_is_origin_s_without_github_repository(
-    repo: dict[str, list[str]], url: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.delenv("GITHUB_REPOSITORY")
-    git("remote", "add", "upstream", "https://github.com/someone/else.git")
-    git("remote", "add", "origin", url)
-
-    assert release.repository() == "owner/lab"
 
 
 def prepare_on_branch(repo: dict[str, list[str]], name: str) -> str:
@@ -455,41 +443,8 @@ def test_releases_are_the_versions_release_pull_requests_merged(
     assert "First fix" in found[0]["notes"]
 
 
-def found_apps(*tasks: str) -> dict[str, release.App]:
-    return {name: release.App(name, root, frozenset(tasks)) for name, root in PACKAGES.items()}
-
-
-@pytest.mark.parametrize(
-    ("tasks", "kind", "previews"),
-    [
-        ({"preview", "deploy"}, "pulumi", True),
-        ({"pages"}, "pages", False),
-        ({"pages", "preview", "deploy"}, "pages", True),
-        ({"deploy"}, None, False),
-        ({"preview"}, None, True),
-        ({"test"}, None, False),
-    ],
-)
-def test_an_app_deploys_with_preview_and_deploy_tasks_or_a_pages_task(
-    tasks: set[str], kind: str | None, previews: bool
-) -> None:
-    app = release.App("app", "apps/app", frozenset(f"//apps/app:{t}" for t in tasks))
-
-    assert (app.kind, app.deployable, app.previews) == (kind, kind is not None, previews)
-
-
-def test_an_app_ignores_other_projects_tasks() -> None:
-    app = found_apps("//apps/other:pages", "//apps/app:test")["app"]
-
-    assert (app.has("pages"), app.has("test"), app.deployable) == (False, True, False)
-
-
-def test_apps_have_the_tasks_mise_lists(
-    repo: dict[str, list[str]], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(release, "task_names", lambda: {"//apps/app:pages"})
-
-    assert release.apps() == found_apps("//apps/app:pages")
+def found_apps(*tasks: str) -> dict[str, conventions.App]:
+    return {name: conventions.App(name, root, frozenset(tasks)) for name, root in PACKAGES.items()}
 
 
 def test_published_lists_the_created_releases_to_build_sign_and_deploy() -> None:
@@ -525,25 +480,6 @@ def test_published_doesn_t_deploy_an_app_with_only_a_deploy_task() -> None:
     assert release.published(created, found_apps("//apps/app:deploy"))["deployable"] == []
 
 
-def test_emit_prints_json_without_github_output(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
-    release.emit("releases", [{"package": "app"}])
-    assert capsys.readouterr().out == '[{"package": "app"}]\n'
-
-
-def test_emit_writes_github_output_when_set(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    out = tmp_path / "output"
-    out.write_text("earlier=1\n")
-    monkeypatch.setenv("GITHUB_OUTPUT", str(out))
-    release.emit("releases", [])
-    assert capsys.readouterr().out == "[]\n"
-    assert out.read_text() == "earlier=1\nreleases=[]\n"
-
-
 def test_plan_writes_its_github_output(
     repo: dict[str, list[str]],
     tmp_path_factory: pytest.TempPathFactory,
@@ -570,14 +506,3 @@ def test_the_package_s_own_scope_is_left_out_of_its_changelog(
 
     assert "- Own scope (" in notes
     assert "- **cli:** Other scope (" in notes
-
-
-def test_every_top_level_directory_in_apps_is_an_app(repo: dict[str, list[str]]) -> None:
-    # An app group's components, files at the top of apps/ and directories
-    # with only untracked files aren't apps of their own.
-    commit("apps/group/part/file", "chore: add group")
-    commit("apps/README.md", "docs: describe apps")
-    Path("apps/leftover/node_modules").mkdir(parents=True)
-    Path("apps/leftover/node_modules/file").write_text("ignored\n")
-
-    assert release.find_apps() == {**PACKAGES, "group": "apps/group"}

@@ -11,14 +11,14 @@ import subprocess
 import sys
 import tempfile
 import tomllib
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Generator, Iterable, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from subprocess import PIPE, STDOUT
 from typing import Any
 
-import release
+import release_conventions as conventions
 
 ENVIRONMENTS = Path("environments")
 ORDER_FILE = ENVIRONMENTS / "environments.toml"
@@ -66,7 +66,7 @@ def read(path: Path, ref: str | None = None) -> str | None:
     if ref is None:
         return path.read_text() if path.is_file() else None
     try:
-        return release.run("git", "show", f"{ref}:{path}")
+        return conventions.run("git", "show", f"{ref}:{path}")
     except subprocess.CalledProcessError:
         return None
 
@@ -87,7 +87,9 @@ def deployments(ref: str | None = None) -> list[Deployment]:
             " reaches it (actions/checkout's fetch-depth: 0, or 2 for one commit)"
         )
     else:
-        files = release.run("git", "ls-tree", "-r", "--name-only", ref, "--", f"{ENVIRONMENTS}/")
+        files = conventions.run(
+            "git", "ls-tree", "-r", "--name-only", ref, "--", f"{ENVIRONMENTS}/"
+        )
         paths = {Path(*Path(f).parts[:3]) for f in files.splitlines() if len(Path(f).parts) > 3}
     texts = {path: read(path / "deployment.toml", ref) for path in sorted(paths)}
     settings = {path: None if t is None else tomllib.loads(t) for path, t in texts.items()}
@@ -105,37 +107,37 @@ def first_line(text: str | None) -> str:
 
 
 @contextmanager
-def worktree(ref: str) -> Iterator[Path]:
+def worktree(ref: str) -> Generator[Path]:
     """A temporary detached worktree of `ref`, removed afterwards."""
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp).resolve() / "tree"
-        release.run("git", "worktree", "add", "-q", "--detach", str(tree), ref)
+        conventions.run("git", "worktree", "add", "-q", "--detach", str(tree), ref)
         try:
             yield tree
         finally:
-            release.run("git", "worktree", "remove", "--force", str(tree))
+            conventions.run("git", "worktree", "remove", "--force", str(tree))
 
 
 def fetch_tags(tags: Iterable[str]) -> None:
     """Fetch `tags` from origin in one call, keeping a shallow clone shallow."""
-    shallow = release.run("git", "rev-parse", "--is-shallow-repository").strip() == "true"
+    shallow = conventions.run("git", "rev-parse", "--is-shallow-repository").strip() == "true"
     depth = ["--depth", "1"] if shallow else []
     refs = [f"+refs/tags/{tag}:refs/tags/{tag}" for tag in tags]
-    release.run("git", *GH_CREDENTIALS, "fetch", "-q", "--no-tags", *depth, "origin", *refs)
+    conventions.run("git", *GH_CREDENTIALS, "fetch", "-q", "--no-tags", *depth, "origin", *refs)
 
 
 def released_tasks(tags: Iterable[str]) -> dict[str, set[str] | str]:
     """Each release's tasks, as mise lists them at its tag, or why it couldn't."""
     tags = sorted(set(tags))
     reason = "it isn't there after fetching"
-    if missing := [tag for tag in tags if release.tag_commit(tag) is None]:
+    if missing := [tag for tag in tags if conventions.tag_commit(tag) is None]:
         try:
             fetch_tags(missing)
         except subprocess.CalledProcessError as error:
             reason = first_line(error.stderr)
     found: dict[str, set[str] | str] = {}
     for tag in tags:
-        if release.tag_commit(tag) is None:
+        if conventions.tag_commit(tag) is None:
             found[tag] = f"couldn't fetch {tag} from origin: {reason}"
             continue
         with worktree(f"refs/tags/{tag}") as tree:
@@ -154,11 +156,11 @@ def released_tasks(tags: Iterable[str]) -> dict[str, set[str] | str]:
 
 def release_tag(deployment: Deployment, tags: set[str]) -> str | None:
     """The tag in `tags` of the pinned version's release; None when there's none."""
-    tag = deployment.version and release.tag(deployment.app, deployment.version)
+    tag = deployment.version and conventions.tag(deployment.app, deployment.version)
     return tag if tag in tags else None
 
 
-def deployed_app(deployment: Deployment, apps: Mapping[str, release.App]) -> release.App:
+def deployed_app(deployment: Deployment, apps: Mapping[str, conventions.App]) -> conventions.App:
     """The Deployment's app; exits when the app is gone."""
     if deployment.app not in apps:
         sys.exit(f"{deployment.path}: {deployment.app} isn't an app")
@@ -167,12 +169,12 @@ def deployed_app(deployment: Deployment, apps: Mapping[str, release.App]) -> rel
 
 def release_tags(found: Iterable[Deployment]) -> set[str]:
     """The local tags, plus the origin's for any pin they miss."""
-    tags = set(release.run("git", "tag", "--list").split())
-    pinned = [release.tag(d.app, d.version) for d in found if d.version is not None]
+    tags = set(conventions.run("git", "tag", "--list").split())
+    pinned = [conventions.tag(d.app, d.version) for d in found if d.version is not None]
     missing = [f"refs/tags/{tag}" for tag in pinned if tag not in tags]
-    if not missing or "origin" not in release.run("git", "remote").split():
+    if not missing or "origin" not in conventions.run("git", "remote").split():
         return tags
-    refs = release.run("git", "ls-remote", "--tags", "--refs", "origin", *missing).split()
+    refs = conventions.run("git", "ls-remote", "--tags", "--refs", "origin", *missing).split()
     return tags | {ref.removeprefix("refs/tags/") for ref in refs[1::2]}
 
 
@@ -254,7 +256,7 @@ def read_secrets_file(path: Path) -> dict[str, Any]:
     return config
 
 
-def problems(apps: Mapping[str, release.App]) -> list[str]:
+def problems(apps: Mapping[str, conventions.App]) -> list[str]:
     """What's wrong with environments/, one line each; empty when it's valid."""
     order = environments()["order"]
     found = deployments()
@@ -296,7 +298,8 @@ def problems(apps: Mapping[str, release.App]) -> list[str]:
         released = releases[tag] if tag else set()
         if tag is None:
             lines.append(
-                f"{where}{d.app} {d.version} has no release tag ({release.tag(d.app, d.version)})"
+                f"{where}{d.app} {d.version} has no release tag"
+                f" ({conventions.tag(d.app, d.version)})"
             )
         elif isinstance(released, str):
             lines.append(where + released)
@@ -316,7 +319,7 @@ def problems(apps: Mapping[str, release.App]) -> list[str]:
 
 
 def check() -> None:
-    lines = problems(release.apps())
+    lines = problems(conventions.apps())
     sys.stderr.write("".join(f"{line}\n" for line in lines))
     sys.exit(1 if lines else 0)
 
@@ -327,7 +330,7 @@ def github_environment(app: str, environment: str, profile: str) -> str:
     return f"{app}-{environment}" + ("-preview" if profile == "preview" else "")
 
 
-def stage_plan(app: release.App, environment: str, name: str) -> dict[str, Any]:
+def stage_plan(app: conventions.App, environment: str, name: str) -> dict[str, Any]:
     """What stage `name` (preview, deploy or drift) of the app's Deployment
     runs: deployment.yaml reads its choices only from this."""
     pages, deploys = app.kind == "pages", name == "deploy"
@@ -359,7 +362,7 @@ def stage_plan(app: release.App, environment: str, name: str) -> dict[str, Any]:
 
 
 def describe(
-    deployment: Deployment, apps: Mapping[str, release.App], tags: set[str], name: str
+    deployment: Deployment, apps: Mapping[str, conventions.App], tags: set[str], name: str
 ) -> dict[str, Any]:
     """The Deployment's stage `name` as a workflow matrix entry, and
     deployment.yaml's one input."""
@@ -384,8 +387,8 @@ def emit_matrix(found: Iterable[Deployment], name: str) -> None:
     if name not in STAGES:
         sys.exit(f"stage {name} isn't one of {', '.join(STAGES)}")
     found = list(found)
-    apps, tags = release.apps(), release_tags(found)
-    release.emit("deployments", [describe(d, apps, tags, name) for d in found])
+    apps, tags = conventions.apps(), release_tags(found)
+    conventions.emit("deployments", [describe(d, apps, tags, name) for d in found])
 
 
 def changed(stage: str, before: str, after: str) -> None:
@@ -406,7 +409,7 @@ def list_deployments(stage: str, task: str) -> None:
     """Emit `stage` of every pinned Deployment, or those whose app has `task`."""
     found = [d for d in deployments() if d.version is not None]
     if task:
-        apps = release.apps()
+        apps = conventions.apps()
         found = [d for d in found if d.app in apps and apps[d.app].has(task)]
     emit_matrix(found, stage)
 
@@ -414,15 +417,17 @@ def list_deployments(stage: str, task: str) -> None:
 def notes(app: str, root: str, pin: str | None, version: str, ref: str) -> str:
     """The changelog sections after `pin` up to `version`, newest first, capped."""
     parts: list[str] = []
-    for heading, body in release.changelog_sections(read(Path(root) / "CHANGELOG.md", ref) or ""):
-        if pin is not None and release.heads_release(heading, app, pin):
+    for heading, body in conventions.changelog_sections(
+        read(Path(root) / "CHANGELOG.md", ref) or ""
+    ):
+        if pin is not None and conventions.heads_release(heading, app, pin):
             break
-        if not parts and not release.heads_release(heading, app, version):
+        if not parts and not conventions.heads_release(heading, app, version):
             continue
         part = f"## {heading}\n\n{body.strip()}\n"
         if parts and sum(len(p) + 1 for p in parts) + len(part) > NOTES_LIMIT:
-            blob = f"{release.tag(app, version)}/{root}/CHANGELOG.md"
-            url = f"https://github.com/{release.repository()}/blob/{blob}"
+            blob = f"{conventions.tag(app, version)}/{root}/CHANGELOG.md"
+            url = f"https://github.com/{conventions.repository()}/blob/{blob}"
             parts.append(f"Older releases are in [{app}'s changelog]({url}).\n")
             break
         parts.append(part)
@@ -470,7 +475,7 @@ def propose(deployment: Deployment, version: str, base: str) -> dict[str, Any] |
         print(f"{app} is already at {pinned} in {environment}{newer}", file=sys.stderr)
         return None
     title = f"chore(deploy): {app} v{version} to {environment}"
-    body = notes(app, deployed_app(deployment, release.apps()).root, pinned, version, base)
+    body = notes(app, deployed_app(deployment, conventions.apps()).root, pinned, version, base)
     branch = f"deploy/{environment}/{app}"
     path = deployment.path / "deployment.toml"
     text = with_version(path, read(path, base) or "", version)
@@ -480,34 +485,36 @@ def propose(deployment: Deployment, version: str, base: str) -> dict[str, Any] |
         (tree / path).parent.mkdir(parents=True, exist_ok=True)
         (tree / path).write_text(text)
         git = ("git", "-C", str(tree))
-        release.run(*git, "add", "--", str(path))
-        release.run(*git, *identity, "commit", "-q", "--no-verify", "-m", title)
+        conventions.run(*git, "add", "--", str(path))
+        conventions.run(*git, *identity, "commit", "-q", "--no-verify", "-m", title)
         push = ("push", "-q", "--no-verify", "--force", "origin", f"HEAD:refs/heads/{branch}")
         try:
-            release.run(*git, *GH_CREDENTIALS, *push)
+            conventions.run(*git, *GH_CREDENTIALS, *push)
         except subprocess.CalledProcessError as error:
             sys.exit(f"couldn't push {branch} to origin: {error.stderr.strip()}")
     fields = "number,url,autoMergeRequest,isCrossRepository"
-    listed = release.gh("pr", "list", "--head", branch, "--base", MAIN, "--json", fields)
+    listed = conventions.gh("pr", "list", "--head", branch, "--base", MAIN, "--json", fields)
     found = [pull for pull in json.loads(listed) if not pull["isCrossRepository"]]
     text_args = ("--title", title, "--body-file", "-")
     if found:
         pull = found[0]
-        release.gh("pr", "edit", str(pull["number"]), *text_args, input=body)
+        conventions.gh("pr", "edit", str(pull["number"]), *text_args, input=body)
     else:
-        url = release.gh("pr", "create", "--head", branch, "--base", MAIN, *text_args, input=body)
+        url = conventions.gh(
+            "pr", "create", "--head", branch, "--base", MAIN, *text_args, input=body
+        )
         pull = {"number": int(url.strip().rsplit("/", 1)[1]), "url": url.strip()}
     if auto_merge(deployment, environments(base)):
-        release.gh("pr", "merge", str(pull["number"]), "--auto", "--squash")
+        conventions.gh("pr", "merge", str(pull["number"]), "--auto", "--squash")
     elif pull.get("autoMergeRequest"):
-        release.gh("pr", "merge", str(pull["number"]), "--disable-auto")
+        conventions.gh("pr", "merge", str(pull["number"]), "--disable-auto")
     return {"number": pull["number"], "url": pull["url"]}
 
 
 def chain(app: str) -> tuple[str, list[Deployment]]:
     """The origin's main, fetched, and the app's Deployments there, in order."""
-    release.run("git", "fetch", "-q", "origin", MAIN)
-    base = release.run("git", "rev-parse", "FETCH_HEAD").strip()
+    conventions.run("git", "fetch", "-q", "origin", MAIN)
+    base = conventions.run("git", "rev-parse", "FETCH_HEAD").strip()
     found = {d.environment: d for d in deployments(base) if d.app == app}
     return base, [found[e] for e in environments(base)["order"] if e in found]
 
@@ -517,9 +524,9 @@ def open_pull_request(app: str, version: str) -> None:
     base, found = chain(app)
     if not found:
         print(f"{app} has no Deployment: nothing to open", file=sys.stderr)
-        release.emit("pull_request", None)
+        conventions.emit("pull_request", None)
         return
-    release.emit("pull_request", propose(found[0], version, base))
+    conventions.emit("pull_request", propose(found[0], version, base))
 
 
 def promote(app: str, environment: str, version: str) -> None:
@@ -537,10 +544,10 @@ def promote(app: str, environment: str, version: str) -> None:
     elif pinned != version:
         why = f"{app} is now at {pinned} in {environment}, not {version}: not promoting it"
     else:
-        release.emit("pull_request", propose(found[index + 1], version, base))
+        conventions.emit("pull_request", propose(found[index + 1], version, base))
         return
     print(why, file=sys.stderr)
-    release.emit("pull_request", None)
+    conventions.emit("pull_request", None)
 
 
 def checkout(tag: str, directory: str) -> None:
@@ -549,7 +556,7 @@ def checkout(tag: str, directory: str) -> None:
         fetch_tags([tag])
     except subprocess.CalledProcessError as error:
         sys.exit(f"couldn't fetch {tag} from origin: {error.stderr.strip()}")
-    release.run("git", "worktree", "add", "-q", "--detach", directory, f"refs/tags/{tag}")
+    conventions.run("git", "worktree", "add", "-q", "--detach", directory, f"refs/tags/{tag}")
 
 
 def task_command(root: str, task: str) -> list[str]:
@@ -563,7 +570,8 @@ def write_log(log: Path, output: str, code: int) -> None:
     (log / "outcome").write_text(("success" if code == 0 else "failure") + "\n")
 
 
-# Not the key, deploy's own Python path, or mise's arguments for `run`.
+# Not the key, a Python path set for the tooling (or by the caller), or
+# mise's arguments for `run`.
 NOT_FOR_TASKS = re.compile(r"FNOX_AGE_KEY$|PYTHONPATH$|usage_")
 
 
@@ -589,7 +597,7 @@ def run_task(
             write_log(logs, message + "\n", 1)
         sys.exit(message)
 
-    apps = release.apps()
+    apps = conventions.apps()
     if app not in apps:
         fail(f"{app} isn't an app{place}")
     if not apps[app].has(task):
@@ -643,14 +651,14 @@ ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 def run_url() -> str:
     """This workflow run's page, from the variables Actions sets."""
     server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
-    return f"{server}/{release.repository()}/actions/runs/{os.environ.get('GITHUB_RUN_ID', '')}"
+    return f"{server}/{conventions.repository()}/actions/runs/{os.environ.get('GITHUB_RUN_ID', '')}"
 
 
 def comment(app: str, environment: str, pull_request: str, log: str) -> None:
     """Post or update the Deployment's preview comment on the pull request; emit it."""
     if not pull_request.isdigit():
         sys.exit(f"usage: comment's <pull-request> is a number, not {pull_request!r}")
-    repo = release.repository()
+    repo = conventions.repository()
     marker = f"<!-- deploy preview: {app}/{environment} -->"
     outcome, output = Path(log, "outcome"), Path(log, "output.log")
     text = ANSI.sub("", output.read_text(errors="replace") if output.is_file() else "")
@@ -665,12 +673,14 @@ def comment(app: str, environment: str, pull_request: str, log: str) -> None:
     )
     # By its marker: a pull request can change several Deployments.
     path = f"repos/{repo}/issues/{pull_request}/comments"
-    pages = json.loads(release.gh("api", "--paginate", "--slurp", path))
+    pages = json.loads(conventions.gh("api", "--paginate", "--slurp", path))
     mine = next((c for page in pages for c in page if c["body"].startswith(marker)), None)
     url = path if mine is None else f"repos/{repo}/issues/comments/{mine['id']}"
     args = ("--method", "POST" if mine is None else "PATCH", url)
-    posted = json.loads(release.gh("api", *args, "--input", "-", input=json.dumps({"body": body})))
-    release.emit("comment", {"id": posted["id"], "url": posted["html_url"]})
+    posted = json.loads(
+        conventions.gh("api", *args, "--input", "-", input=json.dumps({"body": body}))
+    )
+    conventions.emit("comment", {"id": posted["id"], "url": posted["html_url"]})
 
 
 # Each stage that can fail: its issue's title, and the text of the issue or comment.
@@ -702,14 +712,14 @@ def issue(stage: str, app: str, environment: str, version: str) -> None:
     values = {"app": app, "environment": environment, "version": version, "run": run}
     title, text = (template.format(**values) for template in ISSUES[stage])
     search = ("--search", f'"{title}" in:title', "--json", "number,title,url")
-    listed = release.gh("issue", "list", "--state", "open", *search)
+    listed = conventions.gh("issue", "list", "--state", "open", *search)
     same = next((i for i in json.loads(listed) if i["title"] == title), None)
     if same is None:
-        url = release.gh("issue", "create", "--title", title, "--body-file", "-", input=text)
+        url = conventions.gh("issue", "create", "--title", title, "--body-file", "-", input=text)
         same = {"number": int(url.strip().rsplit("/", 1)[1]), "url": url.strip()}
     else:
-        release.gh("issue", "comment", str(same["number"]), "--body-file", "-", input=text)
-    release.emit("issue", {"number": same["number"], "url": same["url"]})
+        conventions.gh("issue", "comment", str(same["number"]), "--body-file", "-", input=text)
+    conventions.emit("issue", {"number": same["number"], "url": same["url"]})
 
 
 # Each stage that passing closes issues for, and the failed stages it fixes:
@@ -731,14 +741,14 @@ def resolve(stage: str, app: str, environment: str) -> None:
     fields = ("--state", "open", "--limit", "1000", "--json", "number,title,url")
     found = [
         i
-        for i in json.loads(release.gh("issue", "list", *fields))
+        for i in json.loads(conventions.gh("issue", "list", *fields))
         if any(title.fullmatch(i["title"]) for title in titles)
     ]
     what = {"deploy": "deploy to", "drift": "drift check in"}[stage]
     text = f"{app}'s {what} {environment} passed: see [the run]({run_url()})."
     for i in found:
-        release.gh("issue", "close", str(i["number"]), "--comment", text)
-    release.emit("resolved", [i["number"] for i in found])
+        conventions.gh("issue", "close", str(i["number"]), "--comment", text)
+    conventions.emit("resolved", [i["number"] for i in found])
 
 
 COMMANDS = {
@@ -760,10 +770,10 @@ def main() -> None:
     function = COMMANDS.get(command)
     if function is None or len(args) != function.__code__.co_argcount:
         sys.exit(f"usage: deploy.py {'|'.join(COMMANDS)} [args]: see the //deploy:* tasks")
-    os.chdir(release.run("git", "rev-parse", "--show-toplevel").strip())
+    os.chdir(conventions.run("git", "rev-parse", "--show-toplevel").strip())
     if command in ("open", "promote", "comment", "issue", "resolve"):
         # gh's own choice can differ, such as a fork's `upstream`.
-        os.environ["GH_REPO"] = release.repository()
+        os.environ["GH_REPO"] = conventions.repository()
     function(*args)
 
 
