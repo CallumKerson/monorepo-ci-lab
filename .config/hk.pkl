@@ -1,6 +1,6 @@
-amends "package://github.com/jdx/hk/releases/download/v2.16.0/hk@2.16.0#/Config.pkl"
+amends "hk:/Config.pkl"
 
-import "package://github.com/jdx/hk/releases/download/v2.16.0/hk@2.16.0#/Builtins.pkl"
+import "hk:/Builtins.pkl"
 
 min_hk_version = "2.16.0"
 
