@@ -68,8 +68,9 @@ dependency without a declared edge, and the task cache follows it through
   release app's token or `FNOX_AGE_KEY` now install packages, all hash
   locked in `uv.lock`, and build the library. uv builds it with its bundled
   backend only while uv's version matches the `uv_build` pin; otherwise it
-  would fetch `uv_build` from PyPI, unhashed, in those jobs. Renovate
-  updates uv and `uv_build` in one pull request so the two stay matched.
+  would fetch `uv_build` from PyPI, unhashed, in those jobs. The shared
+  Renovate preset updates uv and `uv_build` in one pull request, which
+  keeps the two matched.
 - `fake_gh` ships in the library's runtime package, so the bots import a
   package holding a test double. It is 79 lines that only run when a test
   puts it on `PATH`; a separate test-only package for it was rejected as

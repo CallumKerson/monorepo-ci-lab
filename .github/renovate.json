@@ -23,11 +23,6 @@
       "matchDatasources": ["crate"],
       "matchPackageNames": ["worker", "worker-build"],
       "groupName": "workers-rs"
-    },
-    {
-      "description": "uv builds the workspace members with its bundled backend only while its version matches the uv_build pin; otherwise jobs fetch uv_build unhashed (ADR 39)",
-      "matchDepNames": ["uv", "uv_build", "uv-build"],
-      "groupName": "uv"
     }
   ]
 }
