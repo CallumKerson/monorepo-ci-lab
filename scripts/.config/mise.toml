@@ -1,16 +1,11 @@
 include = ["../../toolsets/python.toml"]
 
-# The planner lives in .github/scripts; its tasks are here for the toolset.
-[tasks.plan]
-description = "Plan CI's tier-2 jobs (see .github/scripts/ci_plan.py)"
-run = "uv run --no-project ../.github/scripts/ci_plan.py"
-
 [tasks.scenarios]
 description = "Run the PR pipeline against each scenario (see scenarios.py; .github/workflows/scenarios.yaml runs it)"
 run = "uv run --no-project scenarios.py"
 
-[tasks.test-planner]
-description = "Unit tests for .github/scripts (the CI planner and cache pruning)"
+[tasks.test-ci-scripts]
+description = "Unit tests for CI metadata and cache pruning in .github/scripts"
 dir = "{{ config_root }}/../.github/scripts"
 run = "uv run --no-project --with pytest==9.2.0 pytest -q tests"
 env = { PYTHONPATH = "." }

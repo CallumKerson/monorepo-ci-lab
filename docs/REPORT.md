@@ -129,16 +129,12 @@ machine ([ADR 28](adr/0028-scan-for-secrets-before-commit-push-and-in-ci.md)).
 
 `.github/workflows/ci.yaml` has four jobs:
 
-1. **plan** runs `mise run //scripts:plan`, which finds the merge base
-   (`git merge-base origin/$BASE_REF HEAD` for a PR, none on main, schedule
-   and dispatch, which means a full run), logs why each project is affected,
-   and asks mise for the affected `test` tasks, each with every task it runs
-   and the projects that own them (`--affected-json`), and returns one matrix
-   entry per project: its directory, its task, the ecosystems of those
-   projects and its `--task-cache` mode (`task-cache`). A full run asks
-   the same question between two throwaway commits, one empty and one with
-   the whole tree, so every file counts as changed. The script keeps no
-   project or tool list.
+1. **plan** runs the pinned `affected` action, which asks mise for the
+   affected `test` tasks from the merge base on a pull request or the full
+   tree on a push, schedule or manual run. It explains the selection in
+   the job summary and returns a matrix with each job's directory, task
+   and ecosystems. CI uses the event's languages and changed files for
+   CodeQL and preview, and chooses the cache mode in each test job.
 2. **lint** runs tier 1. It installs only the root's tools, all of them lazy,
    so hk and each linter install the first time they run.
 3. **test** runs one job per affected project, named after the project's
@@ -1078,8 +1074,9 @@ the setup runs that write them.
 
 - **Experimental mise features.** `--affected`, the artifact cache, input
   groups, `global_inputs`, `[deps]` and `task_config.cascade` are all
-  experimental, so flags and output may change. `ci_plan.py` reads
-  `--affected-json`, and its tests pin the format it expects.
+  experimental, so flags and output may change. The pinned `affected`
+  action reads `--affected-json` and documents the minimum mise version
+  it supports.
 - **Edges no manifest shows.** A project that reads another project's files
   needs a declared edge, or CI silently skips it.
 - **Root dependency groups select every Python project.** mise attributes
@@ -1127,9 +1124,9 @@ the setup runs that write them.
 ```sh
 mise run '//...:test'                                       # everything
 mise run lint --base main                                   # tier 1, as CI runs it
-mise run //scripts:plan -- --base main                      # CI's matrix
+mise run --affected --affected-base main --affected-explain --dry-run test
 uv run scripts/scenarios.py                                 # correctness and timings
 uv run scripts/scenarios.py --caches warm --remote-cache URL  # against a remote task cache
 uv run scripts/bench.py                                     # tool comparisons
-mise run //scripts:test                                     # planner unit tests
+mise run //scripts:test-ci-scripts                           # CI metadata and cache pruning tests
 ```

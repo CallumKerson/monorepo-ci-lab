@@ -60,7 +60,7 @@ Pull requests, issues and report sections behind the decision.
 | [4](0004-declare-edges-mise-cannot-infer.md) | Declare the edges mise can't infer | Accepted |
 | [5](0005-share-the-task-cache-from-main.md) | Share the mise task cache from main only | Accepted, amended by ADR 36 |
 | [6](0006-each-language-has-a-toolset-and-task-templates.md) | Each language has a toolset and task templates | Accepted |
-| [7](0007-one-ci-job-per-affected-project.md) | One CI job per affected project | Accepted |
+| [7](0007-one-ci-job-per-affected-project.md) | One CI job per affected project | Accepted, amended by ADR 40 |
 | [8](0008-cache-rust-builds-with-rust-cache.md) | Cache Rust builds with rust-cache on hosted runners | Accepted, amended by ADR 34 |
 | [9](0009-one-lint-config-per-language-at-the-root.md) | One lint config per language, at the root | Accepted, amended by ADR 29 |
 | [10](0010-a-polyglot-app-is-an-app-group.md) | A polyglot app is an app group | Accepted |
@@ -86,10 +86,11 @@ Pull requests, issues and report sections behind the decision.
 | [30](0030-lock-every-tool-in-one-root-lock-file.md) | Lock every tool in one root lock file | Accepted |
 | [31](0031-leave-python-syntax-checks-to-ruff.md) | Leave Python syntax checks to ruff | Accepted |
 | [32](0032-release-without-a-merge-queue-and-call-github-through-gh.md) | Release without a merge-queue path, and call GitHub through gh | Accepted, amended by ADR 39 |
-| [33](0033-choose-codeql-languages-by-file-extension.md) | Choose CodeQL languages by file extension | Accepted |
+| [33](0033-choose-codeql-languages-by-file-extension.md) | Choose CodeQL languages by file extension | Accepted, amended by ADR 40 |
 | [34](0034-keep-one-cache-entry-per-key-prefix-on-main.md) | Keep one cache entry per key prefix on main | Accepted, amended by ADR 36 |
 | [35](0035-let-fnox-gh-git-and-mise-do-the-deploy-bots-plumbing.md) | Let fnox, gh, git and mise do the deploy bot's plumbing | Accepted |
 | [36](0036-cache-tasks-per-project-and-preview-only-changed-deployments.md) | Cache tasks per project, and preview only when a Deployment changes | Accepted, amended by ADR 37 |
 | [37](0037-the-deploy-bot-plans-each-deployment-stage.md) | The deploy bot plans each Deployment stage | Accepted |
 | [38](0038-a-passing-stage-closes-the-failure-issues-it-fixes.md) | A passing stage closes the failure issues it fixes | Accepted |
 | [39](0039-the-release-and-deploy-tooling-share-a-conventions-library.md) | The release and deploy tooling share a conventions library | Accepted |
+| [40](0040-plan-ci-with-the-affected-action.md) | Plan CI with the affected action | Accepted |

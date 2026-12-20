@@ -8,10 +8,10 @@ inputs:
     description: The project's directory, such as apps/py-cli
     required: true
   project-key:
-    description: The project as one cache key segment, such as apps:py-cli (from ci_plan.py)
+    description: The project as one cache key segment, such as apps:py-cli (from affected)
     required: true
   ecosystems:
-    description: Ecosystems in the task's closure, joined by "-" (from ci_plan.py)
+    description: Ecosystems in the task's closure, joined by "-" (from affected)
     required: true
   save:
     description: Whether this run may save caches ("true" on main)

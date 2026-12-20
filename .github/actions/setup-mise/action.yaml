@@ -24,7 +24,7 @@ runs:
     - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
       env:
         # renovate: datasource=github-releases depName=jdx/mise extractVersion=^v(?<version>.+)$
-        MISE_VERSION: "2026.12.3"
+        MISE_VERSION: "2026.12.13"
       with:
         version: ${{ env.MISE_VERSION }}
         monorepo: false

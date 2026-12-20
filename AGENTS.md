@@ -20,8 +20,9 @@ changing it.
   in `.config/mise/conf.d/lint.toml`, and linter configs in `.config/`.
 - Workflow steps stay one call each: logic goes in `.github/scripts`, a
   local action or a mise task.
-- `.github/scripts/ci_plan.py` is the CI planner, treated as workflow
-  code. `scripts/` (scenario harness, benchmarks, audits), `release/` and
+- The pinned `affected` action plans CI. `.github/scripts/ci_metadata.py`
+  applies the lab's CodeQL and preview policy to its outputs.
+  `scripts/` (scenario harness, benchmarks, audits), `release/` and
   `deploy/` (the deploy bot) are projects with their own tests.
   `release/` and `deploy/` are uv workspace members that depend on
   `libs/release-conventions` (ADR 39). It owns what an app is and how

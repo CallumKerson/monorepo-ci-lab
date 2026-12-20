@@ -4,7 +4,7 @@ Date: 2026-12-10
 
 ## Status
 
-Accepted. Amends
+Accepted, amended by [ADR 40](0040-plan-ci-with-the-affected-action.md). Amends
 [ADR 27](0027-run-codeql-only-for-toolchains-whose-code-changed.md).
 
 ## Context

@@ -78,8 +78,9 @@ The project-level checks: each affected project's `test` task, with its
 type checks and lint.
 
 **Plan**:
-The CI job that runs the planner (`.github/scripts/ci_plan.py`), which
-turns the affected `test` tasks into one matrix entry per project.
+The CI job that runs the pinned `affected` action to turn the affected
+`test` tasks into the job matrix and provides the CodeQL and preview jobs
+with the event's languages and changed files.
 
 **Full run**:
 A run that selects every project: pushes to `main`, the weekly refresh,
