@@ -177,8 +177,8 @@ libraries in `libs/` like any other project. The group adds:
 
 6. Check it: `mise run --affected --affected-uncommitted --affected-explain
    --dry-run test` after touching a component should list the component and
-   `custom:<app>`, and `mise run //scripts:plan` should give the group one
-   job and its components none.
+   `custom:<app>`. On the pull request, the `affected` action's job summary
+   should list one test job for the group covering all its components.
 
 ### Inside a group
 

@@ -4,7 +4,7 @@ Date: 2026-11-24
 
 ## Status
 
-Accepted.
+Accepted, amended by [ADR 40](0040-plan-ci-with-the-affected-action.md).
 
 ## Context
 

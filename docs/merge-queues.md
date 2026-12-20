@@ -98,10 +98,11 @@ behind `main` before it merges.
    check.
 2. In `ci.yaml`, add the `merge_group` trigger, the `release` job,
    `release` in `ci-ok`'s `needs` and its branch in `ci-ok`'s check.
-   Decide whether CodeQL runs in merge groups. In the planner
-   (`.github/scripts/ci_plan.py`), add a `merge_group` case to
-   `ci_revisions` that takes the group's `base_sha` as the base, with a
-   test.
+   Pass the group's `base_sha` to the `affected` action's `base` input
+   for `merge_group` events, and check that it selects the group's tests.
+   Decide whether CodeQL runs in merge groups. The action's event
+   file and language outputs use a full run for events it does not
+   recognise, even when `base` limits test selection.
 3. In `release/`, add back `check`, `plan --skip-queued` and the functions
    they use, with their tests, and the `check` task in
    `release/.config/mise.toml`. `release.py` now calls GitHub through

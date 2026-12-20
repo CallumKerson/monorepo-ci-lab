@@ -67,10 +67,10 @@ jobs:
       base: ${{ steps.plan.outputs.base }}
       any: ${{ steps.plan.outputs.any }}
       matrix: ${{ steps.plan.outputs.matrix }}
-      codeql: ${{ steps.plan.outputs.codeql }}
-      codeql_any: ${{ steps.plan.outputs.codeql_any }}
-      disable_tools: ${{ steps.plan.outputs.disable_tools }}
-      preview: ${{ steps.plan.outputs.preview }}
+      codeql: ${{ steps.metadata.outputs.codeql }}
+      codeql_any: ${{ steps.metadata.outputs.codeql_any }}
+      disable_tools: ${{ steps.plan.outputs.disable-tools }}
+      preview: ${{ steps.metadata.outputs.preview }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -80,14 +80,19 @@ jobs:
       - uses: ./.github/actions/setup-mise
       # .github/scripts belongs to no project, so its tests run here.
       - name: Test .github/scripts
-        run: mise run //scripts:test-planner
-      # The planner finds the base from the event (ci_plan.py).
+        run: mise run //scripts:test-ci-scripts
       - name: Plan one job per affected project
         id: plan
+        uses: CallumKerson/mise-monorepo-actions/affected@4287b79ef244c3f6387a9073c4312b52e4bdc2f5 # affected-v0.2.0
+        with:
+          full: ${{ inputs.full || false }}
+          disable-tools-file: .config/mise/conf.d/lint.toml
+      - name: Plan CodeQL and preview
+        id: metadata
         env:
-          FULL: ${{ inputs.full || false }}
-          TASK_CACHE: ${{ inputs.task_cache || 'on' }}
-        run: mise run //scripts:plan
+          LANGUAGES: ${{ steps.plan.outputs.languages }}
+          CHANGED_FILES: ${{ steps.plan.outputs.changed-files }}
+        run: python3 .github/scripts/ci_metadata.py
 
   lint:
     needs: plan
@@ -142,10 +147,15 @@ jobs:
           project-key: ${{ matrix.project-key }}
           ecosystems: ${{ matrix.ecosystems }}
           save: ${{ env.SAVE_CACHE }}
-      - name: ${{ matrix.task }}
+      - name: ${{ matrix.tasks }}
         env:
-          TASK: ${{ matrix.task }}
-          TASK_CACHE: ${{ matrix.task-cache }}
+          TASK: ${{ matrix.tasks }}
+          # On save runs Rust compiles so rust-cache can save a warm target/.
+          TASK_CACHE: >-
+            ${{ inputs.task_cache == 'off' && 'off'
+            || (env.SAVE_CACHE != 'true' && 'read-only')
+            || (contains(format('-{0}-', matrix.ecosystems), '-cargo-') && 'write-only')
+            || 'read-write' }}
           # Keep lint-only tools out of the cache keys.
           MISE_DISABLE_TOOLS: ${{ needs.plan.outputs.disable_tools }}
         run: mise run --task-cache "$TASK_CACHE" --task-cache-stats "$TASK"
