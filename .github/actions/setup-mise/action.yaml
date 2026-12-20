@@ -21,7 +21,7 @@ runs:
   steps:
     # `mise run` installs each job's tools, so `monorepo: false`. Keep the
     # install step: `cache_save_post` saves the tools afterwards.
-    - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+    - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
       env:
         # renovate: datasource=github-releases depName=jdx/mise extractVersion=^v(?<version>.+)$
         MISE_VERSION: "2026.12.13"
