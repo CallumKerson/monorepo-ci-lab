@@ -17,7 +17,7 @@ run = 'uv run --frozen release.py prepare "${usage_package?}"'
 
 [tasks.publish]
 description = "Create a GitHub release for each merged release that has none, and print the new ones to build or deploy, as JSON (needs GH_TOKEN)"
-tools = { gh = "2.106.1" }
+tools = { gh = "2.107.0" }
 run = "uv run --frozen release.py publish"
 
 [tasks.typecheck]
