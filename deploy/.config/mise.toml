@@ -7,12 +7,12 @@ include = ["../../toolsets/python.toml"]
 [tasks.check]
 description = "Fail, naming each problem, if environments/ isn't valid"
 # gh is git's credential helper, to fetch the tags of pinned releases.
-tools = { gh = "2.106.1" }
+tools = { gh = "2.107.0" }
 run = "uv run --frozen deploy.py check"
 
 [tasks.open]
 description = "Open a Deploy pull request for an app's release, to its first environment (needs GH_TOKEN)"
-tools = { gh = "2.106.1" }
+tools = { gh = "2.107.0" }
 usage = '''
 arg "<app>"
 arg "<version>" help="The release's version"
@@ -21,7 +21,7 @@ run = 'uv run --frozen deploy.py open "${usage_app?}" "${usage_version?}"'
 
 [tasks.promote]
 description = "Open a Deploy pull request for the next environment in an app's Chain, after a version deployed (needs GH_TOKEN)"
-tools = { gh = "2.106.1" }
+tools = { gh = "2.107.0" }
 usage = '''
 arg "<app>"
 arg "<environment>" help="The environment the version deployed to"
@@ -52,7 +52,7 @@ run = 'uv run --frozen deploy.py list "${usage_stage?}" "${usage_task:-}"'
 
 [tasks.checkout]
 description = "Fetch a release's tag and add a worktree of it, for run --checkout"
-tools = { gh = "2.106.1" }
+tools = { gh = "2.107.0" }
 usage = '''
 arg "<tag>"
 arg "<directory>"
@@ -80,7 +80,7 @@ uv run --frozen deploy.py run "${usage_app?}" "${usage_environment?}" "${usage_t
 
 [tasks.comment]
 description = "Post a Deployment's preview on its pull request, or update the earlier one (needs GH_TOKEN)"
-tools = { gh = "2.106.1" }
+tools = { gh = "2.107.0" }
 usage = '''
 arg "<app>"
 arg "<environment>"
@@ -94,7 +94,7 @@ uv run --frozen deploy.py comment "${usage_app?}" "${usage_environment?}" \
 
 [tasks.issue]
 description = "Open an issue about a failed stage or drift, or comment on the open one (needs GH_TOKEN)"
-tools = { gh = "2.106.1" }
+tools = { gh = "2.107.0" }
 usage = '''
 arg "<stage>" {
   choices "deploy" "smoke" "promote" "drift"
@@ -110,7 +110,7 @@ uv run --frozen deploy.py issue "${usage_stage?}" "${usage_app?}" "${usage_envir
 
 [tasks.resolve]
 description = "Close the issues a passing deploy or drift check fixes, for any version (needs GH_TOKEN)"
-tools = { gh = "2.106.1" }
+tools = { gh = "2.107.0" }
 usage = '''
 arg "<stage>" {
   choices "deploy" "drift"
@@ -125,7 +125,7 @@ run = 'uv run --frozen deploy.py resolve "${usage_stage?}" "${usage_app?}" "${us
 # approval again.
 [tasks.setup]
 description = "Create or update a Deployment's GitHub environments and FNOX_AGE_KEYs, then run the app's setup task"
-tools = { gh = "2.106.1", age = "1.4.0" }
+tools = { gh = "2.107.0", age = "1.4.0" }
 usage = '''
 arg "<environment>"
 arg "<app>"
