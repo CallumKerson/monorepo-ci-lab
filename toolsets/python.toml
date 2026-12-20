@@ -1,5 +1,5 @@
 # Tools for Python projects (included by each one's .config/mise.toml).
 [tools]
 python = "3.15.3"
-uv = "0.13.13"
+uv = "0.13.15"
 ty = "1.4.0"
