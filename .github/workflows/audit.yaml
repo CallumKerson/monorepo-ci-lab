@@ -64,7 +64,7 @@ jobs:
       - name: Audit
         env:
           TASK_CACHE: ${{ github.event_name == 'pull_request' && 'read-only' || 'write-only' }}
-          GITHUB_TOKEN: ${{ github.token }} # jactionlint's online checks
+          GITHUB_TOKEN: ${{ github.token }} # arbitre's online checks
         run: >-
           mise run --jobs 1 --continue-on-error --task-cache "$TASK_CACHE" --task-cache-stats
           //scripts:audit-dependencies ::: //scripts:audit-actions ::: //scripts:audit-tools

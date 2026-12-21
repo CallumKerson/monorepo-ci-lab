@@ -222,7 +222,7 @@ jobs:
       issues: write
     # Needed for environment secrets. There are no repository secrets, so
     # each job gets only its environment's FNOX_AGE_KEY.
-    # jactionlint ignore=secrets-inherit
+    # arbitre ignore=secrets-inherit
     uses: ./.github/workflows/preview.yaml
     secrets: inherit
 

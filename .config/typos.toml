@@ -8,3 +8,7 @@ extend-exclude = [
   "go.work.sum",
   "environments/*/*/fnox.toml",
 ]
+
+[default.extend-words]
+# jdx/arbitre, the GitHub Actions linter
+arbitre = "arbitre"

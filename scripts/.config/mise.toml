@@ -26,11 +26,11 @@ outputs = ["reports/audit/dependencies.sarif"]
 cache = { enabled = true }
 
 [tasks.audit-actions]
-description = "Check the workflows with jactionlint, online checks included (needs GITHUB_TOKEN)"
+description = "Check the workflows with arbitre, online checks included (needs GITHUB_TOKEN)"
 dir = "{{ config_root }}/.."
 run = """
 mkdir -p reports/audit
-hk run audit --all --no-fail-fast --step jactionlint_online --sarif reports/audit/actions.sarif
+hk run audit --all --no-fail-fast --step arbitre_online --sarif reports/audit/actions.sarif
 """
 sources = [".github/workflows/**", ".github/actions/**", ".config/hk.pkl"]
 outputs = ["reports/audit/actions.sarif"]
