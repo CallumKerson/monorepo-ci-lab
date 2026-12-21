@@ -7,7 +7,7 @@ ruff = { version = "0.17.7", lazy = true }
 typos = { version = "1.53.0", lazy = true }
 rumdl = { version = "v0.4.2", lazy = true }
 tombi = { version = "1.12.0", lazy = true }
-jactionlint = { version = "v2.7.1", lazy = true }
+jactionlint = { version = "v2.7.2", lazy = true }
 osv-scanner = { version = "2.7.1", lazy = true }
 shellcheck = { version = "0.11.0", lazy = true }
 "aqua:owenlamont/ryl" = { version = "0.30.1", lazy = true, lazy_bins = ["ryl"] }
