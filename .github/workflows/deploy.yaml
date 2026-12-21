@@ -10,7 +10,7 @@
 name: Deploy
 
 # Concurrency is per Deployment, in deployment.yaml.
-# jactionlint ignore=concurrency-limits
+# arbitre ignore=concurrency-limits
 on:
   push:
     branches: [main]
@@ -67,7 +67,7 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.deployments) }}
     # Needed for environment secrets; there are no repository secrets.
-    # jactionlint ignore=secrets-inherit
+    # arbitre ignore=secrets-inherit
     uses: ./.github/workflows/deployment.yaml
     with:
       deployment: ${{ toJSON(matrix) }}
