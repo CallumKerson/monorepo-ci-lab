@@ -118,7 +118,7 @@ jobs:
         run: mise run lint ${BASE:+--base "$BASE"}
       - name: Report results
         if: ${{ !cancelled() }}
-        uses: CallumKerson/test-reports-action@11c69336085ab1b2ac21420a62098f96e268960f # v0.3.0
+        uses: CallumKerson/test-reports-action@b21cf603e65384b4458a13057ee97b68bb25c82c # v0.3.1
         with:
           name: lint
 
@@ -161,7 +161,7 @@ jobs:
         run: mise run --task-cache "$TASK_CACHE" --task-cache-stats "$TASK"
       - name: Report test results
         if: ${{ !cancelled() }}
-        uses: CallumKerson/test-reports-action@11c69336085ab1b2ac21420a62098f96e268960f # v0.3.0
+        uses: CallumKerson/test-reports-action@b21cf603e65384b4458a13057ee97b68bb25c82c # v0.3.1
         with:
           name: ${{ matrix.project }}
       - name: Save caches
