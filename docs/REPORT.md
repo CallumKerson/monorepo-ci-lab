@@ -73,7 +73,7 @@ comparison used mr-boxington-action 1.7.4, and cargo-hakari runs only in
 
 | Tier              | Runs                                                                                                        | Selected by                                                              |
 | ----------------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| 1. File-local     | hygiene checks, typos, rumdl, tombi, ryl, pkl, jactionlint, betterleaks, ruff, oxfmt, oxlint (syntax)        | `mise run lint --base <merge base>` (hk's `ci` hook, changed files only) |
+| 1. File-local     | hygiene checks, typos, rumdl, tombi, ryl, jactionlint, betterleaks, ruff, oxfmt, oxlint (syntax)             | `mise run lint --base <merge base>` (hk's `ci` hook, changed files only) |
 | 2. Project-level  | ty + pytest; tsrs + type-aware oxlint + vitest; golangci-lint (with gofmt) + go test; rustfmt + clippy + nextest | `mise run --affected test`; each `test` depends on its project's checks  |
 | 3. Within-project | Go's test cache; mise's per-task artifact cache                                                             | content hashes                                                           |
 

@@ -40,8 +40,6 @@ local file_local = new Mapping<String, Step> {
     fix = "typos --config .config/typos.toml --force-exclude --write-changes {{ files }}"
   }
   ["arbitre"] = Builtins.arbitre
-  ["pkl"] = Builtins.pkl
-  ["pkl_format"] = Builtins.pkl_format
   ["rumdl"] = Builtins.rumdl
   ["toml"] = Builtins.tombi
   ["toml_format"] = Builtins.tombi_format
