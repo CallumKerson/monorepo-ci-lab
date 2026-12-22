@@ -61,7 +61,7 @@ run = 'uv run --frozen deploy.py checkout "${usage_tag?}" "${usage_directory?}"'
 
 [tasks.run]
 description = "Run an app's task for an environment, with its Deployment's secrets when given --secrets deploy|preview"
-tools = { fnox = "1.52.0" }
+tools = { fnox = "v1.53.0" }
 usage = '''
 arg "<app>"
 arg "<environment>"
@@ -144,7 +144,7 @@ cache = { enabled = true }
 
 [tasks.test]
 description = "Tests for deploy.py and setup.py, against throwaway repositories"
-tools = { fnox = "1.52.0", age = "1.4.0" }
+tools = { fnox = "v1.53.0", age = "1.4.0" }
 run = "uv run --frozen pytest --junit-xml=reports/pytest.junit.xml tests"
 depends = [":typecheck"]
 sources = ["*.py", "tests/**/*.py", "pyproject.toml", ".config/mise.toml", "../toolsets/python.toml", "@group:py"]
