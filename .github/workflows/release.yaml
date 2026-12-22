@@ -214,7 +214,7 @@ jobs:
         include: ${{ fromJSON(needs.plan.outputs.binaries) }}
     name: packslip ${{ matrix.tag }}
     steps:
-      - uses: jdx/packslip@512beebdbf8d4ecd2e60b4b4376909abcb49c609 # v1.12.0
+      - uses: jdx/packslip@9c99dc0dc4b5607684826dfbb1ffbb1cb27f2041 # v1.12.1
         id: packslip
         with:
           project: github.com/${{ github.repository }}/${{ matrix.package }}
