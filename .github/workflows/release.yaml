@@ -102,7 +102,7 @@ jobs:
         env:
           PACKAGE: ${{ matrix.package }}
         run: mise run -q //release:prepare "$PACKAGE" > "$RUNNER_TEMP/release-notes.md"
-      - uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
+      - uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
         with:
           token: ${{ steps.app.outputs.token }}
           sign-commits: true # as the app, for "require signed commits" rules
