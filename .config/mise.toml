@@ -78,7 +78,7 @@ depends_add = ["uv:deploy"]
 # Root tools are in every task's cache key, so toolchains live in toolsets/.
 # oxlint is here because both hk and the TS lint tasks run it.
 [tools]
-oxlint = { version = "1.94.0", lazy = true }
+oxlint = { version = "1.98.0", lazy = true }
 
 [settings]
 experimental = true  # task artifact cache, input groups and --affected
