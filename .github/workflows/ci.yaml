@@ -83,7 +83,7 @@ jobs:
         run: mise run //scripts:test-ci-scripts
       - name: Plan one job per affected project
         id: plan
-        uses: CallumKerson/mise-monorepo-actions/affected@4287b79ef244c3f6387a9073c4312b52e4bdc2f5 # affected-v0.2.0
+        uses: CallumKerson/mise-monorepo-actions/affected@8fedb8192929d94dcf99c4dc42be12f0e5eb8e91 # affected-v0.3.0
         with:
           full: ${{ inputs.full || false }}
           disable-tools-file: .config/mise/conf.d/lint.toml
