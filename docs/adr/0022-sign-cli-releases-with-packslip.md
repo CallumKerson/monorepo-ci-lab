@@ -4,7 +4,7 @@ Date: 2026-12-03
 
 ## Status
 
-Accepted.
+Accepted, amended by [ADR 41](0041-release-with-the-release-actions.md).
 
 ## Context
 

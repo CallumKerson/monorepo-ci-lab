@@ -13,11 +13,8 @@ run = "uv run --frozen deploy.py check"
 [tasks.open]
 description = "Open a Deploy pull request for an app's release, to its first environment (needs GH_TOKEN)"
 tools = { gh = "2.107.0" }
-usage = '''
-arg "<app>"
-arg "<version>" help="The release's version"
-'''
-run = 'uv run --frozen deploy.py open "${usage_app?}" "${usage_version?}"'
+usage = 'arg "<tag>" help="The tag of the release, <app>-v<version>"'
+run = 'uv run --frozen deploy.py open "${usage_tag?}"'
 
 [tasks.promote]
 description = "Open a Deploy pull request for the next environment in an app's Chain, after a version deployed (needs GH_TOKEN)"

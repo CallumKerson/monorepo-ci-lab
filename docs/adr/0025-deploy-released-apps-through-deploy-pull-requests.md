@@ -6,8 +6,9 @@ Date: 2026-12-08
 
 Accepted. Amends [ADR 24](0024-shared-tooling-works-by-convention.md).
 Amended by [ADR 35](0035-let-fnox-gh-git-and-mise-do-the-deploy-bots-plumbing.md),
-[ADR 36](0036-cache-tasks-per-project-and-preview-only-changed-deployments.md)
-and [ADR 38](0038-a-passing-stage-closes-the-failure-issues-it-fixes.md).
+[ADR 36](0036-cache-tasks-per-project-and-preview-only-changed-deployments.md),
+[ADR 38](0038-a-passing-stage-closes-the-failure-issues-it-fixes.md)
+and [ADR 41](0041-release-with-the-release-actions.md).
 
 ## Context
 

@@ -1731,7 +1731,7 @@ def opened(gh: fake_gh.FakeGh) -> dict[str, object]:
 def test_open_proposes_the_first_environment(
     github: fake_gh.FakeGh, output: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    cli(monkeypatch, "open", "shop", "1.2.0")
+    cli(monkeypatch, "open", "shop-v1.2.0")
 
     branch = "deploy/staging/shop"
     assert pin(branch, "staging", "shop") == 'version = "1.2.0"\n'
@@ -1765,7 +1765,7 @@ def test_open_keeps_the_rest_of_deployment_toml(
     commit_all("chore: describe the pin")
     git("push", "-q", "origin", "main")
 
-    cli(monkeypatch, "open", "shop", "1.2.0")
+    cli(monkeypatch, "open", "shop-v1.2.0")
 
     assert pin("deploy/staging/shop", "staging", "shop") == (
         '# The shop release staging runs.\nversion = "1.2.0"\nauto_merge = true\n'
@@ -1811,7 +1811,7 @@ def test_a_pin_it_can_t_write_safely_exits() -> None:
 def test_open_lists_the_notes_of_skipped_versions_newest_first(
     github: fake_gh.FakeGh, output: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    cli(monkeypatch, "open", "shop", "1.3.0")
+    cli(monkeypatch, "open", "shop-v1.3.0")
 
     body = opened(github)["body"]
     assert isinstance(body, str)
@@ -1821,14 +1821,14 @@ def test_open_lists_the_notes_of_skipped_versions_newest_first(
 def test_open_force_updates_the_branch_and_its_pull_request(
     github: fake_gh.FakeGh, output: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    cli(monkeypatch, "open", "shop", "1.2.0")
+    cli(monkeypatch, "open", "shop-v1.2.0")
     write("apps/shop/file", "a change on main since\n")
     commit_all("feat(shop): change the shop")
     git("push", "-q", "origin", "main")
     github.log.write_text("")
     open_pull(github)
 
-    cli(monkeypatch, "open", "shop", "1.3.0")
+    cli(monkeypatch, "open", "shop-v1.3.0")
 
     branch = "deploy/staging/shop"
     assert pin(branch, "staging", "shop") == 'version = "1.3.0"\n'
@@ -1846,7 +1846,7 @@ def test_open_force_updates_the_branch_and_its_pull_request(
 def test_open_enables_auto_merge_when_the_deployment_does(
     github: fake_gh.FakeGh, output: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    cli(monkeypatch, "open", "shop", "1.2.0")
+    cli(monkeypatch, "open", "shop-v1.2.0")
 
     assert merges(github) == [["pr", "merge", "7", "--auto", "--squash"]]
 
@@ -1858,7 +1858,7 @@ def test_open_leaves_auto_merge_off_when_the_deployment_does(
     commit_all("chore: review the shop's staging deploys")
     git("push", "-q", "origin", "main")
 
-    cli(monkeypatch, "open", "shop", "1.2.0")
+    cli(monkeypatch, "open", "shop-v1.2.0")
 
     assert opened(github)["title"] == "chore(deploy): shop v1.2.0 to staging"
     assert merges(github) == []
@@ -1867,7 +1867,7 @@ def test_open_leaves_auto_merge_off_when_the_deployment_does(
 def test_open_does_nothing_when_the_pin_is_the_version(
     github: fake_gh.FakeGh, output: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    cli(monkeypatch, "open", "shop", "1.1.0")
+    cli(monkeypatch, "open", "shop-v1.1.0")
 
     assert github.calls == []
     assert branches() == ["main"]
@@ -1877,7 +1877,7 @@ def test_open_does_nothing_when_the_pin_is_the_version(
 def test_open_skips_an_app_with_no_deployment(
     github: fake_gh.FakeGh, output: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    cli(monkeypatch, "open", "tool", "1.0.0")
+    cli(monkeypatch, "open", "tool-v1.0.0")
 
     assert github.calls == []
     assert branches() == ["main"]
@@ -1979,7 +1979,7 @@ def test_open_pins_an_unpinned_deployment(
     commit_all("chore: set up the shop in staging, with nothing deployed")
     git("push", "-q", "origin", "main")
 
-    cli(monkeypatch, "open", "shop", "1.2.0")
+    cli(monkeypatch, "open", "shop-v1.2.0")
 
     # The pin goes under the file's opening comment, before any table.
     assert pin("deploy/staging/shop", "staging", "shop") == (
@@ -2010,7 +2010,7 @@ def test_a_first_pin_s_notes_stop_well_under_github_s_limit(
     commit_all("chore(release): shop v1.200.0")
     git("push", "-q", "origin", "main")
 
-    cli(monkeypatch, "open", "shop", "1.200.0")
+    cli(monkeypatch, "open", "shop-v1.200.0")
 
     body = opened(github)["body"]
     assert isinstance(body, str)
@@ -2062,7 +2062,7 @@ def test_promote_does_nothing_from_an_unpinned_environment(
 def test_open_does_nothing_when_the_pin_is_newer(
     github: fake_gh.FakeGh, output: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    cli(monkeypatch, "open", "shop", "1.0.0")
+    cli(monkeypatch, "open", "shop-v1.0.0")
 
     assert github.calls == []
     assert branches() == ["main"]
@@ -2079,7 +2079,7 @@ def test_open_compares_versions_by_number(
     commit_all("chore(release): shop v1.10.0")
     git("push", "-q", "origin", "main")
 
-    cli(monkeypatch, "open", "shop", "1.10.0")
+    cli(monkeypatch, "open", "shop-v1.10.0")
 
     assert pin("deploy/staging/shop", "staging", "shop") == 'version = "1.10.0"\n'
 
@@ -2132,7 +2132,7 @@ def test_open_pushes_through_gh_s_credential_helper(
     monkeypatch.setenv("GH_TOKEN", TOKEN)
     calls = Calls(monkeypatch)
 
-    cli(monkeypatch, "open", "shop", "1.2.0")
+    cli(monkeypatch, "open", "shop-v1.2.0")
 
     [push] = calls.git("push")
     assert push[3:7] == GH_CREDENTIALS
@@ -2148,7 +2148,7 @@ def test_open_skips_the_checkout_s_pre_push_hook(
     write(".git/hooks/pre-push", "#!/bin/sh\necho checked >&2\nexit 1\n")
     Path(".git/hooks/pre-push").chmod(0o755)
 
-    cli(monkeypatch, "open", "shop", "1.2.0")
+    cli(monkeypatch, "open", "shop-v1.2.0")
 
     assert pin("deploy/staging/shop", "staging", "shop") == 'version = "1.2.0"\n'
 
@@ -2161,7 +2161,7 @@ def test_open_leaves_the_working_tree_and_index_alone(
     git("add", "apps/site/file")
     before = git("status", "--porcelain"), git("diff", "--cached"), git("rev-parse", "HEAD")
 
-    cli(monkeypatch, "open", "shop", "1.2.0")
+    cli(monkeypatch, "open", "shop-v1.2.0")
 
     assert (
         git("status", "--porcelain"),
@@ -2181,7 +2181,7 @@ def test_open_commits_as_the_bot_when_git_has_no_identity(
     git("config", "--unset", "user.email")
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
 
-    cli(monkeypatch, "open", "shop", "1.2.0")
+    cli(monkeypatch, "open", "shop-v1.2.0")
 
     assert on_origin("log", "-1", "--format=%an <%ae>", "deploy/staging/shop") == (
         "github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>\n"
@@ -2200,7 +2200,7 @@ def test_a_failed_push_doesn_t_print_the_token(
     hook.chmod(0o755)
 
     with pytest.raises(SystemExit) as exit:
-        cli(monkeypatch, "open", "shop", "1.2.0")
+        cli(monkeypatch, "open", "shop-v1.2.0")
 
     message = str(exit.value.code)
     assert "couldn't push deploy/staging/shop" in message
@@ -2218,7 +2218,7 @@ def test_open_disables_auto_merge_the_deployment_no_longer_wants(
     git("push", "-q", "origin", "main")
     open_pull(github, {"enabledAt": "2026-12-01T00:00:00Z"})
 
-    cli(monkeypatch, "open", "shop", "1.2.0")
+    cli(monkeypatch, "open", "shop-v1.2.0")
 
     assert len(gh_calls(github, "pr", "edit")) == 1
     assert merges(github) == [["pr", "merge", "7", "--disable-auto"]]
@@ -2232,7 +2232,7 @@ def test_open_leaves_a_pull_request_without_auto_merge_alone(
     git("push", "-q", "origin", "main")
     open_pull(github)
 
-    cli(monkeypatch, "open", "shop", "1.2.0")
+    cli(monkeypatch, "open", "shop-v1.2.0")
 
     assert len(gh_calls(github, "pr", "edit")) == 1
     assert merges(github) == []
@@ -2276,6 +2276,16 @@ def test_list_names_a_deployment_whose_app_is_gone(
     assert exit.value.code == "environments/staging/gone: gone isn't an app"
 
 
+def test_open_refuses_a_tag_that_names_no_release(
+    github: fake_gh.FakeGh, output: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with pytest.raises(SystemExit) as exit:
+        cli(monkeypatch, "open", "shop")
+
+    assert exit.value.code == "shop isn't a release tag, <app>-v<version>"
+    assert github.calls == []
+
+
 def test_open_names_a_deployment_whose_app_is_gone(
     github: fake_gh.FakeGh, output: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2284,7 +2294,7 @@ def test_open_names_a_deployment_whose_app_is_gone(
     git("push", "-q", "origin", "main")
 
     with pytest.raises(SystemExit) as exit:
-        cli(monkeypatch, "open", "gone", "1.1.0")
+        cli(monkeypatch, "open", "gone-v1.1.0")
 
     assert exit.value.code == "environments/staging/gone: gone isn't an app"
     assert github.calls == []

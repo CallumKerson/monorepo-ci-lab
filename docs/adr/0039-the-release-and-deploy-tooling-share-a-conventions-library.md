@@ -4,7 +4,7 @@ Date: 2026-12-12
 
 ## Status
 
-Accepted. Amends
+Superseded by [ADR 41](0041-release-with-the-release-actions.md). Amends
 [ADR 21](0021-libraries-are-shared-apps-are-not.md) and
 [ADR 32](0032-release-without-a-merge-queue-and-call-github-through-gh.md).
 

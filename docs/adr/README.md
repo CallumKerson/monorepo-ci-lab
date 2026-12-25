@@ -67,18 +67,18 @@ Pull requests, issues and report sections behind the decision.
 | [11](0011-keep-lint-only-tools-apart.md) | Keep lint-only tools apart from project tools | Accepted |
 | [12](0012-ci-ok-is-the-only-required-check.md) | `ci-ok` is the only required check, and fails closed | Accepted |
 | [13](0013-files-outside-every-project-select-everything.md) | A file outside every project selects everything, unless ignored | Accepted |
-| [14](0014-release-each-app-through-its-own-release-pull-request.md) | Release each app through its own release pull request | Accepted, amended by ADR 32 |
+| [14](0014-release-each-app-through-its-own-release-pull-request.md) | Release each app through its own release pull request | Accepted, amended by ADRs 32 and 41 |
 | [15](0015-list-released-apps-in-packages-toml.md) | List released apps in `release/packages.toml` | Superseded by ADR 23 |
 | [16](0016-a-github-app-makes-releases.md) | A GitHub App makes releases, with its key in a main-only environment | Accepted, amended by ADR 32 |
 | [17](0017-pin-every-dependency-and-bump-with-renovate.md) | Pin every dependency exactly, and bump it with Renovate | Accepted, amended by ADR 30 |
-| [18](0018-versions-live-in-manifests-and-releases-make-tags.md) | Versions live in manifests, and GitHub releases make the tags | Accepted, amended by ADR 32 |
+| [18](0018-versions-live-in-manifests-and-releases-make-tags.md) | Versions live in manifests, and GitHub releases make the tags | Accepted, amended by ADRs 32 and 41 |
 | [19](0019-audit-through-hk-and-report-to-code-scanning.md) | Audit through hk, and report to code scanning without failing CI | Accepted, amended by ADR 34 |
 | [20](0020-run-codeql-for-affected-languages.md) | Run CodeQL only for the languages a change affects | Accepted, amended by ADRs 27 and 32 |
 | [21](0021-libraries-are-shared-apps-are-not.md) | Libraries are shared, apps are not | Accepted, amended by ADR 39 |
-| [22](0022-sign-cli-releases-with-packslip.md) | Sign CLI releases with packslip, so mise can install them | Accepted |
-| [23](0023-every-top-level-directory-in-apps-is-an-app.md) | Every top-level directory in `apps/` is an app | Accepted |
+| [22](0022-sign-cli-releases-with-packslip.md) | Sign CLI releases with packslip, so mise can install them | Accepted, amended by ADR 41 |
+| [23](0023-every-top-level-directory-in-apps-is-an-app.md) | Every top-level directory in `apps/` is an app | Accepted, amended by ADR 41 |
 | [24](0024-shared-tooling-works-by-convention.md) | Shared tooling works by convention, never by knowing a project | Accepted, amended by ADR 25 |
-| [25](0025-deploy-released-apps-through-deploy-pull-requests.md) | Deploy released apps through Deploy pull requests | Accepted, amended by ADRs 35, 36 and 38 |
+| [25](0025-deploy-released-apps-through-deploy-pull-requests.md) | Deploy released apps through Deploy pull requests | Accepted, amended by ADRs 35, 36, 38 and 41 |
 | [26](0026-run-the-scenarios-locally-not-in-ci.md) | Run the scenarios locally, not in CI | Accepted |
 | [27](0027-run-codeql-only-for-toolchains-whose-code-changed.md) | Run CodeQL only for toolchains whose code changed | Accepted, amended by ADR 33 |
 | [28](0028-scan-for-secrets-before-commit-push-and-in-ci.md) | Scan for secrets before a commit, before a push and in CI | Accepted |
@@ -92,5 +92,6 @@ Pull requests, issues and report sections behind the decision.
 | [36](0036-cache-tasks-per-project-and-preview-only-changed-deployments.md) | Cache tasks per project, and preview only when a Deployment changes | Accepted, amended by ADR 37 |
 | [37](0037-the-deploy-bot-plans-each-deployment-stage.md) | The deploy bot plans each Deployment stage | Accepted |
 | [38](0038-a-passing-stage-closes-the-failure-issues-it-fixes.md) | A passing stage closes the failure issues it fixes | Accepted |
-| [39](0039-the-release-and-deploy-tooling-share-a-conventions-library.md) | The release and deploy tooling share a conventions library | Accepted |
+| [39](0039-the-release-and-deploy-tooling-share-a-conventions-library.md) | The release and deploy tooling share a conventions library | Superseded by ADR 41 |
 | [40](0040-plan-ci-with-the-affected-action.md) | Plan CI with the affected action | Accepted |
+| [41](0041-release-with-the-release-actions.md) | Release with the release actions, and publish only complete releases | Accepted |
