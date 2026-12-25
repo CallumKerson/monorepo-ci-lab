@@ -1,5 +1,11 @@
 # Changelog
 
+## [shop-v0.4.4](https://github.com/CallumKerson/monorepo-ci-lab/releases/tag/shop-v0.4.4)
+
+### Dependencies
+
+- update dependency pulumi to v3.280.0 ([#356](https://github.com/CallumKerson/monorepo-ci-lab/pull/356))
+
 ## shop [v0.4.3](https://github.com/CallumKerson/monorepo-ci-lab/releases/tag/shop-v0.4.3) (2026-12-11)
 
 ### Bug Fixes
