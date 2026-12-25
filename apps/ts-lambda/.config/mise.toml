@@ -9,6 +9,12 @@ extends = "ts:lint"
 [tasks.test]
 extends = "ts:test"
 
+[tasks.next-version]
+extends = "release-next-version"
+
+[tasks.prepare-release]
+extends = "release-prepare"
+
 # Per project, so only TypeScript runs install it.
 [deps.pnpm]
 auto = true

@@ -149,6 +149,14 @@ def test_a_changelog_heading_heads_its_release(monkeypatch: pytest.MonkeyPatch) 
     assert not conventions.heads_release(heading, "ap", "1.2.0")
 
 
+def test_a_changelog_heading_from_the_release_tasks_names_the_tag() -> None:
+    heading = "[app-v1.2.0](https://github.com/owner/lab/releases/tag/app-v1.2.0)"
+
+    assert conventions.heads_release(heading, "app", "1.2.0")
+    assert not conventions.heads_release(heading, "app", "1.2")
+    assert not conventions.heads_release(heading, "ap", "1.2.0")
+
+
 def test_changelog_sections_are_each_heading_and_body() -> None:
     changelog = "# Changelog\n\n## app [v0.2.0](url)\n\nNew\n\n## app [v0.1.0](url)\n\nOld\n"
 

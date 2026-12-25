@@ -9,6 +9,12 @@ extends = "py:test"
 [tasks.build]
 extends = "py:build"
 
+[tasks.next-version]
+extends = "release-next-version"
+
+[tasks.prepare-release]
+extends = "release-prepare"
+
 # Per project, so only Python runs install it.
 [deps.uv]
 auto = true

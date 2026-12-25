@@ -6,9 +6,9 @@ covers commits under its root and under every project it depends on in
 mise's project graph, so a library change releases the apps that use it.
 Tags, release pull request titles and changelog headings follow
 libs/release-conventions. `prepare` records the version in the
-package's manifest (and lockfile), or `.release-version` where there is
-none. `publish` releases the commit the release pull request merged as, so
-the version is the one it showed.
+package's manifest (and lockfile), or `VERSION` where there is none.
+`publish` releases the commit the release pull request merged as, so the
+version is the one it showed.
 
 GitHub calls go through `gh`, so need GH_TOKEN, and GH_REPO outside a clone
 of the repository. `publish` and `plan` also write their JSON to
@@ -43,7 +43,7 @@ from release_conventions import (
 
 HERE = Path(__file__).resolve().parent
 CLIFF_CONFIG = HERE / "cliff.toml"
-VERSION_FILE = ".release-version"
+VERSION_FILE = "VERSION"
 # Manifests with a version field, in the order they're looked for, and the
 # lockfile at the repository root that records each package's version too.
 MANIFESTS = ("pyproject.toml", "Cargo.toml", "package.json")
@@ -86,7 +86,7 @@ def recorded_version(root: str) -> str | None:
 
 
 def write_version(root: str, version: str) -> None:
-    """Record the package's version: an app group's in .release-version, and
+    """Record the package's version: an app group's in VERSION, and
     in every manifest git tracks below it."""
     path = version_path(root)
     if path.name == VERSION_FILE:

@@ -375,7 +375,7 @@ def test_a_package_with_a_manifest_records_its_version_there(
     text = Path(f"apps/pkg/{manifest}").read_text()
     assert recorded in text and '"0.0.0"' not in text
     assert content.replace("0.0.0", "0.1.0", 1) == text  # nothing else changes
-    assert not Path("apps/pkg/.release-version").exists()
+    assert not Path("apps/pkg/VERSION").exists()
     if lockfile:
         assert Path(lockfile).read_text() == lock.replace(
             'name = "pkg"\nversion = "0.0.0"', 'name = "pkg"\nversion = "0.1.0"'
@@ -390,7 +390,7 @@ def test_a_package_with_a_manifest_records_its_version_there(
 def test_an_app_group_s_components_follow_its_release_version(
     repo: dict[str, list[str]],
 ) -> None:
-    """.release-version holds an app group's version; its components' manifests follow."""
+    """VERSION holds an app group's version; its components' manifests follow."""
     for manifest, (content, _, lockfile, lock) in MANIFESTS.items():
         component = Path("apps/group", manifest.split(".")[0])
         component.mkdir(parents=True)
@@ -403,7 +403,7 @@ def test_an_app_group_s_components_follow_its_release_version(
 
     prepare_package_on_branch("group", ["apps/group"], "apps/group")
     git("switch", "-q", "release/group")
-    assert Path("apps/group/.release-version").read_text() == "0.1.0\n"
+    assert Path("apps/group/VERSION").read_text() == "0.1.0\n"
     for manifest, (content, _, lockfile, _) in MANIFESTS.items():
         component = Path("apps/group", manifest.split(".")[0])
         assert (component / manifest).read_text() == content.replace("0.0.0", "0.1.0", 1)

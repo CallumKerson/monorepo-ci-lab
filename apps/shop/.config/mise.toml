@@ -26,6 +26,16 @@ tar -czf dist/shop-api.tar.gz -C api/dist .
 tar -czf dist/shop-web.tar.gz -C web/dist .
 """
 
+[tasks.next-version]
+extends = "release-next-version"
+
+[tasks.prepare-release]
+extends = "release-prepare"
+depends = [":version-components"]
+
+[tasks.version-components]
+extends = "release-components"
+
 # --- Deploying (the task contract in the root .config/mise.toml) -------------
 [tasks.preview]
 description = "Show what deploy would change in $DEPLOY_ENVIRONMENT"

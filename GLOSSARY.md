@@ -126,7 +126,7 @@ The pull request `chore(release): <app> v<version>`, on branch
 Merging it makes the release.
 
 **Release version file**:
-`.release-version`, which records the version of an app that has no
+`VERSION`, which records the version of an app that has no
 manifest version field: Go apps and app groups. An app group's components
 take their version from it in each release pull request.
 

@@ -11,3 +11,9 @@ extends = "go:test"
 
 [tasks.binary]
 extends = "go:binary"
+
+[tasks.next-version]
+extends = "release-next-version"
+
+[tasks.prepare-release]
+extends = "release-prepare"
