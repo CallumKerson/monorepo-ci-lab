@@ -17,7 +17,9 @@ changing it.
 - Every top-level directory in `apps/` is an app with its own release
   (ADR 23), so code that shouldn't be released doesn't go there.
 - A language's tools go in `toolsets/<language>.toml`, tools only hk runs
-  in `.config/mise/conf.d/lint.toml`, and linter configs in `.config/`.
+  in `.config/mise/conf.d/lint.toml`, and linter configs in `.config/`,
+  except arbitre's, `.github/arbitre.yaml`: its pedantic profile checks the
+  workflows, and warnings fail too.
 - Workflow steps stay one call each: logic goes in `.github/scripts`, a
   local action or a mise task.
 - The pinned `affected` action plans CI. `.github/scripts/ci_metadata.py`

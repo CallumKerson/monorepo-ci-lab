@@ -32,7 +32,7 @@ run = """
 mkdir -p reports/audit
 hk run audit --all --no-fail-fast --step arbitre_online --sarif reports/audit/actions.sarif
 """
-sources = [".github/workflows/**", ".github/actions/**", ".config/hk.pkl"]
+sources = [".github/workflows/**", ".github/actions/**", ".github/arbitre.yaml", ".config/hk.pkl"]
 outputs = ["reports/audit/actions.sarif"]
 cache = { enabled = true }
 

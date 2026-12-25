@@ -1,0 +1,10 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/jdx/arbitre/main/schema/arbitre-config.json
+profile: pedantic
+# Fail on warnings and notes too, as most pedantic rules report those
+strict-exit: true
+# The check main's ruleset requires. Fails if no job reports it, or its job can
+# be skipped, which GitHub counts as a pass.
+required-checks:
+  - name: ci-ok
+    branches: [main]
+    events: [pull_request]

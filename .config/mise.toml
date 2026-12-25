@@ -21,6 +21,7 @@ affected_ignore = [
   "/*.md",
   "LICENSE",
   "docs/**",
+  ".github/arbitre.yaml",
   ".github/renovate.json",
   ".config/mise/**",
   # Locked versions also change the toolsets and configs that select projects.
@@ -102,7 +103,7 @@ description = "File-local checks (hk's ci hook): changed files since --base, or 
 usage = 'flag "--base <ref>" help="Check only files changed since this revision"'
 # A linter config change checks every file.
 run = """
-lint_config=".config/mise.toml .config/hk.pkl .config/hk .config/mise/conf.d .config/typos.toml .config/rumdl.toml .config/ryl.toml .config/tombi.toml .config/oxlintrc.json"
+lint_config=".github/arbitre.yaml .config/mise.toml .config/hk.pkl .config/hk .config/mise/conf.d .config/typos.toml .config/rumdl.toml .config/ryl.toml .config/tombi.toml .config/oxlintrc.json"
 if [ -n "${usage_base:-}" ] && git diff --quiet "$usage_base" HEAD -- $lint_config; then
   exec hk run ci --junit-xml reports/hk.junit.xml --from-ref "$usage_base" --to-ref HEAD
 fi

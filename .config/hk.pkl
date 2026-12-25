@@ -179,7 +179,7 @@ local audits = new Mapping<String, Step> {
   }
   // The checks that query GitHub. strict, so a rate limit can't hide one.
   ["arbitre_online"] {
-    glob = List(".github/workflows/**", ".github/actions/**")
+    glob = List(".github/workflows/**", ".github/actions/**", ".github/arbitre.yaml")
     check = new CommandSpec {
       command = new Command {
         argv =
