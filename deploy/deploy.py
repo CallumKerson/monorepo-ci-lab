@@ -517,8 +517,13 @@ def chain(app: str) -> tuple[str, list[Deployment]]:
     return base, [found[e] for e in environments(base)["order"] if e in found]
 
 
-def open_pull_request(app: str, version: str) -> None:
-    """Propose `version` to the first environment in the app's Chain; emit it."""
+def open_pull_request(tag: str) -> None:
+    """Propose the release `tag`, `<app>-v<version>`, to the first environment
+    in the app's Chain; emit it."""
+    release = re.fullmatch(r"(.+)-v(\d+\.\d+\.\d+.*)", tag)
+    if release is None:
+        sys.exit(f"{tag} isn't a release tag, <app>-v<version>")
+    app, version = release.groups()
     base, found = chain(app)
     if not found:
         print(f"{app} has no Deployment: nothing to open", file=sys.stderr)

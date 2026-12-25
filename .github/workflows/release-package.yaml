@@ -1,0 +1,168 @@
+# Finishes one app's draft release, called by release.yaml once per draft.
+#
+# - assets: run the app's `build` and `binary` tasks, if it has them, at the
+#   release's tag, and attach what they leave in dist/.
+# - sign, attach-signature: sign and attach a packslip for the binaries.
+# - publish: publish the draft, once every job above passed or was skipped.
+#
+# So a release is public only with all its files, and a failed one stays a
+# draft for the next run to finish.
+#
+# mise pins the workflow that signed a packslip, so renaming this file stops
+# installed CLIs from updating (docs/CONTRIBUTING.md, Releases).
+name: Release package
+
+on:
+  workflow_call:
+    inputs:
+      package:
+        description: The app, named after its directory in apps/
+        type: string
+        required: true
+      root:
+        description: The app's directory
+        type: string
+        required: true
+      version:
+        description: The draft release's version
+        type: string
+        required: true
+      tag:
+        description: The draft release's tag
+        type: string
+        required: true
+      sha:
+        description: The commit the tag points at
+        type: string
+        required: true
+
+permissions: {}
+
+env:
+  CLICOLOR_FORCE: "1"
+
+jobs:
+  assets:
+    # GITHUB_TOKEN suffices: attaching files starts no workflows.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write # upload release assets
+    outputs:
+      binary: ${{ steps.build.outputs.binary }}
+    steps:
+      # The action and script from this workflow's commit, as the tag's may
+      # predate them, and the tag apart in tag/, so its tree stays clean.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            .github/actions
+            .github/scripts
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha }}
+          path: tag
+          persist-credentials: false
+      - uses: ./.github/actions/setup-mise
+        with:
+          cache: false # published artefacts
+      - name: Build
+        id: build
+        working-directory: tag
+        env:
+          ROOT: ${{ inputs.root }}
+        run: ../.github/scripts/build-assets.sh "$ROOT" "$RUNNER_TEMP/assets"
+      - name: Attach the files to the release
+        if: steps.build.outputs.assets == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+        run: gh release upload "$TAG" "$RUNNER_TEMP"/assets/* --clobber --repo "$REPO"
+      # For the sign job, whose read-only token can't see a draft's files.
+      - if: steps.build.outputs.binary == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: binaries-${{ inputs.package }}
+          path: ${{ runner.temp }}/assets/${{ inputs.package }}-*
+          if-no-files-found: error
+          retention-days: 1
+
+  sign:
+    # Signs keylessly in a job that can't change the release, as packslip
+    # recommends; attach-signature attaches the bundle.
+    needs: assets
+    if: needs.assets.outputs.binary == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write # sign keylessly
+      attestations: write # attest each binary's build provenance
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: binaries-${{ inputs.package }}
+          path: binaries
+      - uses: jdx/packslip@9c99dc0dc4b5607684826dfbb1ffbb1cb27f2041 # v1.12.1
+        id: packslip
+        with:
+          project: github.com/${{ github.repository }}/${{ inputs.package }}
+          version: ${{ inputs.version }}
+          tag: ${{ inputs.tag }}
+          commit: ${{ inputs.sha }}
+          artifacts: binaries/*
+          bin: ${{ inputs.package }}
+          upload: false
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packslip-${{ inputs.package }}
+          path: ${{ steps.packslip.outputs.bundle }}
+          if-no-files-found: error
+          retention-days: 1
+
+  attach-signature:
+    needs: sign
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # upload release assets
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packslip-${{ inputs.package }}
+          path: packslip
+      - name: Attach the packslip to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+          BUNDLE: packslip/packslip.${{ inputs.package }}.sigstore.json
+        run: gh release upload "$TAG" "$BUNDLE" --clobber --repo "$REPO"
+
+  publish:
+    needs: [assets, sign, attach-signature]
+    # The signing jobs are skipped for an app with no binary.
+    if: ${{ !cancelled() && !failure() && needs.assets.result == 'success' }}
+    environment:
+      name: release
+      deployment: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      # The app's, as GITHUB_TOKEN's release wouldn't start open-deploy.yaml.
+      - name: Get a token for the release app
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+      - name: Publish the release
+        uses: CallumKerson/mise-monorepo-actions/release/publish@2c63d860f2c0f933f458a551508981fa4a52f2eb # release-v0.8.0
+        with:
+          tag: ${{ inputs.tag }}
+          token: ${{ steps.app.outputs.token }}

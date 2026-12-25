@@ -198,66 +198,88 @@ libraries in `libs/` like any other project. The group adds:
 
 Every top-level directory in `apps/` is an app, named after its directory,
 and has its own release pull request, as with release-please's separate pull
-requests, from
-`.github/workflows/release.yaml` and `release/release.py`. Release an app by
+requests. `.github/workflows/release.yaml` makes them with the release
+actions of
+[mise-monorepo-actions](https://github.com/CallumKerson/mise-monorepo-actions)
+([ADR 41](adr/0041-release-with-the-release-actions.md)). Release an app by
 merging its pull request, whenever suits it: the others wait.
 
 - Each push to `main` opens or updates `chore(release): <app> v<version>` on
   branch `release/<app>` for every app with unreleased changes. It updates the
-  app's `CHANGELOG.md`, in a section headed `<app> v<version>` with the
-  version linked to its release, and its version; the pull request's
-  description is that section's body. Merge it with squash, and the next run
-  (`mise run //release:publish`) creates a GitHub release titled
-  `<app> v<version>`, and so its tag `<app>-v<version>`, with the same body as
-  its notes. The link works once the release exists. It calls GitHub's
-  API itself, and creates any release a failed run missed.
+  app's `CHANGELOG.md`, in a section headed by the release's tag, and its
+  version; the pull request's description is that section's body. Merge it
+  with squash, and the next run tags the merge commit `<app>-v<version>` and
+  drafts the release `<app> v<version>`, with the same body as its notes.
+
+- A release stays a draft until `release-package.yaml` has built, attached and
+  signed its files, and then publishes it. If a job fails, fix the cause and
+  rerun the workflow: every run finishes the drafts it finds. An app gets no
+  new release pull request until its draft is published.
+
+- A new app opts in with these tasks. Without them it's never released.
+
+  ```toml
+  [tasks.next-version]
+  extends = "release-next-version"
+
+  [tasks.prepare-release]
+  extends = "release-prepare"
+  ```
+
 - An app's version is its manifest's own version field: `version` in
   `pyproject.toml`'s `[project]` or `Cargo.toml`'s `[package]` (not
   `version.workspace`), or `package.json`'s `version`. The release pull
   request also updates the app's entry in `uv.lock` or `Cargo.lock`. An app
   with no manifest (Go modules, app groups) records it in `VERSION`.
-  That file is an app group's version, and its release pull request writes
+  That file is an app group's version. Its `prepare-release` depends on a
+  task that extends `release-components`, as `apps/shop` does, which writes
   the same version into every component's manifest (so each needs its own
   version field, as `apps/shop/api` has).
   Only a version a merged release pull request set is released, matched by
   its title, so a manifest's version before the first release isn't one.
+
 - `feat`, `fix`, `perf` and `revert` commits release an app; other types
   don't. An app's release covers its own directory and every project it
   depends on in mise's project graph, so the edges in
   [Keep `--affected` correct](#keep---affected-correct) also decide releases:
   a fix in `libs/ts-core` updates the release pull request of every app that
   uses it.
-- A new directory in `apps/` is released as soon as it has releasable
-  commits; there is no list to add it to, and no opt-out. An app group is one
-  app, released as a whole, and its components aren't released on their own.
-  Nothing outside `apps/` is released.
+
+- An app group is one app, released as a whole, and its components aren't
+  released on their own. Nothing outside `apps/` is released.
+
 - To attach build artefacts to an app's releases, give it a task that writes
-  them to its `dist/` directory, which is gitignored. When the release
-  workflow publishes a release, its `assets` job checks out the release's
-  tag, runs the task and uploads every file in `dist/`.
+  them to its `dist/` directory, which is gitignored. `release-package.yaml`
+  runs it at the release's tag and uploads every file in `dist/`.
   - A CLI gets a `binary` task (`extends = "go:binary"` or `"rs:binary"`; see
     `apps/go-cli`). It cross-compiles on Linux for Linux x64 and macOS arm64,
     and the release workflow signs each release with
     [packslip](https://packslip.dev), so mise installs and verifies it:
     `mise use packslip:github.com/CallumKerson/monorepo-ci-lab/go-cli`.
+    mise pins the workflow that signed a tool. go-cli 0.4.0, rs-cli 0.3.0,
+    rs-tool 0.3.0 and earlier were signed by `release.yaml`, so to update a
+    CLI installed from one of those, first run
+    `mise packslip forget github.com/CallumKerson/monorepo-ci-lab/<app>`.
     Rust links with zig (cargo-zigbuild), which needs no Apple SDK for
     pure-Rust crates; a crate that links a C library may not cross-compile.
   - Anything else, such as a Python wheel, gets a `build` task
     (`extends = "py:build"`), built once on Linux.
+
 - `apps/pages-site` is the repository's GitHub Pages site. Its `pages` task
   (`extends = "ts:pages"`) builds it into `dist/`. It deploys like any other
-  app, to `production` only: when the release workflow publishes a
-  `pages-site` release, it opens a Deploy pull request that auto-merges once
-  its preview builds the site, and the deploy workflow then builds it at the
-  release's tag and deploys it from the `pages-site-production` environment.
-  Merge the site's release pull request to publish a change to it.
-- `mise run //release:plan` lists the apps with changes to release.
+  app, to `production` only: publishing a `pages-site` release opens a
+  Deploy pull request that auto-merges once its preview builds the site, and
+  the deploy workflow then builds it at the release's tag and deploys it from
+  the `pages-site-production` environment. Merge the site's release pull
+  request to publish a change to it.
+
 - The workflow acts as a GitHub App, so release pull requests start CI and
   can pass required checks, and its commits are signed.
   `actions/create-github-app-token` mints a token from the app's client ID and
   private key, which live in the `release` environment (the
   `RELEASE_APP_CLIENT_ID` variable and `RELEASE_APP_PRIVATE_KEY` secret). Only
   `main` may use that environment, and each job revokes its token when done.
+
 - Releases go on the commit that recorded the version, not the latest on
   `main`. `main` has no merge queue; [Releasing through a merge
   queue](merge-queues.md) explains how to add one without a release pull
@@ -268,9 +290,9 @@ merging its pull request, whenever suits it: the others wait.
 A release of a deployable app is deployed through Deploy pull requests, one
 environment at a time
 ([ADR 25](adr/0025-deploy-released-apps-through-deploy-pull-requests.md)).
-`deploy/deploy.py` (the deploy bot), `deploy/setup.py` and
-`.github/workflows/preview.yaml`, `deploy.yaml` and `deployment.yaml` do
-the work; they know only the conventions below. Each
+`deploy/deploy.py` (the deploy bot), `deploy/setup.py` and the workflows
+`open-deploy.yaml`, `preview.yaml`, `deploy.yaml` and `deployment.yaml` in
+`.github/workflows/` do the work; they know only the conventions below. Each
 command's arguments are in its `//deploy:*` task's `usage`
 (`mise run //deploy:<command> --help`).
 
@@ -295,8 +317,9 @@ command's arguments are in its `//deploy:*` task's `usage`
   pages-site, has no file and no key. Never add other secrets to a GitHub
   environment, and never decrypt a secrets file locally: only 1Password
   and the GitHub environments hold the keys.
-- Don't edit pins by hand. A release opens the Deploy pull request for
-  its first environment; merging deploys, and a successful deploy opens
+- Don't edit pins by hand. Publishing a release opens the Deploy pull request
+  for its first environment (`open-deploy.yaml`, which you can also run by
+  hand with the release's tag); merging deploys, and a successful deploy opens
   the next environment's. To roll back, revert a Deploy pull request.
   Reverting a Deployment's first pin leaves it unpinned, so nothing
   deploys it or checks it for drift, but doesn't take down what's running
@@ -319,7 +342,7 @@ command's arguments are in its `//deploy:*` task's `usage`
   of the app opens the Deploy pull request that pins it, for the first
   environment in its Chain, and Promotion pins the rest. To deploy the
   app's current release without waiting, a maintainer can run
-  `mise run //deploy:open -- <app> <version>`, which opens the same
+  `mise run //deploy:open -- <app>-v<version>`, which opens the same
   Deploy pull request for the first environment. For a later environment,
   `promote` does it from the one before, where that version is pinned:
   `mise run //deploy:promote -- <app> <previous> <version>`. Both need

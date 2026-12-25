@@ -1,0 +1,74 @@
+# Opens the Deploy pull request for a release's first environment, when the
+# release is published. An app with no Deployment gets none.
+#
+# - dispatch: start this workflow again on main. A published release's run is
+#   on its tag, and only main may use the `release` environment.
+# - open: open or update the pull request, as the release GitHub App, whose
+#   pull requests start CI.
+name: Open Deploy pull request
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The published release's tag, <app>-v<version>
+        type: string
+        required: true
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ inputs.tag || github.event.release.tag_name }}
+  cancel-in-progress: false
+
+env:
+  CLICOLOR_FORCE: "1"
+
+jobs:
+  dispatch:
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write # start the workflow
+    steps:
+      - name: Start this workflow on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ github.event.repository.default_branch }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh workflow run open-deploy.yaml --repo "$REPO" --ref "$BRANCH" --field "tag=$TAG"
+
+  open:
+    if: github.event_name == 'workflow_dispatch'
+    name: open ${{ inputs.tag }}
+    environment:
+      name: release
+      deployment: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # deploy.py pushes as the app
+      - uses: ./.github/actions/setup-mise
+        with:
+          cache: false # the job acts as the release app
+      - name: Get a token for the release app
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+      - name: Open the Deploy pull request
+        env:
+          TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: mise run -q //deploy:open "$TAG"

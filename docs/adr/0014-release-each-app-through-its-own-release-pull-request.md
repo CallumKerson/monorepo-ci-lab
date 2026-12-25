@@ -4,7 +4,8 @@ Date: 2026-11-27
 
 ## Status
 
-Accepted, amended by [ADR 32](0032-release-without-a-merge-queue-and-call-github-through-gh.md).
+Accepted, amended by [ADR 32](0032-release-without-a-merge-queue-and-call-github-through-gh.md)
+and [ADR 41](0041-release-with-the-release-actions.md).
 
 ## Context
 

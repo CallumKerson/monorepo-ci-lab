@@ -41,4 +41,6 @@ level = "warning"
 check-keys = false
 
 [lint.rules.line-length]
-max = 120
+# mise-monorepo-actions/release/<action>@<sha> # release-v<version> takes
+# up to 124 characters at a step's indent
+max = 130
