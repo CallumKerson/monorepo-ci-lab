@@ -41,7 +41,7 @@ jobs:
   audit:
     name: audit dependencies, workflows and tools
     runs-on: ubuntu-26.04
-    timeout-minutes: 15
+    timeout-minutes: 5
     permissions:
       contents: read
       security-events: write # upload the SARIF reports

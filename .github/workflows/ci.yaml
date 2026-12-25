@@ -103,7 +103,7 @@ jobs:
     name: lint the changed files
     needs: plan
     runs-on: ubuntu-26.04
-    timeout-minutes: 10
+    timeout-minutes: 5
     permissions:
       contents: read
       statuses: write # test reports
@@ -133,7 +133,7 @@ jobs:
     if: ${{ needs.plan.outputs.any == 'true' }}
     name: ${{ matrix.project }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 20
+    timeout-minutes: 10
     permissions:
       contents: read
       statuses: write # test reports
@@ -184,7 +184,7 @@ jobs:
     if: ${{ needs.plan.outputs.codeql_any == 'true' }}
     name: codeql (${{ matrix.language }})
     runs-on: ubuntu-26.04
-    timeout-minutes: 20
+    timeout-minutes: 10
     permissions:
       contents: read
       actions: read # CodeQL reads the workflow run

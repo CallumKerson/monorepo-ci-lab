@@ -50,7 +50,7 @@ jobs:
     name: build and attach the files
     # GITHUB_TOKEN suffices: attaching files starts no workflows.
     runs-on: ubuntu-26.04
-    timeout-minutes: 30
+    timeout-minutes: 15
     permissions:
       contents: write # upload release assets
     outputs:
