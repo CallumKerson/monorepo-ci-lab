@@ -74,8 +74,8 @@ jobs:
     outputs:
       releases: ${{ steps.plan.outputs.releases }}
     env:
-      # Install only the release tasks' own tools, not each app's toolchain,
-      # and don't run the apps' package installs.
+      # Install no app's toolchain and run no app's package installs. git-cliff,
+      # which the release tasks need, is lazy, so it installs on first use.
       MISE_TASK_RUN_AUTO_INSTALL: "false"
       MISE_DEPS_AUTO: "false"
     steps:
