@@ -40,7 +40,7 @@ env:
 jobs:
   run:
     name: ${{ fromJSON(inputs.deployment).stage }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
     permissions:
       contents: read # the release, for the app's tasks
@@ -118,7 +118,7 @@ jobs:
   pages:
     needs: run
     if: fromJSON(inputs.deployment).pages
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
       contents: read # the release, for the smoke check
@@ -163,7 +163,7 @@ jobs:
   comment:
     needs: run
     if: ${{ !cancelled() && fromJSON(inputs.deployment).comment }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
       contents: read
@@ -196,7 +196,7 @@ jobs:
     environment:
       name: release
       deployment: false
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
       contents: read
@@ -225,7 +225,7 @@ jobs:
     # Fix forward: a failed deploy or drift check opens an issue.
     needs: [run, pages, promote]
     if: failure() && fromJSON(inputs.deployment).report
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
       contents: read
@@ -252,7 +252,7 @@ jobs:
     needs: [run, pages, promote]
     # pages and promote are skipped for some apps and stages.
     if: ${{ !failure() && !cancelled() && fromJSON(inputs.deployment).resolve }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
       contents: read

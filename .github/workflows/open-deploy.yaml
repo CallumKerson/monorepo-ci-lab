@@ -29,7 +29,7 @@ env:
 jobs:
   dispatch:
     if: github.event_name == 'release'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
       actions: write # start the workflow
@@ -48,7 +48,7 @@ jobs:
     environment:
       name: release
       deployment: false
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
       contents: read
