@@ -1,5 +1,11 @@
 # Changelog
 
+## [py-lambda-v0.2.1](https://github.com/CallumKerson/monorepo-ci-lab/releases/tag/py-lambda-v0.2.1)
+
+### Dependencies
+
+- update dependency aws-lambda-powertools to v3.42.0 ([#375](https://github.com/CallumKerson/monorepo-ci-lab/pull/375))
+
 ## py-lambda [v0.2.0](https://github.com/CallumKerson/monorepo-ci-lab/releases/tag/py-lambda-v0.2.0) (2026-12-01)
 
 ### Features
