@@ -77,7 +77,7 @@ jobs:
           fetch-depth: 0 # the merge base must be in the clone
       # The custom: test jobs save its tools: they install more, and
       # mise-action saves only on a miss.
-      - uses: ./.github/actions/setup-mise
+      - uses: $/.github/actions/setup-mise
       # .github/scripts belongs to no project, so its tests run here.
       - name: Test .github/scripts
         run: mise run //scripts:test-ci-scripts
@@ -106,7 +106,7 @@ jobs:
         with:
           fetch-depth: 0
       # Audit saves it, with every linter and the audit tasks' tools.
-      - uses: ./.github/actions/setup-mise
+      - uses: $/.github/actions/setup-mise
         with:
           cache-key-prefix: mise-v6-lint/
       # Up front: parallel hk steps race installing a shared lazy tool.
@@ -136,12 +136,12 @@ jobs:
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup-mise
+      - uses: $/.github/actions/setup-mise
         with:
           cache-key-prefix: mise-v6-${{ matrix.ecosystems }}/
           save: ${{ env.SAVE_CACHE }}
       - name: Restore caches
-        uses: ./.github/actions/restore-caches
+        uses: $/.github/actions/restore-caches
         with:
           project: ${{ matrix.project }}
           project-key: ${{ matrix.project-key }}
@@ -165,7 +165,7 @@ jobs:
         with:
           name: ${{ matrix.project }}
       - name: Save caches
-        uses: ./.github/actions/save-caches
+        uses: $/.github/actions/save-caches
         with:
           project: ${{ matrix.project }}
           project-key: ${{ matrix.project-key }}
@@ -194,7 +194,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - if: matrix.build-mode != 'none'
-        uses: ./.github/actions/setup-mise
+        uses: $/.github/actions/setup-mise
         with:
           install-args: ${{ matrix.language }} # the compiler, not the whole toolset
           cache-key-prefix: >-
@@ -223,7 +223,7 @@ jobs:
     # Needed for environment secrets. There are no repository secrets, so
     # each job gets only its environment's FNOX_AGE_KEY.
     # arbitre ignore=secrets-inherit
-    uses: ./.github/workflows/preview.yaml
+    uses: $/.github/workflows/preview.yaml
     secrets: inherit
 
   ci-ok:

@@ -45,7 +45,7 @@ jobs:
         with:
           persist-credentials: false
       # CI's lint job restores it too, and doesn't save it.
-      - uses: ./.github/actions/setup-mise
+      - uses: $/.github/actions/setup-mise
         with:
           cache-key-prefix: mise-v6-lint/
           save: ${{ env.SAVE_CACHE }}

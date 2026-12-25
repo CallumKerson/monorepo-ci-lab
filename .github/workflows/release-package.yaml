@@ -51,21 +51,18 @@ jobs:
     outputs:
       binary: ${{ steps.build.outputs.binary }}
     steps:
-      # The action and script from this workflow's commit, as the tag's may
-      # predate them, and the tag apart in tag/, so its tree stays clean.
+      # The script from this workflow's commit, as the tag's may predate it,
+      # and the tag apart in tag/, so its tree stays clean.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          sparse-checkout: |
-            .github/actions
-            .github/scripts
-          sparse-checkout-cone-mode: false
+          sparse-checkout: .github/scripts
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.sha }}
           path: tag
           persist-credentials: false
-      - uses: ./.github/actions/setup-mise
+      - uses: $/.github/actions/setup-mise
         with:
           cache: false # published artefacts
       - name: Build

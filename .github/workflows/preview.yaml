@@ -28,7 +28,7 @@ jobs:
         with:
           fetch-depth: 2 # the merge commit and main, its first parent
           persist-credentials: false
-      - uses: ./.github/actions/setup-mise
+      - uses: $/.github/actions/setup-mise
       - name: List the Deployments the pull request changes
         id: changed
         run: mise run -q //deploy:changed preview HEAD^1 HEAD
@@ -57,7 +57,7 @@ jobs:
         include: ${{ fromJSON(needs.plan.outputs.deployments) }}
     # Needed for environment secrets; there are no repository secrets.
     # arbitre ignore=secrets-inherit
-    uses: ./.github/workflows/deployment.yaml
+    uses: $/.github/workflows/deployment.yaml
     with:
       deployment: ${{ toJSON(matrix) }}
     secrets: inherit

@@ -37,7 +37,7 @@ jobs:
         with:
           fetch-depth: 0 # a push's `before` must be in the clone
           persist-credentials: false
-      - uses: ./.github/actions/setup-mise
+      - uses: $/.github/actions/setup-mise
       - name: List the Deployments the push changed
         id: changed
         if: github.event_name == 'push'
@@ -68,7 +68,7 @@ jobs:
         include: ${{ fromJSON(needs.plan.outputs.deployments) }}
     # Needed for environment secrets; there are no repository secrets.
     # arbitre ignore=secrets-inherit
-    uses: ./.github/workflows/deployment.yaml
+    uses: $/.github/workflows/deployment.yaml
     with:
       deployment: ${{ toJSON(matrix) }}
     secrets: inherit
