@@ -61,7 +61,7 @@ env:
 
 jobs:
   plan:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     outputs:
       base: ${{ steps.plan.outputs.base }}
@@ -96,7 +96,7 @@ jobs:
 
   lint:
     needs: plan
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
       contents: read
@@ -126,7 +126,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.any == 'true'
     name: ${{ matrix.project }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     permissions:
       contents: read
@@ -177,7 +177,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.codeql_any == 'true'
     name: codeql (${{ matrix.language }})
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     permissions:
       contents: read
@@ -230,7 +230,7 @@ jobs:
     # Always runs, so a run with no test jobs still has a result.
     if: always()
     needs: [plan, lint, test, preview]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
       # Fail closed: tests may skip only when the plan selected nothing, and
@@ -250,7 +250,7 @@ jobs:
     # After every job that saves, so each key prefix keeps only main's newest.
     if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
     needs: [ci-ok, codeql]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
       contents: read

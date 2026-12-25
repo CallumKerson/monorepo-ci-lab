@@ -35,7 +35,7 @@ env:
 
 jobs:
   audit:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
       contents: read
@@ -100,7 +100,7 @@ jobs:
     # As in ci.yaml: keep only main's newest entry of each key prefix.
     if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
     needs: audit
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
       contents: read
