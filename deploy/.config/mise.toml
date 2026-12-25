@@ -133,8 +133,6 @@ run = 'uv run --frozen setup.py "${usage_environment?}" "${usage_app?}" "${usage
 [tasks.typecheck]
 description = "Type-check deploy.py, setup.py and the tests"
 run = "uv run --frozen ty check *.py tests"
-# The libraries' type checks put their code in this and the tests' cache keys (ADR 4).
-depends = ["^typecheck"]
 sources = ["*.py", "tests/**/*.py", "pyproject.toml", "@group:py"]
 outputs = []
 cache = { enabled = true }

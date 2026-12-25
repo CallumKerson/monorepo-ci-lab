@@ -1,9 +1,8 @@
-import re
 import subprocess
 from pathlib import Path
 
+import conventions
 import pytest
-import release_conventions as conventions
 
 
 def git(*args: str) -> str:
@@ -113,23 +112,8 @@ def test_emit_writes_github_output_when_set(
     assert out.read_text() == "earlier=1\nreleases=[]\n"
 
 
-def test_a_tag_gives_back_its_version() -> None:
-    tag = conventions.tag("go-cli", "1.2.0")
-
-    assert tag == "go-cli-v1.2.0"
-    assert conventions.tag_version("go-cli", tag) == "1.2.0"
-    assert re.match(conventions.tag_pattern("go-cli"), tag)
-
-
-@pytest.mark.parametrize("tag", ["go-v1.2.0", "go-cli-1.2.0", "go-cli-vnext", "x-go-cli-v1.0.0"])
-def test_other_tags_are_not_the_app_s(tag: str) -> None:
-    # `go` is a prefix of `go-cli`, so the pattern can't match on the name alone.
-    assert conventions.tag_version("go-cli", tag) is None
-    assert not re.match(conventions.tag_pattern("go-cli"), tag)
-
-
-def test_a_tag_pattern_escapes_the_name() -> None:
-    assert not re.match(conventions.tag_pattern("a.b"), "axb-v1.0.0")
+def test_a_tag_names_the_app_and_version() -> None:
+    assert conventions.tag("go-cli", "1.2.0") == "go-cli-v1.2.0"
 
 
 def test_a_tag_commit_is_none_without_the_tag(repo: None) -> None:
@@ -139,19 +123,14 @@ def test_a_tag_commit_is_none_without_the_tag(repo: None) -> None:
     assert conventions.tag_commit("app-v0.2.0") is None
 
 
-def test_a_changelog_heading_heads_its_release(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("GITHUB_REPOSITORY", "owner/lab")
-    heading = conventions.changelog_heading("app", "1.2.0")
-
-    assert heading == "app [v1.2.0](https://github.com/owner/lab/releases/tag/app-v1.2.0)"
-    assert conventions.heads_release(heading, "app", "1.2.0")
-    assert not conventions.heads_release(heading, "app", "1.2")
-    assert not conventions.heads_release(heading, "ap", "1.2.0")
-
-
-def test_a_changelog_heading_from_the_release_tasks_names_the_tag() -> None:
-    heading = "[app-v1.2.0](https://github.com/owner/lab/releases/tag/app-v1.2.0)"
-
+@pytest.mark.parametrize(
+    "heading",
+    [
+        "[app-v1.2.0](https://github.com/owner/lab/releases/tag/app-v1.2.0)",
+        "app [v1.2.0](https://github.com/owner/lab/releases/tag/app-v1.2.0) (2026-12-01)",
+    ],
+)
+def test_a_changelog_heading_heads_its_release(heading: str) -> None:
     assert conventions.heads_release(heading, "app", "1.2.0")
     assert not conventions.heads_release(heading, "app", "1.2")
     assert not conventions.heads_release(heading, "ap", "1.2.0")
@@ -164,8 +143,3 @@ def test_changelog_sections_are_each_heading_and_body() -> None:
         ("app [v0.2.0](url)", "\nNew\n\n"),
         ("app [v0.1.0](url)", "\nOld\n"),
     ]
-
-
-def test_a_release_pull_request_names_the_app_and_version() -> None:
-    assert conventions.release_branch("app") == "release/app"
-    assert conventions.release_title("app", "1.2.0") == "chore(release): app v1.2.0"

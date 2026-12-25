@@ -1,11 +1,10 @@
-"""The repository's conventions that the release and deploy tooling share
-(docs/adr/0039): what an app is, how its releases are named, and how the
-tools call git, GitHub and the workflow they run in.
+"""The repository's conventions: what an app is, how its releases are named, and
+how the deploy tooling calls git, GitHub and the workflow it runs in.
 
-Every top-level directory in apps/ is an app (docs/adr/0023). A release is
-tagged `<name>-v<version>`, made through a release pull request on branch
-`release/<name>` titled `chore(release): <name> v<version>`, and has a
-changelog section headed `<name> [v<version>](<release URL>)`.
+Every top-level directory in apps/ is an app (docs/adr/0023). The release
+actions tag a release `<name>-v<version>` and head its changelog section
+`[<tag>](<release URL>)`; sections from before docs/adr/0041 are headed
+`<name> [v<version>](<release URL>)`.
 """
 
 import json
@@ -111,47 +110,12 @@ def tag(name: str, version: str) -> str:
     return f"{name}-v{version}"
 
 
-def tag_pattern(name: str) -> str:
-    """A regular expression that matches the app's release tags."""
-    return f"^{re.escape(tag(name, ''))}[0-9]"
-
-
-def tag_version(name: str, tag_name: str) -> str | None:
-    """The version that `tag_name` releases, or None when it isn't the app's tag."""
-    prefix = tag(name, "")
-    return tag_name.removeprefix(prefix) if re.match(tag_pattern(name), tag_name) else None
-
-
 def tag_commit(tag_name: str) -> str | None:
     """The commit the tag points at, if the tag exists."""
     try:
         return run("git", "rev-parse", "-q", "--verify", f"refs/tags/{tag_name}^{{commit}}").strip()
     except subprocess.CalledProcessError:
         return None
-
-
-def release_url(name: str, version: str) -> str:
-    return f"https://github.com/{repository()}/releases/tag/{tag(name, version)}"
-
-
-def release_branch(name: str) -> str:
-    """The branch of the app's release pull request."""
-    return f"release/{name}"
-
-
-def release_title(name: str, version: str) -> str:
-    """The title of the release pull request for `version`, and of its commit."""
-    return f"chore(release): {name} v{version}"
-
-
-def changelog_heading(name: str, version: str) -> str:
-    """The heading of `version`'s section in the app's changelog."""
-    return f"{_heading_start(name, version)}({release_url(name, version)})"
-
-
-def _heading_start(name: str, version: str) -> str:
-    # The heading without its link, which changes if the repository moves.
-    return f"{name} [v{version}]"
 
 
 def changelog_sections(changelog: str) -> list[tuple[str, str]]:
@@ -161,6 +125,6 @@ def changelog_sections(changelog: str) -> list[tuple[str, str]]:
 
 
 def heads_release(heading: str, name: str, version: str) -> bool:
-    """Whether a changelog section with this heading is `version`'s: `[<tag>](<url>)`,
-    from the release tasks in .config/mise.toml, or an older `<app> [v<version>]`."""
-    return heading.startswith((f"[{tag(name, version)}]", _heading_start(name, version)))
+    """Whether a changelog section with this heading is `version`'s, in either
+    form. Not by the link, which changes if the repository moves."""
+    return heading.startswith((f"[{tag(name, version)}]", f"{name} [v{version}]"))
