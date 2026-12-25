@@ -10,8 +10,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import conventions
 import pytest
-import release_conventions as conventions
 import setup as setup_script
 from test_deploy import TASKS, repo, write  # noqa: F401 (repo is a fixture)
 

@@ -10,7 +10,6 @@ config_roots = [
   "apps/*",
   "apps/shop/[!.]*",
   "scripts",
-  "release",
   "deploy",
   "environments",
 ]

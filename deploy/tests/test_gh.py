@@ -1,11 +1,11 @@
-"""`release_conventions.gh`, against the fake `gh` in release_conventions.fake_gh."""
+"""`conventions.gh`, against the fake `gh` in fake_gh."""
 
 import subprocess
 from pathlib import Path
 
+import conventions
+import fake_gh
 import pytest
-import release_conventions as conventions
-from release_conventions import fake_gh
 
 
 @pytest.fixture

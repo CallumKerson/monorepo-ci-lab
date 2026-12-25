@@ -18,7 +18,7 @@ from pathlib import Path
 from subprocess import PIPE, STDOUT
 from typing import Any
 
-import release_conventions as conventions
+import conventions
 
 ENVIRONMENTS = Path("environments")
 # What makes an app deployable (App.kind), as messages say it.

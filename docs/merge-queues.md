@@ -103,13 +103,12 @@ behind `main` before it merges.
    Decide whether CodeQL runs in merge groups. The action's event
    file and language outputs use a full run for events it does not
    recognise, even when `base` limits test selection.
-3. In `release/`, add back `check`, `plan --skip-queued` and the functions
-   they use, with their tests, and the `check` task in
-   `release/.config/mise.toml`. `release.py` now calls GitHub through
-   `gh()`, so port `queued_branches()` to `gh api graphql`, and give
-   `recorded_version()` back its `rev` argument.
+3. `release.py` went with
+   [ADR 41](adr/0041-release-with-the-release-actions.md). `release/propose`
+   already leaves a queued pull request alone, but nothing in the actions
+   does what `check` did, so write that from the code linked above.
 4. In `release.yaml`, add the `pull_request` `dequeued` trigger, the
    `refresh` job, the concurrency group's special case and the plan job's
-   `if`, and pass `--skip-queued` to the plan step, with `GH_TOKEN`.
+   `if`.
 5. Rerun the checks above in a scratch repository with a queue before
    relying on them: they have never run against a real one.

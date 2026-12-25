@@ -10,9 +10,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import conventions
+import fake_gh
 import pytest
-import release_conventions as conventions
-from release_conventions import fake_gh
 
 import deploy
 

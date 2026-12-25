@@ -548,12 +548,11 @@ the workflow passes only a project and its ecosystems.
 Two tool caches are shared by jobs that install the same tools. Audit's job
 saves `mise-v6-lint/` after installing every linter as well as their own
 tools, and CI's lint job only restores it. The test jobs of `custom:`
-projects (`scripts`, `release`, `deploy`, `environments`) save
-`mise-v6-custom/`, which holds Python, uv and those projects' tools (git-cliff,
-fnox, age, gh); CI's plan job and the release and deploy workflows only
-restore it. mise-action saves only when its exact key missed, so if the plan
-job, which installs only Python and uv, saved first, the test jobs' fuller set
-would never be saved.
+projects (`scripts`, `deploy`, `environments`) save `mise-v6-custom/`, which
+holds Python, uv and those projects' tools (fnox, age, gh); CI's plan job
+and the release and deploy workflows only restore it. mise-action saves only
+when its exact key missed, so if the plan job, which installs only Python and
+uv, saved first, the test jobs' fuller set would never be saved.
 
 The task cache keys each task on its source contents, the config that defines
 it, tool versions, the operating system, and the keys of the tasks it depends

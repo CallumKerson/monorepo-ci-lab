@@ -16,7 +16,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-import release_conventions as conventions
+import conventions
 
 import deploy
 

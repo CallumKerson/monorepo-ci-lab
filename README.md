@@ -12,7 +12,7 @@ not changed.
   [GitHub Pages site](https://callumkerson.github.io/monorepo-ci-lab/).
 - `environments/`: the released version each app runs in each environment,
   changed by Deploy pull requests.
-- `release/` and `deploy/`: the tooling that releases and deploys apps.
+- `deploy/`: the tooling that deploys apps.
 - `toolsets/`: each language's tool versions.
 
 Start with [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) for how to run the
