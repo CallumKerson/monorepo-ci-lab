@@ -1,0 +1,7 @@
+# The tools of every app's release tasks (the release-* templates in
+# .config/mise.toml). Lazy, so the release workflow, which turns mise's
+# automatic installs off to skip the apps' toolchains, installs them on first
+# use. mise would skip them too in the tasks' own `tools`.
+
+[tools]
+git-cliff = { version = "2.14.2", lazy = true }
