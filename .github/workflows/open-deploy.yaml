@@ -26,9 +26,14 @@ concurrency:
 env:
   CLICOLOR_FORCE: "1"
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   dispatch:
-    if: github.event_name == 'release'
+    name: start the workflow on main
+    if: ${{ github.event_name == 'release' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
@@ -43,7 +48,7 @@ jobs:
         run: gh workflow run open-deploy.yaml --repo "$REPO" --ref "$BRANCH" --field "tag=$TAG"
 
   open:
-    if: github.event_name == 'workflow_dispatch'
+    if: ${{ github.event_name == 'workflow_dispatch' }}
     name: open ${{ inputs.tag }}
     environment:
       name: release

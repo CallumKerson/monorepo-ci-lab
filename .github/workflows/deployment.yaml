@@ -37,6 +37,10 @@ permissions: {}
 env:
   CLICOLOR_FORCE: "1"
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   run:
     name: ${{ fromJSON(inputs.deployment).stage }}
@@ -91,13 +95,13 @@ jobs:
           mise run -q //deploy:run "$APP" "$ENVIRONMENT" "$TASK" ${IF_PRESENT:+--if-present}
           --secrets "$SECRETS" --checkout "$RUNNER_TEMP/release" ${LOG:+--log "$LOG"}
       # Pages needs workflow steps (ADR 24's exception); the pages job deploys.
-      - if: fromJSON(inputs.deployment).pages
+      - if: ${{ fromJSON(inputs.deployment).pages }}
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: ${{ runner.temp }}/release/${{ fromJSON(inputs.deployment).root }}/dist
       - name: Smoke check
         id: smoke
-        if: fromJSON(inputs.deployment).smoke
+        if: ${{ fromJSON(inputs.deployment).smoke }}
         env:
           FNOX_AGE_KEY: ${{ secrets.FNOX_AGE_KEY }}
           GITHUB_TOKEN: ${{ github.token }}
@@ -116,8 +120,9 @@ jobs:
   # A Pages app's deploy, apart so the app's tasks never hold `pages: write`.
   # Then its smoke check, once the site is live.
   pages:
+    name: deploy to Pages
     needs: run
-    if: fromJSON(inputs.deployment).pages
+    if: ${{ fromJSON(inputs.deployment).pages }}
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
@@ -161,6 +166,7 @@ jobs:
           --secrets "$SECRETS" --checkout "$RUNNER_TEMP/release"
 
   comment:
+    name: comment the preview
     needs: run
     if: ${{ !cancelled() && fromJSON(inputs.deployment).comment }}
     runs-on: ubuntu-26.04
@@ -190,8 +196,10 @@ jobs:
         run: mise run -q //deploy:comment "$APP" "$ENVIRONMENT" "$PULL_REQUEST" "$RUNNER_TEMP/preview"
 
   promote:
-    needs: [run, pages]
-    # pages is skipped for other apps.
+    name: promote to the next environment
+    needs: pages
+    # pages is skipped for other apps. failure() covers every ancestor, so
+    # run too.
     if: ${{ !failure() && !cancelled() && fromJSON(inputs.deployment).promote }}
     environment:
       name: release
@@ -222,14 +230,15 @@ jobs:
         run: mise run -q //deploy:promote "$APP" "$ENVIRONMENT" "$VERSION"
 
   report:
+    name: report the failure
     # Fix forward: a failed deploy or drift check opens an issue.
     needs: [run, pages, promote]
-    if: failure() && fromJSON(inputs.deployment).report
+    if: ${{ failure() && fromJSON(inputs.deployment).report }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
       contents: read
-      issues: write
+      issues: write # open or comment on the failure's issue
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -248,15 +257,16 @@ jobs:
         run: mise run -q //deploy:issue "$STAGE" "$APP" "$ENVIRONMENT" "$VERSION"
 
   resolve:
+    name: close the fixed issues
     # A pass closes the failure issues it fixes, for any version.
-    needs: [run, pages, promote]
+    needs: [pages, promote]
     # pages and promote are skipped for some apps and stages.
     if: ${{ !failure() && !cancelled() && fromJSON(inputs.deployment).resolve }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
       contents: read
-      issues: write
+      issues: write # close the failure issues
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

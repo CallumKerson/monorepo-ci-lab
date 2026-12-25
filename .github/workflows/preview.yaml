@@ -15,8 +15,13 @@ permissions: {}
 env:
   CLICOLOR_FORCE: "1"
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   plan:
+    name: plan the previews
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
@@ -34,23 +39,23 @@ jobs:
         run: mise run -q //deploy:changed preview HEAD^1 HEAD
       - name: Fail, as a fork's pull request can't change a Deployment
         if: >-
-          steps.changed.outputs.deployments != '[]'
-          && github.event.pull_request.head.repo.full_name != github.repository
+          ${{ steps.changed.outputs.deployments != '[]'
+          && github.event.pull_request.head.repo.full_name != github.repository }}
         run: exit 1
 
   preview:
     needs: plan
-    if: needs.plan.outputs.deployments != '[]'
+    if: ${{ needs.plan.outputs.deployments != '[]' }}
     name: ${{ matrix.app }} ${{ matrix.environment }}
     # Every permission a job in deployment.yaml declares, as GitHub checks
     # skipped jobs too; each job takes only its own, and with stage: preview
     # none deploys or opens issues.
     permissions:
       contents: read
-      id-token: write
-      pages: write
-      pull-requests: write
-      issues: write
+      id-token: write # the app's tasks and deploy-pages log in with it
+      pages: write # deploy a Pages app
+      pull-requests: write # comment the preview
+      issues: write # report a failure, and close it once fixed
     strategy:
       fail-fast: false
       matrix:

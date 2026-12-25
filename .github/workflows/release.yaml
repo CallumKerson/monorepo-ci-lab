@@ -30,8 +30,13 @@ concurrency:
 env:
   CLICOLOR_FORCE: "1"
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   reconcile:
+    name: reconcile merged releases
     environment:
       name: release
       deployment: false
@@ -64,6 +69,7 @@ jobs:
           token: ${{ steps.app.outputs.token }}
 
   plan:
+    name: plan the next releases
     environment:
       name: release
       deployment: false
@@ -103,7 +109,7 @@ jobs:
 
   propose:
     needs: plan
-    if: needs.plan.outputs.releases != '[]'
+    if: ${{ needs.plan.outputs.releases != '[]' }}
     environment:
       name: release
       deployment: false
@@ -145,7 +151,7 @@ jobs:
 
   release-package:
     needs: reconcile
-    if: needs.reconcile.outputs.releases != '[]'
+    if: ${{ needs.reconcile.outputs.releases != '[]' }}
     name: ${{ matrix.tag }}
     # Every permission a job in release-package.yaml declares; each job takes
     # only its own.

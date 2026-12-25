@@ -24,8 +24,13 @@ permissions: {}
 env:
   CLICOLOR_FORCE: "1"
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   plan:
+    name: plan the deployments
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
@@ -40,28 +45,28 @@ jobs:
       - uses: $/.github/actions/setup-mise
       - name: List the Deployments the push changed
         id: changed
-        if: github.event_name == 'push'
+        if: ${{ github.event_name == 'push' }}
         env:
           BEFORE: ${{ github.event.before }}
           AFTER: ${{ github.sha }}
         run: mise run -q //deploy:changed deploy "$BEFORE" "$AFTER"
       - name: List the Deployments with a drift check
         id: drift
-        if: github.event_name != 'push'
+        if: ${{ github.event_name != 'push' }}
         run: mise run -q //deploy:list drift --task drift
 
   deploy:
     needs: plan
-    if: needs.plan.outputs.deployments != '[]'
+    if: ${{ needs.plan.outputs.deployments != '[]' }}
     name: ${{ matrix.app }} ${{ matrix.environment }}
     # Every permission a job in deployment.yaml declares; each job takes
     # only its own.
     permissions:
       contents: read
-      id-token: write
-      pages: write
-      pull-requests: write
-      issues: write
+      id-token: write # the app's tasks and deploy-pages log in with it
+      pages: write # deploy a Pages app
+      pull-requests: write # comment the preview
+      issues: write # report a failure, and close it once fixed
     strategy:
       fail-fast: false
       matrix:
