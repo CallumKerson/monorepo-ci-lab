@@ -8,3 +8,9 @@ extends = "go:lint"
 
 [tasks.test]
 extends = "go:test"
+
+[tasks.next-version]
+extends = "release-next-version"
+
+[tasks.prepare-release]
+extends = "release-prepare"

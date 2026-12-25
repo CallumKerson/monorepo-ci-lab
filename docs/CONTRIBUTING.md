@@ -215,7 +215,7 @@ merging its pull request, whenever suits it: the others wait.
   `pyproject.toml`'s `[project]` or `Cargo.toml`'s `[package]` (not
   `version.workspace`), or `package.json`'s `version`. The release pull
   request also updates the app's entry in `uv.lock` or `Cargo.lock`. An app
-  with no manifest (Go modules, app groups) records it in `.release-version`.
+  with no manifest (Go modules, app groups) records it in `VERSION`.
   That file is an app group's version, and its release pull request writes
   the same version into every component's manifest (so each needs its own
   version field, as `apps/shop/api` has).

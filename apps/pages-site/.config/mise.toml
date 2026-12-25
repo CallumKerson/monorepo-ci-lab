@@ -12,6 +12,12 @@ extends = "ts:test"
 [tasks.pages]
 extends = "ts:pages"
 
+[tasks.next-version]
+extends = "release-next-version"
+
+[tasks.prepare-release]
+extends = "release-prepare"
+
 # Per project, so only TypeScript runs install it.
 [deps.pnpm]
 auto = true

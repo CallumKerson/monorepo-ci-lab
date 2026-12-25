@@ -6,7 +6,26 @@
   "mise": {
     "managerFilePatterns": ["/^toolsets/[^/]+\\.toml$/"]
   },
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "The release task templates load release.sh from a mise-monorepo-actions tag, in a git:: URL no manager reads. Versioned as in the shared preset, whose rule covers only the github-actions manager",
+      "managerFilePatterns": [".config/mise.toml"],
+      "matchStrings": [
+        "git::https://github\\.com/(?<depName>CallumKerson/mise-monorepo-actions)\\.git//[^\"?]+\\?ref=(?<currentValue>[^\"&]+)"
+      ],
+      "datasourceTemplate": "github-tags",
+      "extractVersionTemplate": "^(?<version>.+)$",
+      "versioningTemplate": "regex:^(?<compatibility>[a-z-]+)-v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)$"
+    }
+  ],
   "packageRules": [
+    {
+      "description": "The release tasks and the release actions must come from the same release, so update them in one PR",
+      "matchDepNames": ["CallumKerson/mise-monorepo-actions"],
+      "groupName": "mise-monorepo-actions",
+      "semanticCommitType": "ci"
+    },
     {
       "description": "This repository's own Go modules, which go.work resolves locally",
       "matchManagers": ["gomod"],

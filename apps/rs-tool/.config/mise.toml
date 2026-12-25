@@ -11,3 +11,9 @@ extends = "rs:test"
 
 [tasks.binary]
 extends = "rs:binary"
+
+[tasks.next-version]
+extends = "release-next-version"
+
+[tasks.prepare-release]
+extends = "release-prepare"

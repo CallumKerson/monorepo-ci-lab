@@ -238,6 +238,27 @@ sources = ["src/**", "Cargo.toml", "@group:rs"]
 outputs = ["reports/nextest.junit.xml"]
 cache = { enabled = true }
 
+# --- Releases -----------------------------------------------------------------
+# Every app defines `next-version` and `prepare-release` from these, the
+# default tasks of CallumKerson/mise-monorepo-actions (docs/CONTRIBUTING.md,
+# Releases). They need jq on PATH, which GitHub's runners and macOS have.
+[task_templates.release-next-version]
+description = "Print the app's next version, or nothing when it has nothing to release"
+file = "git::https://github.com/CallumKerson/mise-monorepo-actions.git//release/tasks/release.sh?ref=release-v0.8.0"
+tools = { git-cliff = "2.14.2" }
+env = { RELEASE_TASK = "next-version" }
+
+[task_templates.release-prepare]
+description = "Write the app's next changelog section and version, and print its release notes"
+file = "git::https://github.com/CallumKerson/mise-monorepo-actions.git//release/tasks/release.sh?ref=release-v0.8.0"
+tools = { git-cliff = "2.14.2" }
+env = { RELEASE_TASK = "prepare-release" }
+
+# For an app group, whose `prepare-release` depends on it.
+[task_templates.release-components]
+description = "Write the app group's next version into every component's manifest"
+run = 'python3 "$(git rev-parse --show-toplevel)/.github/scripts/version_components.py" "$RELEASE_VERSION"'
+
 # --- Release builds -----------------------------------------------------------
 # The release workflow uploads whatever `build` or `binary` leaves in dist/.
 # `binary` cross-compiles for linux-x64 and darwin-arm64; Rust uses zig for

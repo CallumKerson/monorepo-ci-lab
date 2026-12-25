@@ -161,5 +161,6 @@ def changelog_sections(changelog: str) -> list[tuple[str, str]]:
 
 
 def heads_release(heading: str, name: str, version: str) -> bool:
-    """Whether a changelog section with this heading is `version`'s."""
-    return heading.startswith(_heading_start(name, version))
+    """Whether a changelog section with this heading is `version`'s: `[<tag>](<url>)`,
+    from the release tasks in .config/mise.toml, or an older `<app> [v<version>]`."""
+    return heading.startswith((f"[{tag(name, version)}]", _heading_start(name, version)))
