@@ -446,6 +446,7 @@ SCENARIOS = (
         PY_ALL | {"custom:environments"},
         harmless=(
             replace("pyproject.toml", '"pytest==9.2.0"', '"pytest==9.1.0"'),
+            replace("deploy/pyproject.toml", '"pytest==9.2.0"', '"pytest==9.1.0"'),
             cmd("libs/py-common", "uv", "lock"),
         ),
     ),
