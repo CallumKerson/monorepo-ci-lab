@@ -59,8 +59,13 @@ env:
   # A tool change without a refreshed lock fails (ADR 30).
   MISE_LOCKED: "1"
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   plan:
+    name: plan the affected projects
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     outputs:
@@ -95,6 +100,7 @@ jobs:
         run: python3 .github/scripts/ci_metadata.py
 
   lint:
+    name: lint the changed files
     needs: plan
     runs-on: ubuntu-26.04
     timeout-minutes: 10
@@ -124,7 +130,7 @@ jobs:
 
   test:
     needs: plan
-    if: needs.plan.outputs.any == 'true'
+    if: ${{ needs.plan.outputs.any == 'true' }}
     name: ${{ matrix.project }}
     runs-on: ubuntu-26.04
     timeout-minutes: 20
@@ -175,7 +181,7 @@ jobs:
   codeql:
     # A skipped language keeps its last analysis.
     needs: plan
-    if: needs.plan.outputs.codeql_any == 'true'
+    if: ${{ needs.plan.outputs.codeql_any == 'true' }}
     name: codeql (${{ matrix.language }})
     runs-on: ubuntu-26.04
     timeout-minutes: 20
@@ -193,7 +199,7 @@ jobs:
       MISE_GLOBAL_CONFIG_FILE: ${{ github.workspace }}/toolsets/${{ matrix.language }}.toml
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - if: matrix.build-mode != 'none'
+      - if: ${{ matrix.build-mode != 'none' }}
         uses: $/.github/actions/setup-mise
         with:
           install-args: ${{ matrix.language }} # the compiler, not the whole toolset
@@ -211,15 +217,15 @@ jobs:
 
   preview:
     needs: plan
-    if: needs.plan.outputs.preview == 'true'
+    if: ${{ needs.plan.outputs.preview == 'true' }}
     # Every permission a job in deployment.yaml declares, as GitHub checks
     # skipped jobs too; each job takes only its own.
     permissions:
       contents: read
-      id-token: write
-      pages: write
-      pull-requests: write
-      issues: write
+      id-token: write # the app's tasks and deploy-pages log in with it
+      pages: write # deploy a Pages app
+      pull-requests: write # comment the preview
+      issues: write # report a failure, and close it once fixed
     # Needed for environment secrets. There are no repository secrets, so
     # each job gets only its environment's FNOX_AGE_KEY.
     # arbitre ignore=secrets-inherit
@@ -227,8 +233,9 @@ jobs:
     secrets: inherit
 
   ci-ok:
+    name: ci-ok # the check main's ruleset requires
     # Always runs, so a run with no test jobs still has a result.
-    if: always()
+    if: ${{ always() }}
     needs: [plan, lint, test, preview]
     runs-on: ubuntu-26.04
     timeout-minutes: 5
@@ -247,6 +254,7 @@ jobs:
         run: test "$GOT" = "$WANT"
 
   prune-caches:
+    name: prune superseded caches
     # After every job that saves, so each key prefix keeps only main's newest.
     if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
     needs: [ci-ok, codeql]

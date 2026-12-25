@@ -22,7 +22,7 @@ runs:
     # mise ages an entry by its last use, which it records as the files'
     # modification time on every store and cache hit; restores keep it.
     - name: Remove task cache entries unused for 14 days
-      if: inputs.save == 'true'
+      if: ${{ inputs.save == 'true' }}
       shell: sh
       env:
         MISE_TASK_CACHE_MAX_AGE: 14d
@@ -30,7 +30,7 @@ runs:
     # Per run, not per commit: cache keys are immutable, and the weekly
     # refresh usually runs on a commit whose push already saved.
     - name: mise task cache
-      if: inputs.save == 'true'
+      if: ${{ inputs.save == 'true' }}
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ env.MISE_TASK_CACHE_DIR }}
@@ -38,19 +38,19 @@ runs:
     # Several projects share each package store's key; the first save wins
     # and the rest find the key taken, which is harmless.
     - name: uv cache
-      if: inputs.save == 'true' && contains(format('-{0}-', inputs.ecosystems), '-uv-')
+      if: ${{ inputs.save == 'true' && contains(format('-{0}-', inputs.ecosystems), '-uv-') }}
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.cache/uv
         key: uv/${{ hashFiles('uv.lock') }}
     - name: pnpm store
-      if: inputs.save == 'true' && contains(format('-{0}-', inputs.ecosystems), '-node-')
+      if: ${{ inputs.save == 'true' && contains(format('-{0}-', inputs.ecosystems), '-node-') }}
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.local/share/pnpm/store
         key: pnpm/${{ hashFiles('pnpm-lock.yaml') }}
     - name: Go caches
-      if: inputs.save == 'true' && contains(format('-{0}-', inputs.ecosystems), '-go-')
+      if: ${{ inputs.save == 'true' && contains(format('-{0}-', inputs.ecosystems), '-go-') }}
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |
