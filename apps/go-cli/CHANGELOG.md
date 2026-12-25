@@ -1,5 +1,11 @@
 # Changelog
 
+## [go-cli-v0.4.1](https://github.com/CallumKerson/monorepo-ci-lab/releases/tag/go-cli-v0.4.1)
+
+### Dependencies
+
+- update module golang.org/x/text to v0.45.0 ([#357](https://github.com/CallumKerson/monorepo-ci-lab/pull/357))
+
 ## go-cli [v0.4.0](https://github.com/CallumKerson/monorepo-ci-lab/releases/tag/go-cli-v0.4.0) (2026-12-03)
 
 ### Features
