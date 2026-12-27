@@ -8,7 +8,7 @@ typos = { version = "1.53.0", lazy = true }
 rumdl = { version = "v0.4.2", lazy = true }
 tombi = { version = "1.12.0", lazy = true }
 arbitre = { version = "3.1.0", lazy = true }
-osv-scanner = { version = "2.7.1", lazy = true }
+osv-scanner = { version = "2.8.0", lazy = true }
 shellcheck = { version = "0.12.0", lazy = true }
 "aqua:owenlamont/ryl" = { version = "0.30.1", lazy = true, lazy_bins = ["ryl"] }
 betterleaks = { version = "1.10.1", lazy = true }
