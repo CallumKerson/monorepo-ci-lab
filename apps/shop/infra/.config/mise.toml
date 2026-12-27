@@ -32,7 +32,7 @@ run = 'uv run --frozen --no-sync cloudflare-worker-setup "shop-api-$DEPLOY_ENVIR
 
 # Pulumi runs with a leased 30-minute child token, revoked afterwards.
 [tools]
-fnox = "v1.53.0"
+fnox = "v1.54.0"
 
 [env]
 PULUMI_EXEC = "fnox exec --"
