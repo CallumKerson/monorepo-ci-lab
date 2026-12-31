@@ -5,7 +5,7 @@ ruff = { version = "0.17.8", lazy = true }
 # Not the npm package: tier 1 runs without Node.
 "aqua:oxc-project/oxc/oxfmt" = { version = "0.84.0", lazy = true, lazy_bins = ["oxfmt"] }
 typos = { version = "1.53.0", lazy = true }
-rumdl = { version = "v0.4.2", lazy = true }
+rumdl = { version = "v0.4.4", lazy = true }
 tombi = { version = "1.12.1", lazy = true }
 arbitre = { version = "3.1.0", lazy = true }
 osv-scanner = { version = "2.8.0", lazy = true }
